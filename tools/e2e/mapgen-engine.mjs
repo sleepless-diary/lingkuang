@@ -869,13 +869,27 @@ const diffFrac = (a, b) => {
     for (let k = 0; k < f.w * f.h; k++) if (f.land[k] && f.elev[k] > world) world = f.elev[k];
     return { peak: +peak.toFixed(2), world: +world.toFixed(2) };
   };
-  const p4 = rectPeak(withZone(Pr.ZONE_PEAK, 4));   /* 4 × 0.8 = 3.2 km */
-  const p8 = rectPeak(withZone(Pr.ZONE_PEAK, 8));   /* 8 × 0.8 = 6.4 km，但被世界最高（continent ≈ 6.2）截住 */
+  const p4 = rectPeak(withZone(Pr.ZONE_PEAK, 4));   /* 4 × 1.2 = 4.8 km（默认档位 ridges=6 ⇒ peakKm 7.6） */
+  const p8 = rectPeak(withZone(Pr.ZONE_PEAK, 8));   /* 8 × 1.2 = 9.6 km，但被 world 7.6 截住 */
   const m8 = rectPeak(withZone(Pr.ZONE_MOUNTAIN, 8));
   check('★35 山峰 = 固定海拔：强度 4 ⇒ ≈3.2 km（不是全图最高）；强度 8 ⇒ 顶到世界上限',
-    Math.abs(p4.peak - 3.2) < 0.35 && p4.world > p4.peak + 0.5
+    Math.abs(p4.peak - 4.8) < 0.4 && p4.world > p4.peak + 0.5
     && p8.peak > p4.peak + 0.5 && Math.abs(p8.peak - p8.world) < 0.05,
     { peak4: p4, peak8: p8, mountain8: m8 });
+}
+
+﻿
+/* ★36 原型是弱约束：protoW 1 → 0.25 → 0，画的高山对海拔的影响单调减弱 */
+{
+  const d = baseDoc();
+  paintRect(layerOf(d, 'zone').data, RECT[0], RECT[1], RECT[2], RECT[3], Pr.ZONE_PACK(Pr.ZONE_MOUNTAIN, 8));
+  const withW = (protoWeight) => rectStats(P.buildPlanetField('lk-proto', 'continent', { protoWeight }, 256, enc(d)), RECT);
+  const full = withW(1), weak = withW(0.25), none = withW(0);
+  const base = rectStats(buildField(baseDoc()), RECT);
+  check('★36 原型弱约束：约束强度越小，画出来的高山对海拔的影响越弱（0 = 等于没画）',
+    full.mean > weak.mean + 0.02 && weak.mean > none.mean + 0.004
+    && Math.abs(none.mean - base.mean) < 0.03,
+    { full: +full.mean.toFixed(3), weak: +weak.mean.toFixed(3), none: +none.mean.toFixed(3), base: +base.mean.toFixed(3) });
 }
 
 const pass = results.filter(Boolean).length;

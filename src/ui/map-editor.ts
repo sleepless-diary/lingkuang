@@ -232,6 +232,11 @@ export function openMapEditor(store: Store, opts?: { proto?: MapProto; mask?: Ma
       <label class="lk-ed__check" title="勾上：没画的地方一律算海洋（原型就是整个世界）；不勾：没画的地方交给生成器随机">
         <input type="checkbox" id="ed-blank-sea" checked> 留白 = 海洋
       </label>
+      <label class="lk-ed__slider" title="原型约束强度：100% = 完全按你画的；越小越像「只给个大概方向」，细节交给程序地形（地形抬升/压平、山峰目标海拔都按它缩放）">
+        <span>约束</span>
+        <input type="range" id="ed-proto-weight" min="0" max="100" step="5" value="100">
+        <span class="lk-ed__val" id="ed-proto-weight-n">100%</span>
+      </label>
       <button class="lk-ed__btn is-primary" id="ed-go" title="按这幅原型生成星球（当前地图的种子与档位）">按这幅生成</button>
       <button class="lk-ed__close" id="ed-close" title="关掉（Esc）">×</button>
     </div>
@@ -1797,6 +1802,11 @@ export function openMapEditor(store: Store, opts?: { proto?: MapProto; mask?: Ma
     paintBuf();
     paint();
   });
+  (el.querySelector('#ed-proto-weight') as HTMLInputElement | null)?.addEventListener('input', (e) => {
+    const v = Math.max(0, Math.min(100, Number((e.target as HTMLInputElement).value) || 0));
+    const n = el.querySelector('#ed-proto-weight-n') as HTMLElement | null;
+    if (n) n.textContent = `${v}%`;
+  });
   bakeReleaseEl.addEventListener('change', () => {
     bakeOnRelease = bakeReleaseEl.checked;
     /* 打开「松手烘焙」时，把已经攒着的这次立刻定稿（不然它会一直悬着，和选项含义不符） */
@@ -1902,10 +1912,13 @@ export function openMapEditor(store: Store, opts?: { proto?: MapProto; mask?: Ma
         };
       }
       const proto = encodeProto(outDoc);
+      /* ⭐ 第一百四十四轮：原型是**弱约束** —— 把"约束强度"一并写进地图规格，生成器按它缩放绘制量 */
+      const weightEl = el.querySelector('#ed-proto-weight') as HTMLInputElement | null;
+      const protoWeight = Math.max(0, Math.min(1, Number(weightEl?.value ?? 100) / 100));
       const r = generateIntoMap(st, {
         seed: t?.seed ? String(t.seed) : '灵框',
         style: t?.style ? String(t.style) : 'continent',
-        spec: (t?.spec ?? {}) as { [k: string]: number | undefined },
+        spec: { ...(t?.spec ?? {}), protoWeight } as { [k: string]: number | undefined },
         view: t?.view,
         form: 'planet',
         proto,

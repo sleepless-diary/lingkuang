@@ -118,7 +118,7 @@ async function main() {
       toolsRow: !!el.querySelector('.lk-ed__tools #ed-brush')
         && !!el.querySelector('.lk-ed__tools #ed-strength')
         && !!el.querySelector('.lk-ed__tools #ed-visc'),
-      barHasSliders: !!el.querySelector('.lk-ed__bar input[type="range"]'),
+      barHasSliders: !!el.querySelector('.lk-ed__bar #ed-brush, .lk-ed__bar #ed-strength'),
       zoomBtns: !!document.getElementById('ed-zoom-in') && !!document.getElementById('ed-zoom-out') && !!document.getElementById('ed-zoom-fit'),
       canvases: !!c && !!document.getElementById('ed-cursor'),
       cursorPE: getComputedStyle(document.getElementById('ed-cursor')).pointerEvents,

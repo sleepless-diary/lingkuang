@@ -146,7 +146,7 @@ export function planetSpec(style: string, spec?: MapgenSpecInput): { landRatio: 
   const rawSeabed = Number(spec?.seabed ?? 2);
   return {
     landRatio: clamp(Number(spec?.landRatio ?? p.landRatio), 0.05, 0.8),
-    ridges: clamp(Math.round(Number(spec?.ridges ?? 4)), 1, 8),
+    ridges: clamp(Math.round(Number(spec?.ridges ?? 6)), 1, 8),
     rivers: clamp(Math.round(Number(spec?.rivers ?? 1)), 0, 4),
     seabed: clamp(Math.round(Number.isFinite(rawSeabed) ? rawSeabed : 2), 0, 4),
   };
@@ -445,6 +445,8 @@ function boxBlur(src: Float32Array, w: number, h: number, r: number): void {
  *  切点只放在**阶段边界**与**行循环**上：所有跨阶段的中间量都是局部变量，天然连续。 */
 export function* planetFieldGen(seed: string, style: string, spec?: MapgenSpecInput, h: number = PLANET_H, protoIn?: ProtoInput | null): Generator<PlanetProgress, PlanetField, void> {
   const sp = planetSpec(style, spec);
+  /* ⭐ 第一百四十四轮：原型约束强度（0..1，默认 1 = 完全按画的；越小越像"只有个大概方向"） */
+  const protoW = clamp(Number(spec?.protoWeight ?? 1), 0, 1);
   const w = h * 2;
   const n = w * h;
   /* 五个噪声"域"分开（照局部内核的规矩）：同一颗种子下各层互不相关 */
@@ -736,6 +738,9 @@ export function* planetFieldGen(seed: string, style: string, spec?: MapgenSpecIn
         zf = bilin(zFlat, a0, a1, x0, x1, w00, w10, w01, w11);
         clw = bilin(climF, a0, a1, x0, x1, w00, w10, w01, w11);
         nz = bilin(noiseF, a0, a1, x0, x1, w00, w10, w01, w11);
+        /* ⭐ 第一百四十四轮：**原型是弱约束** —— 绘制出来的抬升/压平按 protoW 缩放。
+           protoW=1 完全按你画的；0 = 完全交给程序地形；中间就是"朝这个方向长，但别太死板"。 */
+        zr *= protoW; zg *= protoW; zf *= protoW;
         if (climateAt) climateAt[kk] = clw;
       }
       /* ⭐ 高度**另起一套场**：陆块场只决定海陆（它的等值线就是海岸线），高度是
@@ -877,12 +882,16 @@ export function* planetFieldGen(seed: string, style: string, spec?: MapgenSpecIn
       if (want > hraw[kk]) hraw[kk] = want;
     };
     for (const p of peakCells) {
-      const targetKm = Math.min(peakKm, 0.8 * p.s * ZONE_STRENGTH_MAX);
+      const targetKm = Math.min(peakKm, 1.2 * p.s * ZONE_STRENGTH_MAX);
       const tWant = Math.pow(Math.max(0.001, targetKm / peakKm), 1 / 1.15);
-      const want = maxH * Math.min(1, tWant);
       const px = (((p.k % mw0) + 0.5) / mw0) * w;
       const py = ((((p.k / mw0) | 0) + 0.5) / mh0) * h;
       const kx = Math.round(px), ky = Math.round(py);
+      /* 弱约束：protoW < 1 时只把峰"往目标海拔推一部分"，剩下交回程序地形 */
+      const kk0 = (ky >= 0 && ky < h && kx >= 0 && kx < w) ? ky * w + kx : -1;
+      const tNat = kk0 >= 0 && maxH > 0 ? hraw[kk0] / maxH : 0;
+      const tMix = tNat + (Math.min(1, tWant) - tNat) * protoW;
+      const want = maxH * tMix;
       put(kx, ky, want);
       put(kx - 1, ky, want * 0.94);
       put(kx + 1, ky, want * 0.94);
