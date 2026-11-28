@@ -968,19 +968,30 @@ function scanWorldDir(wsDir, wsName) {
       const nodes = nodesFromIndexFile(idxFile, wsName, d.name, wsDir);
       if (nodes) { timelines[d.name] = nodes; continue; }
     }
-    /* ② 目录里的 .md 有没有一个带 id（灵框写的节点文件） */
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')); } catch (err) { continue; }
+    /* ② 目录里的 .md 有没有一个带 id（灵框写的节点文件）。
+       ⭐ 第一百五十四轮：**再往下一层也看** —— 别人的分类目录常常再分一层
+       （`历史/战役/白色国王之战.md`）。只收一层的话，那些笔记在设定库里根本不存在。 */
+    const files = [];
+    const collectMd = (dirPath, depth) => {
+      let ents = [];
+      try { ents = fs.readdirSync(dirPath, { withFileTypes: true }); } catch (err) { return; }
+      for (const e of ents) {
+        if (e.name.startsWith('.')) continue;
+        const p = path.join(dirPath, e.name);
+        if (e.isDirectory()) { if (depth < 1 && e.name !== 'assets') collectMd(p, depth + 1); continue; }
+        if (e.name.endsWith('.md')) files.push(p);
+      }
+    };
+    collectMd(dir, 0);
     let hasNodeFile = false;
     const imports = [];
-    for (const f of files) {
-      const p = path.join(dir, f);
+    for (const p of files) {
       let raw;
       try { raw = fs.readFileSync(p, 'utf8'); } catch (err) { continue; }
       let n = null;
       try { n = mdToNode(raw); } catch (err) { n = null; }
       if (n && n.id) { hasNodeFile = true; break; }
-      imports.push({ file: f, path: p, raw });
+      imports.push({ file: path.basename(p), path: p, raw });
     }
     if (hasNodeFile) { timelines[d.name] = scanTimelineDir(dir, wsName, d.name); continue; }
     /* ③ 一个 id 都没有 ⇒ 分类目录：里面的笔记当实体（类型 = 目录名） */
@@ -1007,7 +1018,12 @@ function importId(rel) {
 }
 
 /** 分类目录里的笔记 → 实体数组。**不写 frontmatter id**：id 由路径算，
- *  这样灵框永远不会往用户的笔记里塞一个它自己才认识的键。 */
+ *  这样灵框永远不会往用户的笔记里塞一个它自己才认识的键。
+ *
+ *  ⭐ 第一百五十四轮：正文里那种 `- 种族：普兽` 的字段行也读进 `properties`（用户库里 123 个文件、
+ *  853 行是这么写的，不读的话设定库里这些字段一片空白）。
+ *  ⚠️ **只读**：写回是整段正文替换，这些字段不会被写回文件 —— 在灵框里改它们，下次回扫会变回原样。
+ *  真要能改，得把 `- 键：值` 那几行单独改写（留给"字段的三种写法"那一轮）。 */
 function importsToEntities(list) {
   const out = [];
   for (const it of list) {
@@ -1021,7 +1037,14 @@ function importsToEntities(list) {
       importPath: rel,
     };
     if (n && n.desc) e.desc = n.desc;
-    if (n && n.properties && Object.keys(n.properties).length) e.properties = n.properties;
+    const props = { ...((n && n.properties) || {}) };
+    let bodyFields = 0;
+    for (const f of mdDoc.bodyFields(e.doc)) {
+      bodyFields++;
+      if (props[f.key] === undefined && f.value !== '') props[f.key] = f.value;
+    }
+    if (Object.keys(props).length) e.properties = props;
+    if (bodyFields) e.bodyFieldsRead = bodyFields;
     out.push(e);
   }
   return out;
@@ -1298,8 +1321,7 @@ ipcMain.handle('vault:delete-timeline', (e, { wsName, tlName }) => {
     return { ok: true, moved: ent ? 1 : 0, entry: ent };
   } catch (err) { return { ok: false, error: String(err) }; }
 });
-ipcMain.handle('vault:delete-world', (e, { wsName }) => {
-  try {
+ipcMain.handle('vault:delete-world', (e, { wsName }) => {  try {
     const ent = moveToTrash(REL_WORLD(wsName), { kind: 'world', title: wsName, world: wsName });
     return { ok: true, moved: ent ? 1 : 0, entry: ent };
   } catch (err) { return { ok: false, error: String(err) }; }
@@ -1319,6 +1341,16 @@ ipcMain.handle('vault:ensure-world', (e, payload) => {
     const dir = WORLD_ROOT(name);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return { ok: true, path: dir };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+/* 库的读法：`<vault>/.lingkuang/vault.json` 的 `worldsBase`（第一百五十二轮）。
+   渲染层那条「这个库像是按 `设定/` 分世界的，要不要按这个读法打开」的提示条点「按这个打开」时调它。
+   ⚠️ 只写一个读法文件，**不碰任何笔记**；写错路径会被 vault-config 归一作废成默认读法。 */
+ipcMain.handle('vault:set-worlds-base', (e, { base } = {}) => {
+  try {
+    const p = vaultCfg.writeConfig(VAULT_DIR(), { worldsBase: base });
+    return { ok: true, path: p, worldsBase: vaultCfg.readConfig(VAULT_DIR()).worldsBase };
   } catch (err) { return { ok: false, error: String(err) }; }
 });
 

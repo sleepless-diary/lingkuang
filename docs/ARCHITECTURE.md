@@ -3511,3 +3511,45 @@ vault watcher 自激）。**只要还会把用户的文件重排一遍，那个�
   ★11 vault 顶层**没有**长出错位的 `第一世界/`。
 - 回归全绿：`entity-vault` 17/17、`index-timeline` 15/15、`vault-import` 12/12、`vault-merge` 12/12、
   `md-editor` 11/11；纯 Node 四个守卫 18/18、10/10、19/19、7/7、226/226。
+
+## 2026-11-28 · 导入：问清楚读法、再往里一层、字段读得懂（第一百五十三 / 一百五十四轮）
+
+### ① 启动时问一次「这个库该怎么读」（第一百五十三轮）
+
+上一轮把读法机制做出来了（`.lingkuang/vault.json` 的 `worldsBase`），但没有界面 —— 用户得手写那个文件。
+现在启动时：**没有读法配置** + `appInfo.worldCandidates` 有候选 ⇒ 弹一条壳级横幅
+（`src/main.ts` 的 `offerVaultImport()`，用 `src/ui/alert.ts` 的 `showShellAlert`）：
+
+- 主按钮「按「设定/」打开」→ `api.setWorldsBase()` 写 `<vault>/.lingkuang/vault.json` → `location.reload()`
+  （读法变了 = 世界的边界变了，整棵数据必须重建）；
+- 次按钮「保持现状」→ 按库路径记进 localStorage（`lingkuang-import-asked:<vault>`），同一个库不再问。
+- **不自动套用**：平行两棵树（`设定/` 正文、`整理/` 索引）都符合判据，只有作者知道选哪棵。
+
+守卫 `tools/e2e/vault-import-offer.cjs` **11/11**：横幅出现且说明是哪一层、两个出口、主操作在第一个、
+「保持现状」不写文件且重载后不再问、清掉记忆后回来、点主按钮写出配置并重载、重载后世界变成两个。
+
+### ② 分类目录再往里一层（第一百五十四轮）
+
+`历史/战役/白色国王之战.md` 这种「分类目录下面再分一层」以前收不到（只扫一层），
+现在 `collectMd(dir, 0)` 递归一层（深度 1）。守卫 `vault-import.cjs` ★12/★13（**14/14** 那一轮）。
+
+### ③ `- 键：值` 字段行读得懂、也写得回
+
+用户库里 123 个文件、**853 行**字段是这么写的（`- 种族：普兽`），而导入时只认 frontmatter ⇒ 面板一片空白。
+
+- **读**：`importsToEntities()` 用 `mdDoc.bodyFields()` 把正文里的字段行并进 `properties`。
+- **看得见**：设定库的字段面板是**按模板**渲染的（模板空就只写"这个类型还没有字段"），
+  所以 `vaultToWorldData()` 给导入类型补的模板 = 这类笔记里实际出现过的字段名并集（一律 `text`）。
+- **写得回**：`md-doc.js` 新增 `withBodyFields(body, props)` —— 只改写命中的那一段。
+  ⚠️ 一行里可以用 `|` 串多个字段（`- 身高：154cm | 性别：女`），所以是**按段匹配**再拼回去：
+  改「性别」不会把「身高」抹掉。
+- `applyImportedEntity()`：没有 `#正文：` 段的笔记 = 先改字段行、再整段替换正文（仍然是整段，不会长出副本）。
+
+守卫：纯 Node `guard:import` **15/15**（含 `|` 多字段、值没变返回原文）；真机 `vault-import` **20/20**：
+★15/★16 字段读进面板、★17 读字段不改文件、★18 改字段写回那一行、★19 邻字段与 tags 不动、★20 不长 `#正文：`。
+
+### 回归
+
+纯 Node 五个守卫：226/226、19/19、7/7、15/15、18/18；
+真机：`entity-vault` 17/17、`index-timeline` 15/15、`vault-import` 20/20、`vault-merge` 12/12、
+`md-editor` 11/11、`vault-worlds-base` 12/12、`vault-import-offer` 11/11。

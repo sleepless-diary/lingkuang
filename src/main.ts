@@ -114,6 +114,60 @@ function mountDataCorruptAlert(info: DataCorruptInfo): void {
   });
 }
 
+/** ⭐ 第一百五十三轮：**这个库该怎么读** —— 只在「还没有读法配置」且「探测到候选世界目录」时问一次。
+ *
+ *  为什么必须问而不是猜：用户的库常有平行的两棵树（`设定/` 是正文、`整理/` 是同一批世界的索引笔记），
+ *  两棵都符合"装世界的抽屉"的判据。猜错 = 整个世界读成另一套东西，比多问一句贵得多。
+ *
+ *  两个出口都写清楚：
+ *    · 「按 `设定/` 打开」→ 写 `<vault>/.lingkuang/vault.json`（只写读法，不碰任何笔记）→ 重载；
+ *    · 「保持现状」→ 记进 localStorage（按库路径分键），以后不再问同一个库。
+ */
+async function offerVaultImport(): Promise<void> {
+  const api = (window as any).lingkuangAPI;
+  if (!api?.appInfo || !api?.setWorldsBase) return;
+  let info: any = null;
+  try { info = await api.appInfo(); } catch { return; }
+  if (!info || info.worldsBase) return;                     /* 已经有读法了，不再问 */
+  const cands = Array.isArray(info.worldCandidates) ? info.worldCandidates : [];
+  if (!cands.length) return;
+  const vault = String(info.vault ?? '');
+  const key = `lingkuang-import-asked:${vault}`;
+  try { if (localStorage.getItem(key)) return; } catch { /* localStorage 被禁也别挡启动 */ }
+
+  const c = cands[0] as { base: string; children: number; withIndex: number };
+  showShellAlert({
+    id: 'vault-import',
+    tone: 'warn',
+    title: `这个库像是按「${c.base}/」分世界的`,
+    body: `${c.base}/ 下面有 ${c.children} 个目录像是一个个世界（其中 ${c.withIndex} 个带「时间线.md」）。`
+      + '现在灵框是按「顶层目录 = 一个世界」在读的 —— 那样「' + c.base + '」会变成一个世界，'
+      + '它下面的目录会变成这个世界的时间线。要按哪种读？'
+      + `（选「按这个打开」只会写一个读法文件 ${'.lingkuang/vault.json'}，不动你的任何笔记。）`,
+    actions: [
+      {
+        text: `按「${c.base}/」打开`,
+        primary: true,
+        onClick: async () => {
+          try {
+            const r = await api.setWorldsBase(c.base);
+            if (!r || !r.ok) return;
+            removeShellAlert('vault-import');
+            window.location.reload();          /* 读法变了 = 世界的边界变了，整棵数据要重建 */
+          } catch { /* 写不进去就维持原样，横幅留在那儿 */ }
+        },
+      },
+      {
+        text: '保持现状',
+        onClick: () => {
+          try { localStorage.setItem(key, '1'); } catch { /* 记不住就下次再问 */ }
+          removeShellAlert('vault-import');
+        },
+      },
+    ],
+  });
+}
+
 /** 把扫描到的实体摊平成 `{ id: Entity }`：**文件为源**（Obsidian 改过的值生效），
  *  但保留 base 里文件没写的字段（用扩展展开就能让它熬过每一次回扫）。文件里没有的实体就是不在了。
  *  ⚠️ `frames`（演变帧）是**例外里的例外**：它以 .md 里的 `#演变：` 段为源，
@@ -190,9 +244,19 @@ function vaultToWorldData(
     if (!Object.keys(entityTypes).length) {
       for (const t of BUILTIN_ENTITY_TYPES) entityTypes[t.id] = { id: t.id, name: t.name, fields: t.fields.map((f) => ({ ...f })) };
     }
+    /* 导入来的类型：模板 = 这类笔记里实际出现过的字段名（并集），一律按「短文本」。
+       为什么要做这一步：设定库字段面板是**按模板**渲染的，模板空 ⇒ 面板只写"这个类型还没有字段"，
+       于是用户笔记里 `- 阵营：星之国` 这些字段读进来了却一个都看不见。 */
+    const derivedFields = new Map<string, string[]>();
     for (const e of Object.values(mergedEntities) as any[]) {
       const t = e && e.typeId;
-      if (t && !entityTypes[t]) entityTypes[t] = { id: t, name: t, fields: [] };
+      if (!t || entityTypes[t]) continue;
+      const keys = derivedFields.get(t) ?? [];
+      for (const k of Object.keys(e.properties ?? {})) if (!keys.includes(k)) keys.push(k);
+      derivedFields.set(t, keys);
+    }
+    for (const [t, keys] of derivedFields) {
+      entityTypes[t] = { id: t, name: t, fields: keys.map((name) => ({ name, type: 'text' })) };
     }
     worldsets[wsName] = {
       ...baseWs,
@@ -507,6 +571,11 @@ async function main() {
      放在这里而不是 loadData 里：横幅要说的话取决于「vault 有没有兜住」，
      而那要等 vault 扫描完才知道。 */
   if (corrupt) mountDataCorruptAlert(corrupt);
+  /* ⭐ 第一百五十三轮：**库的读法提示**。别人的库常是两层（`设定/第一世界/{时间线.md, 历史/…}`），
+     而默认读法是「顶层目录 = 一个世界」⇒ `设定` 成了世界、`第一世界` 成了它下面的一条时间线。
+     这里只在「没有读法配置」且「探测到候选」时问一次；选完写 `<vault>/.lingkuang/vault.json` 再重载。
+     不自动套用：用户的库常常有平行的两棵树（`设定/` 是正文、`整理/` 是索引笔记），只有作者知道选哪棵。 */
+  void offerVaultImport();
 
   /* 启动时补写一遍实体（**只写实体、不写节点**）：writeAll 只在「store 有改动」时才触发，
      于是升级前就存在的 JSON-only 实体要等用户碰它一下才会变成文件 —— 而这条链路的目的

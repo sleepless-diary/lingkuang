@@ -29,7 +29,9 @@ tags:
 1264年：[[第二次蚀渊入侵]]
 `, 'utf8');
 
-/* ② 分类目录 `历史/`：普通笔记（没有 frontmatter id，正文是散文） */
+/* ② 分类目录 `历史/`：普通笔记（没有 frontmatter id，正文是散文）
+   ⚠️ 正文里故意放两行 `- 键：值` —— 用户库里 123 个文件是这么写字段的（853 行），
+   导入时要把它们读进属性面板（只读，不写回）。 */
 const hist = path.join(VAULT, WS, '历史');
 fs.mkdirSync(hist, { recursive: true });
 fs.writeFileSync(path.join(hist, '第二次蚀渊入侵.md'), `---
@@ -38,6 +40,9 @@ tags:
     - 第一世界
 ---
 # 第二次蚀渊入侵
+
+- 阵营：星之国
+- 规模：三城
 
 1264 年，蚀渊从北方裂口涌出。
 
@@ -58,7 +63,17 @@ tags:
 兽人的三块大陆之一。
 `, 'utf8');
 
+/* ④ **再往下一层**的分类目录（第一百五十四轮）：`历史/战役/…`
+   只收一层的话，这种笔记在设定库里根本不存在。 */
+const war = path.join(hist, '战役');
+fs.mkdirSync(war, { recursive: true });
+fs.writeFileSync(path.join(war, '白色国王之战.md'), `# 白色国王之战
+
+870 年，白色国王在内陆打了三年。
+`, 'utf8');
+
 console.log('已播种「别人的库」：');
 console.log('  ' + path.join(VAULT, WS, '时间线.md') + '（3 条，末条指向 历史/第二次蚀渊入侵.md）');
 console.log('  ' + path.join(hist, '第二次蚀渊入侵.md'));
+console.log('  ' + path.join(war, '白色国王之战.md') + '（分类目录再往下一层）');
 console.log('  ' + path.join(geo, '启源大陆.md'));

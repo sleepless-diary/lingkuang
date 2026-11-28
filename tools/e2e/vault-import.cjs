@@ -108,8 +108,64 @@ async function main() {
   check('★10 时间线索引一个字节没动', read(IDX) === idxBefore, diffOf(idxBefore, read(IDX)));
   check('★11 地理/启源大陆.md 也还在原处', exists(GEO), null);
 
+  /* ── ⑤ 再往下一层的分类目录也得进来（历史/战役/…） ── */
+  const NESTED = path.join(VAULT, WS_NAME, '历史', '战役', '白色国王之战.md');
+  const nestedRow = await waitFor(async () => Number(await ev(`[...document.querySelectorAll('[data-cx-id^="imp-"]')].filter((r) => (r.textContent || '').includes('白色国王之战')).length`)) >= 1);
+  check('★12 `历史/战役/白色国王之战.md` 也进了设定库（分类目录递归一层）', nestedRow, null);
+
+  const nestedBefore = read(NESTED);
+  await ev(`(() => {
+    const hit = [...document.querySelectorAll('[data-cx-id^="imp-"]')].find((r) => (r.textContent || '').includes('白色国王之战'));
+    if (!hit) return false;
+    hit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  await waitFor(async () => String(await ev(`document.querySelector('#cx-doc .lkmd-src')?.value ?? ''`)).includes('打了三年'));
+  await ev(`(() => { const t = document.querySelector('#cx-doc .lkmd-src'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); return true; })()`);
+  await send('Input.insertText', { text: '（嵌套守卫）' });
+  await sleep(150);
+  await ev(`document.querySelector('#cx-search')?.focus(); true`);
+  const nestedWrote = await waitFor(() => read(NESTED).includes('（嵌套守卫）'), 9000);
+  check('★13 嵌套那条的正文写回它自己那份文件', nestedWrote && diffOf(nestedBefore, read(NESTED)).length === 1, diffOf(nestedBefore, read(NESTED)));
+
   const errs = await ev(`window.__errs ?? []`);
-  check('★12 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);
+  check('★14 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);
+
+  /* ── ⑥ 正文里的 `- 键：值` 字段行要读进属性面板（只读） ── */
+  await ev(`(() => {
+    const hit = [...document.querySelectorAll('[data-cx-id^="imp-"]')].find((r) => (r.textContent || '').includes('第二次蚀渊入侵'));
+    if (!hit) return false;
+    hit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  await sleep(900);
+  const fieldVal = (name) => `(() => {
+    const rows = [...document.querySelectorAll('#cx-fields > div')];
+    const r = rows.find((x) => (x.firstElementChild?.textContent || '').trim() === ${JSON.stringify(name)});
+    return r ? (r.querySelector('input,textarea')?.value ?? null) : null;
+  })()`;
+  const camp = await ev(fieldVal('阵营'));
+  const scale = await ev(fieldVal('规模'));
+  check('★15 正文里的 `- 阵营：星之国` 读进了属性面板', camp === '星之国', camp);
+  check('★16 `- 规模：三城` 也读进来了', scale === '三城', scale);
+  check('★17 读字段没有改动那份笔记', read(HIST).includes('- 阵营：星之国') && read(HIST).includes('- 规模：三城'), null);
+
+  /* ── ⑦ 在面板里改一个字段：写回用户自己那种 `- 键：值` 行（不是整段重写） ── */
+  await ev(`(() => {
+    const rows = [...document.querySelectorAll('#cx-fields > div')];
+    const r = rows.find((x) => (x.firstElementChild?.textContent || '').trim() === '阵营');
+    const el = r && r.querySelector('input,textarea');
+    if (!el) return false;
+    el.value = '兽人联邦';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  const fieldWrote = await waitFor(() => read(HIST).includes('- 阵营：兽人联邦'), 9000);
+  const histAfterField = read(HIST);
+  check('★18 改字段写回 `- 阵营：…` 那一行', fieldWrote, histAfterField.split('\n').slice(0, 10));
+  check('★19 `- 规模：三城` 没被连带改掉、tags 还在',
+    histAfterField.includes('- 规模：三城') && histAfterField.includes('    - 第一世界'), null);
+  check('★20 写回没有长出 `#正文：` 副本', !histAfterField.includes('#正文：'), null);
 
   const pass = results.filter(Boolean).length;
   console.log(`\n${pass}/${results.length} 通过`);

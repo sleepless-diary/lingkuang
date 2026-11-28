@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   openExternal: (url) => ipcRenderer.invoke('app:open-external', { url }),
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),
   appInfo: () => ipcRenderer.invoke('app:info'),
+  /* 库的读法（第一百五十二轮）：把世界父目录改成哪个 —— 写 `<vault>/.lingkuang/vault.json` */
+  setWorldsBase: (base) => ipcRenderer.invoke('vault:set-worlds-base', { base }),
   /* 回收站（vault/.trash + index.json）：列表 / 恢复 / 彻底删除 */
   trashList: () => ipcRenderer.invoke('vault:trash-list'),
   trashRestore: (items) => ipcRenderer.invoke('vault:trash-restore', { items }),

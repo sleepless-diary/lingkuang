@@ -453,13 +453,48 @@ function replaceWholeBody(prev, doc) {
   return renderDoc(d);
 }
 
+/** 把正文里 `- 键：值` 那几行按 `properties` 改写（**只动命中的那一段**，其余字节一个不动）。
+ *
+ *  这是「导入来的笔记」的字段写回：用户的写法是 `- 种族：普兽`，我们就改冒号后面那截。
+ *  ⚠️ 一行里可以用 `|` 串多个字段（用户的 `- 身高：154cm | 性别：女`）—— 按段匹配，别整行替换，
+ *  否则改「性别」会把「身高」一起抹掉。 */
+function withBodyFields(bodyText, props) {
+  const p = props || {};
+  const src = String(bodyText ?? '');
+  const lines = splitLinesKeepEol(src);
+  const has = (k) => Object.prototype.hasOwnProperty.call(p, k);
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const bare = stripEol(lines[i]);
+    const m = /^(\s*[-*]\s+)(.*)$/.exec(bare);
+    if (!m) continue;
+    const segs = m[2].split('|');
+    let touched = false;
+    const next = segs.map((seg) => {
+      const sm = /^(\s*)([^：:\n]{1,24})([：:]\s*)(.*?)(\s*)$/.exec(seg);
+      if (!sm) return seg;
+      const key = sm[2].trim();
+      if (!has(key)) return seg;
+      const want = String(p[key] ?? '');
+      if (sm[4] === want) return seg;
+      touched = true;
+      return `${sm[1]}${sm[2]}${sm[3]}${want}${sm[5]}`;
+    });
+    if (!touched) continue;
+    lines[i] = m[1] + next.join('|') + (eolOf(lines[i]) || '');
+    changed = true;
+  }
+  return changed ? lines.join('') : src;
+}
+
 /** 往「导入来的笔记」写正文 / 字段：有 `#正文：` 段就只动那一段，没有就整段替换。
  *  `keepUnknown` 全程打开 —— 那份文件的 frontmatter 是作者自己的。 */
 function applyImportedEntity(prev, e) {
   if (/^#{1,6}[ \t]*正文[ \t]*[：:][ \t]*$/m.test(prev)) {
     return applyEntityMd(prev, { doc: e.doc, properties: e.properties, desc: e.desc }, undefined, { keepUnknown: true });
   }
-  return replaceWholeBody(prev, e.doc);
+  /* 没有 `#正文：` 段的笔记：字段行就地改写，再整段替换正文 */
+  return replaceWholeBody(prev, withBodyFields(e.doc, e.properties));
 }
 
 /* ══ 只读：正文里「人写的那套结构」（导入用） ═══════════════════════════ */
@@ -509,7 +544,7 @@ module.exports = {
   /* 段落 */
   getSection, setSection,
   /* 合并（写盘唯一入口） */
-  applyNodeMd, applyEntityMd, applyImportedEntity, replaceWholeBody, yearToDateStr, framesBody,
+  applyNodeMd, applyEntityMd, applyImportedEntity, replaceWholeBody, withBodyFields, yearToDateStr, framesBody,
   /* 只读 */
   bodyFields, statsOf, PRESERVE_KEYS,
 };

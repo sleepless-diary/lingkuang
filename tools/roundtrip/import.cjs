@@ -105,6 +105,27 @@ const NOTE = [
   check('⑤ 清空后 tags 没丢', out.includes('    - 第一世界'), null);
 }
 
+/* ⑥ 正文里的 `- 键：值` 字段行：改一个字段只动那一段；`|` 串多个字段时不能连带别人 */
+{
+  const body = '# 芙兰\n\n- 种族：普兽\n- 身高：154cm | 性别：女\n\n正文在下面。\n';
+  const note = '---\ntags:\n    - 人物\n---\n' + body;
+
+  const a = md.withBodyFields(body, { 种族: '兽人' });
+  check('⑥ 改一个字段只动那一段', a.includes('- 种族：兽人') && a.includes('- 身高：154cm | 性别：女'), a);
+
+  const b = md.withBodyFields(body, { 性别: '男' });
+  check('⑥ 一行里 `|` 串两个字段时只改命中的那个', b.includes('- 身高：154cm | 性别：男') && b.includes('- 种族：普兽'), b);
+
+  const c = md.withBodyFields(body, { 种族: '普兽', 身高: '154cm', 性别: '女' });
+  check('⑥ 值没变 ⇒ 原样返回', c === body, c === body);
+
+  const out = md.applyImportedEntity(note, { doc: body, properties: { 种族: '兽人' } });
+  check('⑥ 写回整份笔记：只改字段那一段，frontmatter 与正文其他行不动',
+    out.includes('- 种族：兽人') && out.includes('正文在下面。') && out.startsWith('---\ntags:\n    - 人物\n---\n'),
+    out);
+  check('⑥ 字段行没被当成两次（没有长出 `#正文：`）', !out.includes('#正文：'), null);
+}
+
 const pass = results.filter(Boolean).length;
 console.log(`\n${pass}/${results.length} 通过`);
 process.exitCode = pass === results.length ? 0 : 1;
