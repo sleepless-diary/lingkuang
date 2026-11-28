@@ -15,7 +15,8 @@
     "guard:timeline": "node tools/roundtrip/timeline.cjs",
     "guard:merge": "node tools/roundtrip/merge.cjs",
     "guard:import": "node tools/roundtrip/import.cjs",
-    "guard:worlds": "node tools/roundtrip/vault-config.cjs"
+    "guard:worlds": "node tools/roundtrip/vault-config.cjs",
+    "guard:split": "node tools/roundtrip/split.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
@@ -29,6 +30,7 @@
     "files": [
       "main.js",
       "md-doc.js",
+      "md-split.js",
       "md-index.js",
       "vault-config.js",
       "preload.js",
