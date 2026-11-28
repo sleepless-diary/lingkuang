@@ -39,6 +39,20 @@ type: 角色
 索引模式里的一个实体。
 `, 'utf8');
 
+/* 重节点的详情页：索引里 `1264年：[[第二次蚀渊入侵]]` 指的就是它。
+   ⚠️ 故意写成**用户自己的散文**（没有 frontmatter id、没有 `#正文：` 段）：
+   这是"行末链接指过去的那份笔记"最常见的形状，重节点必须能读它、也能把改过的正文写回去。 */
+fs.writeFileSync(path.join(VAULT, WS, '第二次蚀渊入侵.md'), `# 第二次蚀渊入侵
+
+1264 年，蚀渊从北方裂口涌出。
+
+## 后果
+
+- 三座城被吞
+- 北境的哨所全部失联
+`, 'utf8');
+
 console.log('已播种索引模式世界：');
-console.log('  ' + path.join(VAULT, WS, '时间线.md') + '（4 条：轻节点 ×3 + 重节点 ×1 + 一条区间）');
+console.log('  ' + path.join(VAULT, WS, '时间线.md') + '（4 条：轻节点 ×2 + 区间 ×1 + 重节点 ×1）');
+console.log('  ' + path.join(VAULT, WS, '第二次蚀渊入侵.md') + '（重节点的详情页，纯散文）');
 console.log('  ' + path.join(entDir, '银发少女.md'));

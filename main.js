@@ -734,15 +734,39 @@ function findIndexFile(dir, tlName) {
   return null;
 }
 
+/** 世界目录里所有 `.md` 的「文件名（不含扩展名）→ 路径」表。索引行末的 `[[标题]]` 靠它找到那个笔记。
+ *  只收**先见到的那个**（同名多份时按目录遍历顺序），深度 3 层、跳过 `assets` 与隐藏目录。 */
+function buildDocIndex(wsDir) {
+  const byName = new Map();
+  const walk = (dir, depth) => {
+    let ents;
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (err) { return; }
+    for (const ent of ents) {
+      if (ent.name.startsWith('.')) continue;
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (depth < 3 && ent.name !== 'assets') walk(p, depth + 1);
+        continue;
+      }
+      if (!ent.name.endsWith('.md')) continue;
+      const base = ent.name.replace(/\.md$/, '');
+      if (!byName.has(base)) byName.set(base, p);
+    }
+  };
+  walk(wsDir, 0);
+  return byName;
+}
+
 /** 索引文件的正文行 → 节点数组。没有 dated 行就返回 null（= 不是索引模式）。
- *  ⚠️ v1 只做「轻节点」：一行一条，属性只有年份 / 标题 / 链接本身。
- *  行末带 `[[链接]]` 的重节点，正文仍在那个文件里（灵框不改它，只把链接原样保留在行上）。 */
-function nodesFromIndexFile(file, wsName, tlName) {
+ *  轻节点：一行一条，属性只有年份 / 标题。
+ *  重节点（行末 `[[链接]]`）：**正文从那个笔记里读**（`linkedFile`），写回也写到那边。 */
+function nodesFromIndexFile(file, wsName, tlName, wsDir) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return null; }
   const doc = mdIndex.parseIndex(text);
   const dated = doc.entries.filter((e) => e.kind === 'dated');
   if (!dated.length) return null;
+  const docIndex = dated.some((e) => e.link) ? buildDocIndex(wsDir || path.dirname(file)) : null;
   const used = new Map();
   return dated.map((e) => {
     /* 同标题两条（一个文件里真会有人这么写）时给后一条加后缀，别让 id 撞 */
@@ -767,19 +791,91 @@ function nodesFromIndexFile(file, wsName, tlName) {
     if (e.end !== undefined && e.end !== null && e.end !== e.start) node.endYear = e.end;
     if (e.link) node.indexLink = e.link;
     if (e.note) node.indexNote = e.note;
+
+    /* 重节点：把行末那个 `[[链接]]` 指到的笔记读进来（正文 / 描述 / 字段），写回也走它 */
+    if (e.link && docIndex) {
+      const base = String(e.link).split(/[\\/]/).pop().replace(/\.md$/, '');
+      const linked = docIndex.get(base);
+      if (linked && path.resolve(linked) !== path.resolve(file)) {
+        node.linkedFile = linked;
+        try {
+          const raw = fs.readFileSync(linked, 'utf8');
+          if (linked.includes(path.sep + ENTITY_DIR + path.sep)) {
+            const ent = mdToEntity(raw);
+            if (ent) {
+              node.entityId = ent.id;
+              node.desc = String(ent.doc || '').split('\n')[0].slice(0, 160);
+            }
+          } else {
+            const ln = mdToNode(raw);
+            if (ln) {
+              if (ln.id) node.linkedNodeId = ln.id;
+              node.desc = ln.desc ?? '';
+              node.doc = ln.doc ?? '';
+              if (ln.properties) node.properties = ln.properties;
+            }
+          }
+        } catch (err) { /* 读不了就当纯轻节点 */ }
+      }
+    }
     return node;
   });
 }
 
-/** 索引节点写回：只改它那一行（年份 / 标题）。返回是否真的改了文件。 */
+/** 索引节点写回。两件事，各自只动自己那一处：
+ *  ① 行末 `[[链接]]` 指到的那个笔记 → 正文 / 描述写**那边**（`keepUnknown`：那份文件不是灵框拥有的）；
+ *  ② 索引里那一行 → 年份 / 标题。返回是否真的改了文件。 */
 function writeIndexNodeSync(node) {
+  let changed = false;
+
+  /* ① 链接的笔记 */
+  if (node.linkedFile && fs.existsSync(node.linkedFile)) {
+    const prev = fs.readFileSync(node.linkedFile, 'utf8');
+    const next = renderLinkedBody(prev, node);
+    if (next !== null && next !== prev) {
+      fs.writeFileSync(node.linkedFile, next, 'utf8');
+      changed = true;
+    }
+  }
+
+  /* ② 索引里那一行 */
   const file = node.indexFile;
-  if (!file || !fs.existsSync(file)) return false;
-  const prev = fs.readFileSync(file, 'utf8');
-  const next = mdIndex.applyNodeToIndex(prev, node);
-  if (!next.changed) return false;
-  fs.writeFileSync(file, next.text, 'utf8');
-  return true;
+  if (file && fs.existsSync(file)) {
+    const prev = fs.readFileSync(file, 'utf8');
+    const next = mdIndex.applyNodeToIndex(prev, node);
+    if (next.changed) {
+      fs.writeFileSync(file, next.text, 'utf8');
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** 把「灵框里这个节点的正文」写进链接的那个笔记。两种形状：
+ *  · 已经带 `#正文：` 段（灵框管过的节点文件）⇒ 走 `applyNodeMd`，只动那一段；
+ *  · 还是用户自己的散文（没有 `#正文：` 段）⇒ **整段正文替换**（读的时候整段就是 doc，
+ *    写回去也整段替换 —— 不会在原文上面再长出一份 `#正文：` 副本）。
+ *  返回新文本；没什么可写时返回 null。 */
+function renderLinkedBody(prev, node) {
+  if (node.linkedFile && node.linkedFile.includes(path.sep + ENTITY_DIR + path.sep)) return null;   /* 实体文件：不在这里写 */
+  const hasBodyTag = /^#{1,6}[ \t]*正文[ \t]*[：:][ \t]*$/m.test(prev);
+  if (hasBodyTag) {
+    let ln = null;
+    try { ln = mdToNode(prev); } catch (err) { ln = null; }
+    const target = {
+      id: ln && ln.id ? ln.id : undefined,
+      doc: node.doc ?? (ln && ln.doc) ?? '',
+      desc: node.desc ?? (ln && ln.desc) ?? '',
+    };
+    return applyNodeMd(prev, target, { keepUnknown: true });
+  }
+  const d = mdDoc.parseDoc(prev);
+  const want = String(node.doc ?? '');
+  const cur = d.body.replace(/\s+$/, '');
+  if (cur === want.replace(/\s+$/, '')) return null;
+  const tail = /(\r\n|\n|\r)$/.test(d.body) ? d.eol : '';
+  d.body = want + tail;
+  return mdDoc.renderDoc(d);
 }
 
 /** 删索引节点 = 删那一行。删之前把整份文件快照进 `.trash`（孤儿项，回收站里找得回）。 */
@@ -804,7 +900,7 @@ function scanTimelineDir(tlDir, wsName, tlName) {
   /* 索引模式优先：目录里有 `时间线.md`（或与时间线同名的那份）⇒ 它就是这条时间线的节点表 */
   const idxFile = findIndexFile(tlDir, tlName);
   if (idxFile) {
-    const nodes = nodesFromIndexFile(idxFile, wsName, tlName);
+    const nodes = nodesFromIndexFile(idxFile, wsName, tlName, path.dirname(tlDir));
     if (nodes) return nodes;
   }
   const nodesById = new Map();
@@ -854,7 +950,7 @@ function scanWorldDir(wsDir, wsName) {
   if (!tls['时间线']) {
     const rootIdx = findIndexFile(wsDir, null);
     if (rootIdx) {
-      const nodes = nodesFromIndexFile(rootIdx, wsName, '时间线');
+      const nodes = nodesFromIndexFile(rootIdx, wsName, '时间线', wsDir);
       if (nodes) tls['时间线'] = nodes;
     }
   }

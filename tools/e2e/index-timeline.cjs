@@ -120,6 +120,33 @@ async function main() {
   const errs = await ev(`window.__errs ?? []`);
   check('★11 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);
 
+  /* ── ⑤ 重节点：行末 `[[链接]]` 指过去的那份笔记 —— 正文从它读，改完写回它，索引行不动 ── */
+  const NOTE = path.join(VAULT, WS_NAME, '第二次蚀渊入侵.md');
+  const pickHeavy = await ev(`(() => {
+    const hit = [...document.querySelectorAll('[data-act="node"]')].find((r) => (r.textContent || '').includes('第二次蚀渊入侵'));
+    if (!hit) return false;
+    hit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  await waitFor(async () => String(await ev(`document.querySelector('#cx-doc .lkmd-src')?.value ?? ''`)).includes('北方裂口'));
+  const docText = String(await ev(`document.querySelector('#cx-doc .lkmd-src')?.value ?? ''`));
+  check('★12 重节点的正文来自行末链接指的那份笔记',
+    pickHeavy === true && docText.includes('北方裂口') && docText.includes('三座城被吞'), docText.slice(0, 60));
+
+  const idxBefore = read(IDX);
+  const noteBefore = read(NOTE);
+  await ev(`(() => { const t = document.querySelector('#cx-doc .lkmd-src'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); return true; })()`);
+  await send('Input.insertText', { text: '（重节点守卫）' });
+  await sleep(150);
+  await ev(`document.querySelector('#cx-search')?.focus(); true`);
+  const wrote = await waitFor(() => read(NOTE).includes('（重节点守卫）'), 8000);
+  const noteAfter = read(NOTE);
+  check('★13 改正文写回那份笔记', wrote, noteAfter.slice(-60));
+  check('★14 索引文件一个字节没动', read(IDX) === idxBefore, diffOf(idxBefore, read(IDX)));
+  check('★15 笔记里没有长出 `#正文：` 副本（整段替换而不是追加）',
+    !noteAfter.includes('#正文：') && noteAfter.includes('第二次蚀渊入侵') && diffOf(noteBefore, noteAfter).length === 1,
+    diffOf(noteBefore, noteAfter));
+
   const pass = results.filter(Boolean).length;
   console.log(`\n${pass}/${results.length} 通过`);
   process.exit(pass === results.length ? 0 : 1);

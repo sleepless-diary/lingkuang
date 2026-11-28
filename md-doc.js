@@ -352,8 +352,10 @@ function yearToDateStr(n) {
   return s;
 }
 
-/** frontmatter 键：写 desired 里有的、删 desired 里没有的（PRESERVE_KEYS 与 fixed 不动） */
-function mergeKeys(doc, desired, fixed) {
+/** frontmatter 键：写 desired 里有的、删 desired 里没有的（PRESERVE_KEYS 与 fixed 不动）。
+ *  `keepUnknown` = **不删**灵框没见过的键 —— 给"不是灵框拥有的文件"用（索引行指过去的那个笔记：
+ *  它的 frontmatter 是用户自己写的，删一个键就是数据损失）。 */
+function mergeKeys(doc, desired, fixed, keepUnknown) {
   ensureFm(doc);
   const seen = new Set();
   for (const [key, raw] of desired) {
@@ -363,6 +365,7 @@ function mergeKeys(doc, desired, fixed) {
     setFieldRaw(doc, key, raw);
     seen.add(key);
   }
+  if (keepUnknown) return;
   for (const b of [...doc.blocks]) {
     if (!b.key) continue;
     if (seen.has(b.key) || fixed.has(b.key) || PRESERVE_KEYS.has(b.key)) continue;
@@ -378,9 +381,10 @@ const ENTITY_FIXED = new Set(['id', 'name', 'type']);
 
 /**
  * 节点 → 文本（全量从零构造 / 或合进 `existing`）。
- * `existing` 为空串 = 新建文件。
+ * `existing` 为空串 = 新建文件。`opts.keepUnknown` = 不删灵框没见过的 frontmatter 键
+ * （写进"索引行指向的那个笔记"时用 —— 那份文件不是灵框拥有的）。
  */
-function applyNodeMd(existing, n) {
+function applyNodeMd(existing, n, opts) {
   const doc = parseDoc(existing || '');
   const desired = new Map();
   if (n.id !== undefined && n.id !== null && n.id !== '') desired.set('id', String(n.id));
@@ -397,7 +401,7 @@ function applyNodeMd(existing, n) {
     if (NODE_FIXED.has(k)) continue;
     desired.set(k, fmtProp(v));
   }
-  mergeKeys(doc, desired, NODE_FIXED);
+  mergeKeys(doc, desired, NODE_FIXED, !!(opts && opts.keepUnknown));
 
   setSection(doc, '描述', (n.desc ?? '') === '' ? null : String(n.desc).trim());
   setSection(doc, '正文', (n.doc ?? '') === '' ? null : String(n.doc).trim());
