@@ -209,7 +209,11 @@ function nodePath(wsName, tlName, n) {
   const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_');
   /* kind 文件夹层：世界观/时间线/kind文件夹/节点.md（kind 缺省归「事件」） */
   const kindDir = n && n.kind ? safe(n.kind) : '事件';
-  return path.join(VAULT_DIR(), safe(wsName), safe(tlName), kindDir, safe(n.title) + '.md');
+  /* ⚠️ 必须走 WORLD_ROOT（= `<vault>/<worldsBase>/<世界>`），不能直接拼 VAULT_DIR：
+     第一百六十轮实测，库的读法设了 `worldsBase` 之后，**扫描**按 base 读、**写盘**却还写在
+     vault 根 —— 用户新建/编辑的节点全落在 `<vault>/<世界>/…`，下一次回扫（按 base 读）看不见，
+     于是「标尺消失、时间轴没了，但还能创建节点」：节点真的写进去了，只是写到了扫不到的地方。 */
+  return path.join(WORLD_ROOT(String(wsName || '')), safe(tlName), kindDir, safe(n.title) + '.md');
 }
 
 /* 清理旧的两层残留：删除「时间线直接层」中、同 id 已在类型文件夹（事件/角色/...）有副本的旧 .md，保留类型文件夹版。
@@ -628,7 +632,7 @@ function dropStaleNodeFiles(wsName, tlName, node, keepPath) {
     dropVaultFileIfSameId(p, keepPath, node.id, mdToNode);
   }
   /* ② 兜底：别的种类文件夹 / 时间线直接层（旧两层结构）里的同名文件 */
-  const tlDir = path.join(VAULT_DIR(), safe(wsName), safe(tlName));
+  const tlDir = path.join(WORLD_ROOT(String(wsName || '')), safe(tlName));
   const fileName = safe(node.title) + '.md';
   const elsewhere = [path.join(tlDir, fileName)];
   try {
@@ -998,7 +1002,13 @@ function scanWorldDir(wsDir, wsName) {
     }
     if (hasNodeFile) { timelines[d.name] = scanTimelineDir(dir, wsName, d.name); continue; }
     /* ③ 一个 id 都没有 ⇒ 分类目录：里面的笔记当实体（类型 = 目录名） */
-    if (imports.length) categories[d.name] = importsToEntities(imports);
+    if (imports.length) { categories[d.name] = importsToEntities(imports); continue; }
+    /* ④ 一个 `.md` 都没有 ⇒ **空时间线**（nodes: []），不能当"没看见"跳过。
+       第一百六十轮用户实测「标尺消失、时间轴没了」：删掉一条时间线的最后一个节点后，
+       `<世界>/<时间线>/事件/` 只剩空目录，这一档原来直接 continue ⇒ 扫描结果里没有这条时间线
+       ⇒ 渲染层整份替换 worldsets ⇒ 页签、标尺、轴线一起消失（而"新建节点"照样能用，
+       因为那走的是 store 里还在的世界）。目录还在 = 这条时间线还在。 */
+    timelines[d.name] = [];
   }
   /* 世界根上的 `时间线.md`（整库搬进来的那种库 —— 用户的 `设定/第一世界/时间线.md` 就是这样）：
      它是**一条**时间线，名字固定叫「时间线」。没有子目录的库因此也能有轴。 */
@@ -1531,6 +1541,11 @@ ipcMain.handle('app:info', () => ({
   vault: VAULT_DIR(),
   /* ⭐ 第一百五十二轮：库的读法 + 探测到的候选（渲染层据此提示"要不要按这个读法导入"） */
   worldsBase: vaultCfg.readConfig(VAULT_DIR()).worldsBase,
+  /* ⭐ 第一百六十轮：`vault.json` **存在**就说明读法已经定过了，哪怕它是空串（= 顶层 = 世界）。
+     渲染层原来只看 `worldsBase` 是不是真值 —— 用户选了「保持现状」写进文件之后，空串是假值，
+     每次启动都再问一遍；而这个提示的两个按钮里，「按 xxx/ 打开」会把现有世界读成另一个形状
+     （真机就这么把库读坏过一次：世界没了、标尺和页签一起消失）。 */
+  hasReadConfig: fs.existsSync(vaultCfg.configPath(VAULT_DIR())),
   worldCandidates: vaultCfg.detectCandidates(VAULT_DIR()),
 }));
 

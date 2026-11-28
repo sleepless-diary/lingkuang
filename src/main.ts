@@ -128,7 +128,11 @@ async function offerVaultImport(): Promise<void> {
   if (!api?.appInfo || !api?.setWorldsBase) return;
   let info: any = null;
   try { info = await api.appInfo(); } catch { return; }
-  if (!info || info.worldsBase) return;                     /* 已经有读法了，不再问 */
+  if (!info) return;
+  /* 读法**定过**就不再问（`hasReadConfig` = `<vault>/.lingkuang/vault.json` 在不在）：
+     用户选过「保持现状」时那是 `worldsBase: ""`，空串是假值 —— 旧判断每次都把它当成"还没定"，
+     于是每次启动都问一遍；而这个提示的「按 xxx/ 打开」会把现有世界读成另一种形状。 */
+  if (info.hasReadConfig || info.worldsBase) return;
   const cands = Array.isArray(info.worldCandidates) ? info.worldCandidates : [];
   if (!cands.length) return;
   const vault = String(info.vault ?? '');

@@ -301,10 +301,13 @@ export function addSampleWorld(store: Store): string {
     return existed;
   }
   const name = base;
+  /* id 只生成一次：`{[sampleTlId()]: sampleTimeline()}` 那种写法里 sampleTimeline()
+     内部又调一次 sampleTlId()，键和 tl.id 会不同 —— 之后按 id 找时间线的每一条路都会错开。 */
+  const seeded = sampleTimeline();
   store.update((d) => {
     const ws: Worldset = {
       name,
-      timelines: { [sampleTlId()]: sampleTimeline() },
+      timelines: { [seeded.id]: seeded },
       order: [],
       docs: {},
       entities: {},
