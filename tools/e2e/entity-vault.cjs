@@ -53,7 +53,7 @@ async function main() {
      不要把它写成函数再在页面里调用 —— 那样得到的是函数源码字符串） */
   const SEL = (n) => `[...document.querySelectorAll('#cx-fields > div')].find((r) => r.firstElementChild?.textContent === ${JSON.stringify(n)})?.querySelector('input,textarea')`;
   const LIST = `[...document.querySelectorAll('[data-cx-id]')].map((b) => ({ id: b.dataset.cxId, name: b.children[0]?.textContent, type: b.dataset.cxType ?? b.children[1]?.textContent }))`;
-  const DOC = `document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null`;
+  const DOC = `document.querySelector('#cx-doc .lkmd-src')?.value ?? null`;
   const clickTool = (t) => `document.querySelector('[data-tool=${JSON.stringify(t)}]').click(); true`;
   const confirmDanger = `(() => { const rows=[...document.body.children].filter((el)=>/position:\\s*fixed/.test(el.getAttribute?.('style')||'')); const d=rows[rows.length-1]; const bs=[...d.querySelectorAll('button')]; bs[bs.length-1].click(); return true; })()`;
   const setVal = (sel, v) => `(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`;
@@ -71,7 +71,7 @@ async function main() {
   await sleep(600);
   await ev(`(() => { const el = ${SEL('发色')}; el.value = '银白'; el.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);
   await sleep(600);
-  await ev(`document.querySelector('#cx-doc .ProseMirror').focus(); true`);
+  await ev(`document.querySelector('#cx-doc .lkmd-src').focus(); true`);
   await send('Input.insertText', { text: '旧都陷落后的第三年，她第一次出现在石桥上。' });
   await sleep(400);
   await ev(`document.querySelector('#cx-name').focus(); true`);   /* 失焦 → flush 正文 */

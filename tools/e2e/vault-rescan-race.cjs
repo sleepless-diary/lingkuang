@@ -140,7 +140,7 @@ async function main() {
   /* 切到「霜纹剑」看正文里有没有那几笔外部改动（回扫真的生效了） */
   await ev(`(() => { const b = [...document.querySelectorAll('[data-cx-id]')].find((x) => x.children[0]?.textContent === '霜纹剑'); if (b) b.click(); return !!b; })()`);
   await sleep(900); await forceFrames(2);
-  const docB = await ev(`(document.querySelector('#cx-doc .ProseMirror') || {}).textContent || ''`);
+  const docB = await ev(`(document.querySelector('#cx-doc .lkmd-src') || {}).textContent || ''`);
   check('★2 外部对 .md 的改动**仍然**会被回扫进界面（回扫没被一刀砍掉）',
     sawExternal && new RegExp(mark).test(String(docB)), { 文件里有: new RegExp(mark).test(read(MD_B)), 界面正文: String(docB).slice(0, 60) });
 

@@ -75,8 +75,8 @@ interface Settings {
   agentSteps: number;
   /* 外观（2026-10-24 用户：「给灵框整体多做几个可选风格」）：只换颜色 token，见 tokens.css 的主题块。 */
   theme: ThemeId;
-  /* 段落聚焦：写正文时只让光标所在段落满不透明，其余压暗（打字机感）。 */
-  focusParagraph: boolean;
+  /* `focusParagraph`（段落聚焦）已于第一百四十六轮摘掉：正文从 tiptap 换成 Markdown 源码框，
+     源码框没有"段"这个 DOM，这个开关就没有作用了。老 settings.json 里留着这个键也无害。 */
 }
 
 const DEFAULTS: Settings = {
@@ -103,7 +103,6 @@ const DEFAULTS: Settings = {
      兜底天花板在 `agent-mode.ts` 的 `AGENT_STEPS_HARD`（防它绕圈，正常碰不到）。 */
   agentSteps: AGENT_STEPS_FREE,
   theme: 'warm',
-  focusParagraph: true,
 };
 
 /** 老的单档权限（片 2~4 的 `agentPerm`）→ 两个旋钮的迁移表。
@@ -183,9 +182,8 @@ export function loadSettings(): Settings {
   /* 步数（0 = 不限；负数 / NaN / 手改怪值一律回默认，`agent-mode.ts` 的 `setAgentSteps()` 里还会再兜一次） */
   const st = Math.floor(Number(s.agentSteps));
   s.agentSteps = Number.isFinite(st) && st > 0 ? st : AGENT_STEPS_FREE;
-  /* 外观：手改坏的 / 老版本没有的键 ⇒ 回默认（`warm` / 段落聚焦开） */
+  /* 外观：手改坏的 / 老版本没有的键 ⇒ 回默认 */
   if (!isThemeId(s.theme)) s.theme = DEFAULTS.theme;
-  s.focusParagraph = s.focusParagraph !== false;
   return s;
 }
 export function saveSettings(s: Settings) {
@@ -327,13 +325,9 @@ export function renderSettingsInto(host: HTMLElement, store: Store): void {
                 </button>`).join('')}
               </div>
             </div>
-            <div style="${card}">
-              <div style="font-size:var(--text-sm);font-weight:600;color:var(--fg);">写作</div>
-              <label style="${label}display:flex;align-items:flex-start;gap:6px;">
-                <input type="checkbox" id="set-focus-para"${s.focusParagraph ? ' checked' : ''}/>
-                <span><b>段落聚焦</b>：光标进正文后，只有你正在写的那一段是满不透明的，其余段压到 60% —— 写长文时眼睛不会被上一段拽走。关掉就是全部一样清楚。</span>
-              </label>
-            </div>
+            <!-- 第一百四十六轮：「写作 / 段落聚焦」这张卡撤掉了 —— 正文改成 Markdown 源码框之后
+                 源码里没有"段"这个 DOM，开关落不到任何东西上。编辑器自己的「源码 / 并排 / 预览」
+                 三档在正文框顶上一行，不占设置页。 -->
           </section>
 
           <!-- ② 画布 -->
@@ -981,8 +975,6 @@ export function renderSettingsInto(host: HTMLElement, store: Store): void {
       saveNow('已切换外观 ✓');
     });
   });
-  const focusParaEl = host.querySelector('#set-focus-para') as HTMLInputElement | null;
-  focusParaEl?.addEventListener('change', () => { s.focusParagraph = focusParaEl.checked; saveNow('已保存 ✓'); });
   bind('#set-motion-speed', (v) => {
     s.motionSpeed = parseFloat(v);
     (host.querySelector('#set-motion-speed-v') as HTMLElement).textContent = v + '×';

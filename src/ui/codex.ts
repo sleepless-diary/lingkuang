@@ -1525,7 +1525,7 @@ export function renderCodex(store: Store, host: HTMLElement): () => void {
         say('已跳到那个事件 ✓');
       });
     }
-    /* 正文：真编辑器（tiptap）。**写回 docTarget 当时指着的目标**（不是"当前选中的那个"按值捕获）——
+    /* 正文：Markdown 源码框 + 预览（第一百四十六轮，见 src/ui/doc-editor.ts）。**写回 docTarget 当时指着的目标**（不是"当前选中的那个"按值捕获）——
        编辑器现在跨条目复用（见 swapBody），目标会变；而 switchTarget/ render() 都保证
        先 flush（旧目标）再改 docTarget，所以内容不会串到别的条目上。 */
     const docHost = host.querySelector('#cx-doc') as HTMLElement | null;

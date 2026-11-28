@@ -126,7 +126,7 @@ async function main() {
   check('★4 物化正确：界面上的末版 = 初稿 + 全部帧（与独立算法逐字段一致）',
     JSON.stringify(atLast) === JSON.stringify(expectLast), { 界面: atLast, 独立算: expectLast });
 
-  const docLast = await ev(`document.querySelector('#cx-doc .ProseMirror').textContent || ''`);
+  const docLast = await ev(`document.querySelector('#cx-doc .lkmd-src').value || ''`);
   const flat = (s) => String(s).replace(/\s+/g, '');
   check('★5 正文的物化也按版本取（与独立算法算出的末版正文一致）',
     flat(docLast) === flat(last.doc), { 界面前24字: docLast.slice(0, 24), 独立算前24字: last.doc.slice(0, 24) });
@@ -139,7 +139,7 @@ async function main() {
   const expectBase = Object.fromEntries(keys.map((k) => [k, base.fields[k]]));
   check('★6 切到初稿：字段回到 frontmatter 里的初稿值（帧的改动不复现）',
     JSON.stringify(atBase) === JSON.stringify(expectBase), { 界面: atBase, 文件初稿: expectBase });
-  const docBase = await ev(`document.querySelector('#cx-doc .ProseMirror').textContent || ''`);
+  const docBase = await ev(`document.querySelector('#cx-doc .lkmd-src').value || ''`);
   check('★6b 初稿的正文也与独立算法一致（帧里的正文改动不复现）', flat(docBase) === flat(base.doc),
     { 界面前24字: docBase.slice(0, 24), 独立算前24字: base.doc.slice(0, 24) });
 

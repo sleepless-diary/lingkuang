@@ -36,7 +36,7 @@ async function main() {
     if (r.result?.exceptionDetails) throw new Error('eval: ' + (r.result.exceptionDetails.exception?.description || ''));
     return r.result?.result?.value;
   };
-  const DOC = `document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null`;
+  const DOC = `document.querySelector('#cx-doc .lkmd-src')?.value ?? null`;
   /** 程序化点击：**不会**触发 blur —— 这正是要测的危险路径 */
   const clickRow = (name) => ev(`(() => { const b=[...document.querySelectorAll('[data-cx-id]')].find((x)=>x.children[0]?.textContent===${JSON.stringify(name)}); if(!b) return false; b.click(); return true; })()`);
   const rename = (name) => ev(`(() => { const i=document.querySelector('#cx-name'); i.value=${JSON.stringify(name)}; i.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);
@@ -45,8 +45,8 @@ async function main() {
    *  后面才谈得上「切走时有没有存住」。 */
   const typeNoBlur = async (text) => {
     for (let attempt = 0; attempt < 8; attempt++) {
-      for (let i = 0; i < 20; i++) { if (await ev(`!!document.querySelector('#cx-doc .ProseMirror')`)) break; await sleep(200); }
-      const focused = await ev(`(() => { const el=document.querySelector('#cx-doc .ProseMirror'); if(!el) return false; el.focus(); return el.contains(document.activeElement); })()`);
+      for (let i = 0; i < 20; i++) { if (await ev(`!!document.querySelector('#cx-doc .lkmd-src')`)) break; await sleep(200); }
+      const focused = await ev(`(() => { const el=document.querySelector('#cx-doc .lkmd-src'); if(!el) return false; el.focus(); return el.contains(document.activeElement); })()`);
       if (focused) await send('Input.insertText', { text });
       for (let i = 0; i < 10; i++) {
         if (String(await ev(DOC) ?? '').includes(text)) return;

@@ -56,7 +56,7 @@ async function main() {
    *  top 与高）。★13 只管"元素有没有被换掉"，量不到"位置有没有变"—— 用户报的 y 跳 7px 就是后者。 */
   const mark = () => ev(`(() => {
     window.__s = { root: document.querySelector('#cx-root'), search: document.querySelector('#cx-search'),
-      list: document.querySelector('#cx-list'), doc: document.querySelector('#cx-doc .ProseMirror'),
+      list: document.querySelector('#cx-list'), doc: document.querySelector('#cx-doc .lkmd-src'),
       props: document.querySelector('#cx-props'), rail: document.querySelector('#cx-rail') };
     /* ⚠️ #cx-root 自己就是滚动容器：直接读 getBoundingClientRect().top 会把**滚动位置**算进来
        （★6 刚滚过 260px，基线就整体高 260 ⇒ 回程时对不上，实测假挂一次）。
@@ -95,7 +95,7 @@ async function main() {
     };
     return Object.fromEntries(Object.entries(window.__s).map(([k, v]) => [k, !!v]));
   })()`);
-  const same = (key) => ev(`document.querySelector(${JSON.stringify({ root: '#cx-root', search: '#cx-search', list: '#cx-list', doc: '#cx-doc .ProseMirror', props: '#cx-props', rail: '#cx-rail' }[key])}) === window.__s.${key}`);
+  const same = (key) => ev(`document.querySelector(${JSON.stringify({ root: '#cx-root', search: '#cx-search', list: '#cx-list', doc: '#cx-doc .lkmd-src', props: '#cx-props', rail: '#cx-rail' }[key])}) === window.__s.${key}`);
 
   /** 点左列某一行的实体，并在**同一个同步块**里把动画状态读出来（隐藏窗口只读得到参数，
    *  见 README 铁律 6：出帧与否会让 currentTime 有/无，参数才是确定的）。
@@ -164,7 +164,7 @@ async function main() {
   await sleep(400);
   check('★1 换实体后 #cx-root 还是同一个元素（旧实现是 host.innerHTML 换新元素）', await same('root'), r1);
   check('★2 搜索框还是同一个元素（旧实现连它一起重造，正在输入就会丢焦点）', await same('search'), null);
-  check('★3 正文编辑器实例没被销毁重建（.ProseMirror 是同一个元素）', await same('doc'), null);
+  check('★3 正文框没被销毁重建（.lkmd-src 是同一个元素）', await same('doc'), null);
 
   /* ── ② 换的**内容**对不对 ── */
   const c1 = await ev(`(() => ({
@@ -172,7 +172,7 @@ async function main() {
     climate: ${FIELD('气候')}?.value,
     hasHair: !!${FIELD('发色')},
     fields: [...document.querySelectorAll('#cx-fields > div')].map((r) => r.firstElementChild?.textContent),
-    doc: document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null,
+    doc: document.querySelector('#cx-doc .lkmd-src')?.value ?? null,
   }))()`);
   check('★4 名字与字段换成新实体的（发色 那一行应当整行消失 = 字段集合真的换了）',
     c1.name === '雪原驿站' && c1.climate === '常年风雪' && c1.hasHair === false, c1);
@@ -223,11 +223,11 @@ async function main() {
   /* ── ⑦ 编辑器复用之后，正文归属仍然不能串（这是复用带来的新风险） ── */
   const typeNoBlur = async (text) => {
     for (let attempt = 0; attempt < 8; attempt++) {
-      for (let i = 0; i < 20; i++) { if (await ev(`!!document.querySelector('#cx-doc .ProseMirror')`)) break; await sleep(150); }
-      const focused = await ev(`(() => { const el = document.querySelector('#cx-doc .ProseMirror'); if (!el) return false; el.focus(); return el.contains(document.activeElement); })()`);
+      for (let i = 0; i < 20; i++) { if (await ev(`!!document.querySelector('#cx-doc .lkmd-src')`)) break; await sleep(150); }
+      const focused = await ev(`(() => { const el = document.querySelector('#cx-doc .lkmd-src'); if (!el) return false; el.focus(); return el.contains(document.activeElement); })()`);
       if (focused) await send('Input.insertText', { text });
       for (let i = 0; i < 10; i++) {
-        if (String(await ev(`document.querySelector('#cx-doc .ProseMirror')?.textContent ?? ''`)).includes(text)) return true;
+        if (String(await ev(`document.querySelector('#cx-doc .lkmd-src')?.value ?? ''`)).includes(text)) return true;
         await sleep(150);
       }
     }
@@ -239,7 +239,7 @@ async function main() {
     for (let i = 0; i < 60; i++) { if (read(ENT('物品', '霜纹剑')).includes('霜纹剑补记')) return true; await sleep(250); }
     return false;
   })();
-  const after = await ev(`document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null`);
+  const after = await ev(`document.querySelector('#cx-doc .lkmd-src')?.value ?? null`);
   check('★11 打字后不失焦直接换条目：字落在**原来那条**的 .md 里，且没串进新条目',
     typed && fileOk && !read(ENT('角色', '银发少女')).includes('霜纹剑补记'), { typed, fileOk, 角色: read(ENT('角色', '银发少女')).slice(-40) });
   check('★12 换过去之后正文框显示的是新条目自己的正文',
@@ -458,7 +458,7 @@ async function main() {
   const node2 = await ev(`(() => ({
     title: ${ROW('标题')}?.value ?? null,
     desc: ${ROW('描述')}?.value ?? null,
-    doc: document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null,
+    doc: document.querySelector('#cx-doc .lkmd-src')?.value ?? null,
     path: document.querySelector('#cx-nodepath')?.textContent ?? null,
   }))()`);
   const sameRoot = await same('root');
@@ -500,7 +500,7 @@ async function main() {
     nodeOn: [...document.querySelectorAll('#cx-list .ed-tnode-item[data-act="node"]')].filter((b) => b.classList.contains('is-on')).map((b) => b.querySelector('.ed-tlabel')?.textContent ?? ''),
     entOn: [...document.querySelectorAll('#cx-list [data-cx-id]')].filter((b) => b.classList.contains('is-on')).map((b) => b.querySelector('.ed-tlabel')?.textContent ?? ''),
     rail: (() => { const r = document.querySelector('#cx-rail'); return r ? { off: r.classList.contains('is-off'), w: (() => { r.getAnimations().forEach((a) => a.finish()); return Math.round(r.getBoundingClientRect().width); })() } : null; })(),
-    doc: document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null,
+    doc: document.querySelector('#cx-doc .lkmd-src')?.value ?? null,
     fields: [...document.querySelectorAll('#cx-fields > div')].length,
   }))()`);
   check('★14b 换回实体：骨架同一元素、不重播整块错峰、改播行级转场（旧实现整块重建）',

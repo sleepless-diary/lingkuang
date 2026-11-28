@@ -36,7 +36,7 @@ async function main() {
   /** 公共属性面板里某一行的控件（键名 span 的文本就是 '标题'/'描述'…） */
   const ROW = (k) => `[...document.querySelectorAll('#cx-props .ed-props > div')].find((r) => r.firstElementChild?.textContent === ${JSON.stringify(k)})?.querySelector('input,textarea,select')`;
   const ROW_KEYS = `[...document.querySelectorAll('#cx-props .ed-props > div')].map((r) => r.firstElementChild?.textContent).filter(Boolean)`;
-  const DOC = `document.querySelector('#cx-doc .ProseMirror')?.textContent ?? null`;
+  const DOC = `document.querySelector('#cx-doc .lkmd-src')?.value ?? null`;
   const LIST_TEXTS = `[...document.querySelectorAll('#cx-list .ed-tnode, #cx-list > div')].map((x) => (x.textContent||'').trim())`;
 
   await sleep(1500);
@@ -131,9 +131,9 @@ async function main() {
   check('★10 改「描述」落进 .md 的 #描述： 段', descOk, read().slice(-90));
 
   /* ⑤ 改正文 → 落到 .md 的 `#正文：` 段 */
-  const bodyOk = await waitFor(() => ev(`!!document.querySelector('#cx-doc .ProseMirror')`));
+  const bodyOk = await waitFor(() => ev(`!!document.querySelector('#cx-doc .lkmd-src')`));
   if (bodyOk) {
-    await ev(`document.querySelector('#cx-doc .ProseMirror').focus(); true`);
+    await ev(`document.querySelector('#cx-doc .lkmd-src').focus(); true`);
     await send('Input.insertText', { text: '（页签测试补写）' });
     await sleep(300);
     await ev(`document.querySelector('#cx-search').focus(); true`);   /* 失焦 → flush */

@@ -2112,12 +2112,13 @@ body.lk-map-editing { overflow: hidden; }
    `:has()` 是 Chromium 105+ 原生支持的；这台 Electron 43 没问题。
    只在「中栏那一份 props-panel / 工作台正文」生效，不影响沙盘右侧详情面板。 */
 #cx-body > div[data-cx-row] { transition: opacity var(--motion-base) var(--ease-standard); }
-#cx-body:has(#cx-doc .tiptap:focus) > div[data-cx-row]:not(:last-child) { opacity: .6; }
+/* 第一百四十六轮：正文换成 textarea 之后，焦点判据从 `.tiptap` 改成 `.lkmd-src` */
+#cx-body:has(#cx-doc .lkmd-src:focus) > div[data-cx-row]:not(:last-child) { opacity: .6; }
 #cx-doc {
   border-radius: var(--radius-sm);
   transition: box-shadow var(--motion-base) var(--ease-standard), padding-left var(--motion-base) var(--ease-standard);
 }
-#cx-body:has(#cx-doc .tiptap:focus) #cx-doc { box-shadow: inset 2px 0 0 var(--accent); padding-left: 10px; }
+#cx-body:has(#cx-doc .lkmd-src:focus) #cx-doc { box-shadow: inset 2px 0 0 var(--accent); padding-left: 10px; }
 
 /* ── C4 滚动条与选中：细、深色、悬停加深（原来走系统默认，在深 chrome 上很扎眼） ── */
 * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
@@ -2169,12 +2170,51 @@ body.lk-map-editing { overflow: hidden; }
 .lk-theme-name { font-size: var(--text-sm); font-weight: 600; }
 .lk-theme-hint { font-size: var(--text-2xs); color: var(--fg-2); line-height: 1.45; }
 
-/* ── 段落聚焦（2026-10-24）：光标所在的**顶层块**满不透明，其余块压暗。
-   标记由 ProseMirror 的 decoration 打（`.is-cur`），不是自己改 DOM —— 见 doc-editor.ts。 */
-#cx-doc .tiptap > * { transition: opacity 200ms var(--ease-standard); }
-#cx-doc .tiptap.is-typing > *:not(.is-cur) { opacity: .58; }
-#cx-doc .tiptap.is-typing > .is-cur { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { #cx-doc .tiptap > * { transition: none; } }
+/* ── 正文档：Markdown 源码 + 预览（第一百四十六轮，2026-11-28）────────────────────
+   tiptap 换下来的原因写在 `src/ui/doc-editor.ts` 文件头：契约要求「没打字就逐字节不变」，
+   而富文本会把表格/引号/空行/双链重排；`<textarea>` 的 value 就是文件里那段字。
+   原来这里的「段落聚焦」（`.tiptap > *` 压暗非当前段）随富文本一起退场 —— 源码框没有"段"这个 DOM。 */
+.lkmd { display: flex; flex-direction: column; gap: 6px; }
+.lkmd-bar { display: flex; align-items: center; gap: 4px; }
+.lkmd-mode { cursor: pointer; }
+.lkmd-hint { margin-left: auto; font-size: var(--text-2xs); color: var(--muted); }
+.lkmd-panes { display: flex; gap: 12px; align-items: flex-start; }
+.lkmd[data-md-mode="src"] .lkmd-prev { display: none; }
+.lkmd[data-md-mode="prev"] .lkmd-src { display: none; }
+.lkmd[data-md-mode="split"] .lkmd-src,
+.lkmd[data-md-mode="split"] .lkmd-prev { flex: 1 1 50%; min-width: 0; }
+
+.lkmd-src {
+  width: 100%; min-height: 120px;
+  overflow: hidden;                 /* 高度由 doc-editor 的 autogrow 算：不要第二条滚动条 */
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
+  color: var(--fg); font-family: inherit; font-size: var(--text-sm); line-height: 1.75;
+  padding: 2px 4px; outline: none; white-space: pre-wrap; overflow-wrap: anywhere;
+  transition: border-color var(--motion-fast) var(--ease-standard);
+}
+.lkmd-src:hover { border-color: var(--border-soft); }
+.lkmd-src:focus { border-color: var(--border); }
+.lkmd-src::placeholder { color: var(--muted); }
+
+.lkmd-prev { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); line-height: 1.75; color: var(--fg); overflow-wrap: anywhere; }
+.lkmd-prev > :first-child { margin-top: 0; }
+.lkmd-prev h1, .lkmd-prev h2, .lkmd-prev h3 { margin: 14px 0 6px; line-height: 1.35; font-weight: 600; }
+.lkmd-prev h1 { font-size: 1.35em; }
+.lkmd-prev h2 { font-size: 1.18em; }
+.lkmd-prev h3 { font-size: 1.06em; }
+.lkmd-prev p { margin: 0 0 8px; }
+.lkmd-prev ul, .lkmd-prev ol { margin: 0 0 8px; padding-left: 20px; }
+.lkmd-prev li { margin: 2px 0; }
+.lkmd-prev code { background: var(--surface-2); border-radius: 3px; padding: 1px 4px; font-size: .92em; }
+.lkmd-prev pre { background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); padding: 8px 10px; overflow-x: auto; }
+.lkmd-prev pre code { background: none; padding: 0; }
+.lkmd-prev blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--fg-2); }
+.lkmd-prev table { border-collapse: collapse; margin: 0 0 10px; font-size: var(--text-xs); }
+.lkmd-prev th, .lkmd-prev td { border: 1px solid var(--border); padding: 3px 7px; text-align: left; }
+.lkmd-prev th { background: var(--surface-2); font-weight: 600; }
+.lkmd-prev hr { border: none; border-top: 1px solid var(--border-soft); margin: 12px 0; }
+.lkmd-prev img { max-width: 100%; border-radius: var(--radius-sm); }
+.lkmd-prev a { color: var(--accent-ink); }
 
 /* ── 悬停才出现的信息（左树行尾的字数）────────────────────────────────────── */
 .ed-thover {
@@ -2193,11 +2233,8 @@ body.lk-map-editing { overflow: hidden; }
    位置每帧现算，和节点同帧落位。这条规则留着只为**覆盖旧版残留**（热更新/旧缓存）。 */
 .tl-cursor { transition: none; }
 
-/* 段落聚焦（decoration 版）：光标所在顶层块带 .is-cur，其余压暗；聚焦才生效。 */
-#cx-doc .tiptap > * { transition: opacity 200ms var(--ease-standard); }
-#cx-doc .tiptap.is-typing > *:not(.is-cur) { opacity: .58; }
-#cx-doc .tiptap.is-typing > .is-cur { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { #cx-doc .tiptap > * { transition: none; } }
+/* 段落聚焦（decoration 版）：随第一百四十六轮的富文本一起退场 —— 源码框里没有"段"的 DOM。
+   设置项 `focusParagraph` 也一并摘掉（见 src/ui/settings.ts）。 */
 
 /* ── 左树：每枝 = 一行 + 一个孩子容器（2026-10-24 重写）─────────────────────────
    收起/展开只动 `.ed-kids` 的高度；行始终在正常文档流里 ⇒ 结构上不会重叠。

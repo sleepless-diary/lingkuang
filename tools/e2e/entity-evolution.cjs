@@ -354,9 +354,9 @@ async function main() {
   /* ── ★7 正文差异按行存：在某一版里改一行 ─────────────────────────── */
   await clickRow(1);   /* 第 1 格 = 第一次魔潮那一帧 */
   await sleep(400); await forceFrames(2);
-  await ev(`(() => { const el = document.querySelector('#cx-doc .ProseMirror'); el.focus(); return true; })()`);
+  await ev(`(() => { const el = document.querySelector('#cx-doc .lkmd-src'); el.focus(); return true; })()`);
   await send('Input.insertText', { text: '【第一帧补写】' });
-  await ev(`document.querySelector('#cx-doc .ProseMirror').blur(); true`);
+  await ev(`document.querySelector('#cx-doc .lkmd-src').blur(); true`);
   await waitMd(MD_A, (t) => (mdFrames(t)?.[0]?.patch?.doc?.hunks?.length ?? 0) > 0);
   mdA = read(MD_A);
   const f7 = mdFrames(mdA);
@@ -370,7 +370,7 @@ async function main() {
   /* 跳回初稿：正文里不该有这一帧的改动（物化按版本取） */
   await clickRow(0);
   await sleep(400); await forceFrames(2);
-  const doc0 = await ev(`document.querySelector('#cx-doc .ProseMirror').textContent || ''`);
+  const doc0 = await ev(`document.querySelector('#cx-doc .lkmd-src').value || ''`);
   check('★7c 切回初稿：正文里看不到那一帧的补写（物化按版本取，不是同一份）', !doc0.includes('【第一帧补写】'), doc0.slice(0, 40));
 
   /* ── ★8 另一条实体不串台 ─────────────────────────────────────────── */

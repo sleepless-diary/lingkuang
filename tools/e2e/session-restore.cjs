@@ -73,7 +73,7 @@ async function main() {
       /* 节点态：中栏那块公共属性面板的**标题**是个 input（value 不进 textContent，别拿文本断言），
          正文是 tiptap 那棵树 */
       propTitle: document.querySelector('#cx-props input')?.value ?? null,
-      docTxt: (document.querySelector('#cx-doc')?.textContent ?? ''),
+      docTxt: (document.querySelector('#cx-doc .lkmd-src')?.value ?? ''),
       activeTab: document.querySelector('.lk-tl-tabs > .lk-tl-tab.is-active')?.querySelector('.nm')?.textContent ?? null,
     };
   })()`);

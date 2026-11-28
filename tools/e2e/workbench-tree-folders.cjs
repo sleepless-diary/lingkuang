@@ -111,7 +111,7 @@ async function main() {
   check('20 点实体行', await ev(`(() => { const el = document.querySelector('#cx-list [data-act="entity"][data-nid="e-tree-a"]'); if (!el) return false; el.click(); return true; })()`));
   await sleep(800);
   const after = await ev(`({ name: document.querySelector('#cx-name')?.value ?? '',
-      doc: document.querySelector('#cx-doc .ProseMirror')?.textContent ?? '',
+      doc: document.querySelector('#cx-doc .lkmd-src')?.value ?? '',
       fields: [...document.querySelectorAll('#cx-fields > div')].map((r) => r.firstElementChild?.textContent).filter(Boolean),
       roles: [...document.querySelectorAll('#cx-list [data-act="world"]')].map((e) => e.dataset.nw),
       tlRows: [...document.querySelectorAll('#cx-list .ed-ttl')].map((e) => e.querySelector('.ed-tlabel')?.textContent ?? ''),
