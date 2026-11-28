@@ -11,7 +11,8 @@
     "dev:electron": "vite build && electron .",
     "dist": "vite build && electron-builder --win",
     "pack": "vite build && electron-builder --dir",
-    "guard:roundtrip": "node tools/roundtrip/run.cjs"
+    "guard:roundtrip": "node tools/roundtrip/run.cjs",
+    "guard:timeline": "node tools/roundtrip/timeline.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
