@@ -19,6 +19,7 @@
 'use strict';
 
 const split = require('./md-split.js');
+const doc = require('./md-doc.js');
 
 const WORLD_PREFIX = /^(世界观|世界|World)\s*[：:]\s*/i;
 
@@ -236,4 +237,103 @@ function applyProfile(files, profile) {
   return plan;
 }
 
-module.exports = { classifyFile, describe, buildPlan, proposeImport, applyProfile };
+/** 从正文里**摘掉**已经变成字段的那几行（`种族：普兽` / `- 种族：普兽`）。
+ *  为什么要摘：字段已经进 frontmatter 了，正文里再留一份就是同一件事两个真相 ——
+ *  用户改了字段，正文那行还是旧的。原件在 `_原始/` 里，一个字节都没少。 */
+function stripFieldLines(body, fields) {
+  if (!fields || !fields.length) return body;
+  const want = new Set(fields.map((f) => `${f.key}\u0000${f.value}`));
+  const keep = [];
+  for (const line of String(body ?? '').split('\n')) {
+    const f = split.fieldLine(line.trim().replace(/^[-*]\s+/, ''));
+    if (f && want.has(`${f.key}\u0000${f.value}`)) continue;
+    keep.push(line);
+  }
+  return keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** 计划 → 要写的文件（纯函数，不碰磁盘）。落盘由主进程做，守卫也能直接测。
+ *
+ *  产物形状（全部按灵框自己的约定，所以扫一遍就能读回来）：
+ *    · `<世界>/时间线.md`             索引格式（`80年：蚀兽出现`）
+ *    · `<世界>/_设定/<类型>/<标题>.md`  实体文件（frontmatter 存字段 + `#正文：`）
+ *    · `<世界>/故事/<作品>/<标题>.md`   故事段落
+ *    · `<世界>/_原始/<原文件名>`        原件（`opts.originals` 给内容；不给就只列路径）
+ *
+ *  id 由 `世界|标题` 算（同 md-index 的做法）：**同一批文件重导不会生出第二份**。
+ */
+function materialize(plan, opts) {
+  const o = opts || {};
+  const out = [];
+  const used = new Map();
+  const idOf = (ws, title) => {
+    let h = 5381;
+    const s = `${ws}|${title}`;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    let id = 'imp-' + h.toString(36);
+    const n = (used.get(id) ?? 0) + 1;
+    used.set(id, n);
+    if (n > 1) id += '-' + n;
+    return id;
+  };
+  const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名';
+
+  for (const w of plan.worlds || []) {
+    const ws = safe(w.name);
+
+    /* ① 时间线：索引格式 */
+    if (w.timeline && w.timeline.length) {
+      const lines = ['---', 'tags:', '    - 时间线', '---', '# 时间线', ''];
+      for (const t of w.timeline) lines.push(`${t.year}年：${t.title}`);
+      lines.push('');
+      out.push({ relPath: `${ws}/时间线.md`, content: lines.join('\n'), kind: 'timeline' });
+    }
+
+    /* ② 设定条目：落成实体文件（带 id，扫得回来） */
+    for (const e of w.entries || []) {
+      const type = safe(e.type || o.defaultType || '设定');
+      /* 字段已经进 frontmatter 了，正文里就把那几行摘掉（同一件事别留两个真相）；
+         原件在 `_原始/` 里，一个字节都没少。 */
+      const body = stripFieldLines(e.body || '', e.fields || []);
+      const ent = {
+        id: idOf(ws, e.title),
+        name: e.title,
+        doc: body,
+        ...(e.fields && e.fields.length
+          ? { properties: Object.fromEntries(e.fields.map((f) => [f.key, f.value])) }
+          : {}),
+      };
+      out.push({
+        relPath: `${ws}/_设定/${type}/${safe(e.title)}.md`,
+        content: doc.applyEntityMd('', ent, type),
+        kind: 'entity',
+        entity: ent,
+      });
+    }
+
+    /* ③ 故事：一段一个文件。作品名默认取来源文件名；来源名与世界名相同就省掉这一层
+       （否则会写出 `故事/故事/故事/第一话.md` 这种三层同名）。 */
+    for (const s of w.story || []) {
+      const work = safe(o.storyWork || String(s.source || '故事').replace(/\.[^.]+$/, ''));
+      const dir = work === ws ? `${ws}/故事` : `${ws}/故事/${work}`;
+      out.push({
+        relPath: `${dir}/${safe(s.title)}.md`,
+        content: `${s.body || ''}\n`,
+        kind: 'story',
+      });
+    }
+  }
+
+  /* ④ 原件：一字不改地放进 `_原始/`（`opts.originals` = [{world, name, text}]） */
+  for (const f of o.originals || []) {
+    out.push({
+      relPath: `${safe(f.world)}/_原始/${safe(f.name)}`,
+      content: f.text,
+      kind: 'original',
+    });
+  }
+
+  return out;
+}
+
+module.exports = { classifyFile, describe, buildPlan, proposeImport, applyProfile, materialize };

@@ -17,7 +17,8 @@
     "guard:import": "node tools/roundtrip/import.cjs",
     "guard:worlds": "node tools/roundtrip/vault-config.cjs",
     "guard:split": "node tools/roundtrip/split.cjs",
-    "guard:importplan": "node tools/roundtrip/import-plan.cjs"
+    "guard:importplan": "node tools/roundtrip/import-plan.cjs",
+    "guard:importwrite": "node tools/roundtrip/import-write.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
