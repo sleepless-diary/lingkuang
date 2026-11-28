@@ -3338,3 +3338,37 @@ ridges=4（旧默认）→ 6.2 km ； ridges=8 → 9.0 km
 `npm run guard:timeline` ⇒ **7/7**：5 个小样（区间+括注 / 负数年 / 重节点 / CRLF / 分类索引）
 + 2 个真实文件（`设定/第一世界/时间线.md` 24 条 0 漏、`整理/第一世界/历史.md` 8 条链接 3 小节），
 每个文件都跑「身份往返 / 增删 / 改年份只动一行 / 改完能读回」。
+
+## 2026-11-28 · 写盘改成「对着磁盘那份改」（第一百四十八轮）
+
+### 起因
+
+定位是「唯一源 = 一个文件夹的 `.md`」（`docs/PRODUCT-DECISION-2026-11-28.md` §3），但主进程写盘一直是
+**把对象重新序列化一遍、整文件覆盖**。后果不是理论：`tags:` 下面 4 空格缩进的列表会被压成 `[a, b]`、
+用户自己在文件里加的小节会消失、CRLF 变 LF、`writeAllEntities()` 每次启动把全库重写一遍（mtime 全抖，
+vault watcher 自激）。**只要还会把用户的文件重排一遍，那个定位就是假的。**
+
+### 做法：`md-doc.js`（项目根，主进程与守卫共用）
+
+- 从 `tools/roundtrip/doc-io.cjs` 提上来成了**应用本体**（守卫现在 `require` 同一份）；
+  `doc-io.cjs` 只剩一行 `module.exports = require('../../md-doc.js')`。
+- `applyNodeMd(existing, node)` / `applyEntityMd(existing, e, type)`：**对着磁盘上那份文本合并**。
+  - frontmatter 按块认，没改的块原样拼回（BOM / CRLF / 缩进列表 / 引号键 / 空行都不动）；
+  - 正文只动 `#描述：` / `#正文：` / `#演变：` 这三段，段外的字一个不碰；
+  - **没变就返回原文** ⇒ 调用方跳过 `writeFileSync`（`★1` 用 mtime 卡住这条：启动后 mtime 停在 2000 年）；
+  - `tags` / `aliases` / `cssclasses` / `publish` 这类是 Obsidian 的地盘：**不写也不删**，
+    连读侧都不再当成灵框字段（否则它们会出现在字段面板里、写回时被压成一行）。
+- 序列化规则（`fmtProp` / `parseProp` / `fmtKey` / `parseKey` / `parseFm` / `yearToDateStr`）从 `main.js`
+  搬进 `md-doc.js`：**写侧只剩一份**，`nodeToMd` / `entityToMd` 两条老路删掉。
+- `main.js` 的 `writeVaultNodeSync` / `writeVaultEntitySync` 改成「读旧的 → 合并 → 不同才写」；
+  `cleanupStaleVaultFiles` 里那段 `stripKind` 也改走合并（它原来整文件重写，会顺手抹掉用户的小节）。
+  `kind` 故意**不在** fixed 里 ⇒ 合并时会自动删掉那条旧 `kind:` 行，不用再单独扫一遍。
+
+### 守卫
+
+- 纯 Node：`npm run guard:merge` **19/19**（夹具里就带 4 空格缩进的 tags 和用户自加的 `#备注：` 一节）：
+  未改 ⇒ 返回原文；改字段 ⇒ 恰好 1 行变化；删字段 ⇒ 那行消失、tags 留下；改正文 ⇒ 备注节不动；
+  从零建；CRLF 保持；`#演变：` 加帧/清帧/坏 JSON 原样保留。
+- 真机：`tools/e2e/vault-merge.cjs` **12/12**（★1 mtime 不变 / ★2b 只变一行 / ★2c tags 缩进没被压平 /
+  ★2d `#备注：` 还在 / ★3c 表格没被摊平）。
+- 回归：`entity-vault.cjs` **17/17**（落盘 / 回扫 / 换类型 / 删除进回收站 / 恢复）在新写盘路径下照旧全过。

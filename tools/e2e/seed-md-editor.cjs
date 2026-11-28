@@ -39,12 +39,20 @@ const BODY = [
 
 const entDir = path.join(VAULT, WS, '_设定', '角色');
 fs.mkdirSync(entDir, { recursive: true });
+/* ① 主夹具：**在 Obsidian 里也会被写东西**的那种文件 —— frontmatter 里有 4 空格缩进的 tags、
+   正文前面有用户自己加的 `#备注：` 一节。灵框改一个字段不该动它们（`npm run guard:merge` 的线上版）。 */
 fs.writeFileSync(path.join(entDir, '银发少女.md'), `---
 id: e-md-1
 name: 银发少女
 type: 角色
+tags:
+    - 人物
+    - 第一世界
 发色: 银白
 ---
+#备注：
+（用户自己在 Obsidian 里加的一节，灵框不该动）
+
 #正文：
 ${BODY}
 `, 'utf8');

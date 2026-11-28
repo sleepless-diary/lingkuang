@@ -7,6 +7,12 @@ const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron')
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+/* 文档契约（frontmatter 可编辑 / 正文不透明）。**主进程与守卫共用这一份实现**
+   （`md-doc.js`，第一百四十八轮从 tools/roundtrip 提上来）：写盘不再是整文件重新序列化，
+   而是对着磁盘上那份文件改，没变就不写。 */
+const mdDoc = require('./md-doc.js');
+const { parseFm, fmtProp, fmtKey, parseKey, yearToDateStr, applyNodeMd, applyEntityMd } = mdDoc;
+const parseProp = mdDoc.parseValue;   /* 老名字，读侧一直这么叫 */
 
 /* proper app identity → userData goes to %APPDATA%\lingkuang, not Electron。
    setName 在 Electron 偶发时序 bug（Cannot read properties of undefined (reading 'setName')），
@@ -58,33 +64,8 @@ const VAULT_DIR = () => process.env.LINGKUANG_VAULT
 let mainWin = null;
 
 /* ── vault 序列化：TimelineNode <-> .md（YAML frontmatter + #字段：值 正文，无 yaml 依赖）── */
-/* 小数年份 ↔ YYYY[-MM[-DD[ HH[:MM[:SS]]]]]（存储层互转；内部计算仍用小数值）。年可负/超大（Obsidian 日期待受限于标准公元年，否则退化为字符串但仍可读）
-   每一级都是「有才写」：precision 为 year 的节点只写 `year: 312`。旧实现一律补 -01-01，
-   读回来凭空多出 month/day，详情面板的「312年」就显示成了「312年1月1日」。 */
-function yearToDateStr(n) {
-  const year = n.year;
-  if (year === undefined || year === null || Number.isNaN(+year)) return '';
-  const yr = Math.floor(+year + 1e-9);
-  const pad = (x) => String(Math.abs(x)).padStart(2, '0');
-  const sign = yr < 0 ? '-' : '';
-  let s = `${sign}${Math.abs(yr)}`;
-  const hasMonth = n.month !== undefined && n.month !== null;
-  const hasDay = n.day !== undefined && n.day !== null;
-  if (hasMonth || hasDay) {
-    s += `-${pad(hasMonth ? n.month : 1)}`;
-    if (hasDay) s += `-${pad(n.day)}`;
-  }
-  /* 时/分/秒：precision 为 hour/minute/second 的节点才写 */
-  if (n.hour !== undefined && n.hour !== null) {
-    let t = pad(n.hour);
-    if (n.minute !== undefined && n.minute !== null) {
-      t += ':' + pad(n.minute);
-      if (n.second !== undefined && n.second !== null) t += ':' + pad(n.second);
-    }
-    s += ' ' + t;
-  }
-  return s;
-}
+/* 小数年份 ↔ YYYY[-MM[-DD[ HH[:MM[:SS]]]]]（存储层互转）：第一百四十八轮搬到 `md-doc.js`
+   （`yearToDateStr`），因为**写盘**现在由那边的合并器负责，序列化规则必须只有一份。 */
 /* 解析 frontmatter year 字符串（"312" / "312-07" / "312-07-15" / "312-07-15 13:30:05"）→ 已拆出的部件，缺省的不出现 */
 function dateStrToYear(str) {
   const s = String(str).trim();
@@ -100,80 +81,9 @@ function dateStrToYear(str) {
   return out;
 }
 
-/* frontmatter 属性值 → YAML 字符串（Obsidian 兼容：数值/布尔/列表/日期格式） */
-function fmtProp(v) {  if (typeof v === 'number') return String(v);
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (Array.isArray(v)) return '[' + v.map((x) => fmtProp(typeof x === 'string' ? x : String(x))).join(', ') + ']';
-  /* 字符串：含特殊字符（冒号/井号/引号/方括号）或需要定义时加双引号；日期 YYYY-MM-DD 原样（Obsidian 当 date） */
-  const s = String(v);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s) || /^[\w\u4e00-\u9fa5.\-/ ]*$/.test(s) && s !== '' && !s.includes(':')) return s;
-  return '"' + s.replace(/"/g, '\\"') + '"';
-}
-/* frontmatter 属性字符串 → JS 值（按 Obsidian 格式推断类型） */
-function parseProp(s) {
-  const str = String(s).trim();
-  if (str === 'true' || str === 'false') return str === 'true';
-  if (/^-?\d+(\.\d+)?$/.test(str)) return Number(str);
-  if (str.startsWith('[') && str.endsWith(']')) {
-    const inner = str.slice(1, -1).trim();
-    if (!inner) return [];
-    return inner.split(/[，,]\s*/).map((x) => parseProp(x));
-  }
-  if (str.startsWith('"') && str.endsWith('"')) return str.slice(1, -1).replace(/\\"/g, '"');
-  return str;
-}
-/* frontmatter 键：含 ASCII 冒号 / 首尾空白 / 空键时用双引号包裹（读取端 parseKey 对称去引号）。
-   写入端原本对键名零校验，若读取端收窄键字符类，灵框自己写出的 `身高(cm)` / `所属 阵营`
-   就会「写完读不回」——属性面板手打的字段下次打开静默消失，等于自毁数据。 */
-function fmtKey(k) {
-  const s = String(k);
-  return s === '' || /:/.test(s) || s !== s.trim() ? '"' + s.replace(/"/g, '\\"') + '"' : s;
-}
-/* frontmatter 键 → 原键名（与 fmtKey 对称）。
-   键用**非贪婪** `(.+?)`：`year: 312-07-15 13:30:05` 若贪婪匹配会把键吃成
-   `year: 312-07-15 13`、值只剩 `30:05`。 */
-function parseKey(s) {
-  const k = String(s).trim();
-  if (k.startsWith('"') && k.endsWith('"')) return k.slice(1, -1).replace(/\\"/g, '"');
-  return k;
-}
-
-/** 解析 .md 的 YAML frontmatter → { fm, rest }（节点与实体共用，避免两处逻辑漂移）。
- *  键的解析规则见下面注释：先试「带引号的键」再退回非贪婪裸键 —— 顺序不能反。 */
-function parseFm(text) {
-  const fm = {};
-  let rest = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  if (rest.startsWith('---')) {
-    const end = rest.indexOf('\n---', 3);
-    if (end !== -1) {
-      rest.slice(3, end).split('\n').forEach((line) => {
-        /* 键 = 该行冒号前的任意字符（非贪婪），交给 parseKey 去引号。
-           写入端对键名零校验，读取端若收窄（原 `[\w\u4e00-\u9fa5]+`）就会「写完读不回」——
-           用户在属性面板手打 `身高(cm)` / `所属-阵营` 会静默消失。
-           注意：灵框外（Obsidian）任意增删字段不是受支持的流程，这里只保证自家写出的键能读回。 */
-        const m = line.match(/^("(?:[^"\\]|\\.)*")\s*:\s*(.*)$/) || line.match(/^(.+?):\s*(.*)$/);
-        if (m) fm[parseKey(m[1])] = m[2].trim();
-      });
-      rest = rest.slice(end + 4);
-    }
-  }
-  return { fm, rest };
-}
-function nodeToMd(n) {
-  const meta = ['id', 'title', 'year', 'precision', 'type'].filter((k) => n[k] !== undefined && n[k] !== null)
-    .map((k) => k === 'year' ? `year: ${yearToDateStr(n)}` : `${k}: ${n[k]}`).join('\n');
-  /* 因果线：本节点由哪些节点导致（目标节点 id 列表，Obsidian 行内数组，双向可读） */
-  const causesLine = Array.isArray(n.causes) && n.causes.length ? `causes: [${n.causes.join(', ')}]` : '';
-  /* 自定义笔记属性：frontmatter 里的任意 key/value（Obsidian 双向可读） */
-  const props = n.properties || {};
-  const propsMeta = Object.entries(props)
-    .filter(([k, v]) => v !== undefined && v !== null && !['id', 'title', 'year', 'precision', 'type', 'kind', 'causes'].includes(k))
-    .map(([k, v]) => `${fmtKey(k)}: ${fmtProp(v)}`).join('\n');
-  let body = '';
-  body += `#描述：\n${n.desc || ''}\n`;   /* 描述独立 tag */
-  if (n.doc) body += `\n#正文：\n${n.doc}\n`;   /* 正文独立 tag */
-  return `---\n${meta}${causesLine ? '\n' + causesLine : ''}${propsMeta ? '\n' + propsMeta : ''}\n---\n${body}`.replace(/\r\n/g, '\n');
-}
+/* frontmatter 的读写规则（fmtProp / parseProp / fmtKey / parseKey / parseFm）第一百四十八轮搬到
+   `md-doc.js`：写盘由那边的合并器负责，序列化规则必须只有一份。这里改由顶部 require 引入。
+   节点 / 实体的「对象 → 文本」也搬过去了（`applyNodeMd` / `applyEntityMd`），这里只留**读**的解析。 */
 function mdToNode(text) {
   const { fm, rest: rest0 } = parseFm(text);
   let rest = rest0;
@@ -190,7 +100,7 @@ function mdToNode(text) {
   /* 自定义笔记属性：frontmatter 里非固定 key 的任意键值 → properties（Obsidian 加的能读回） */
   const FIXED = ['id', 'title', 'year', 'precision', 'type', 'kind', 'causes'];
   const props = {};
-  Object.entries(fm).forEach(([k, v]) => { if (!FIXED.includes(k) && v !== undefined && v !== null) props[k] = parseProp(v); });
+  Object.entries(fm).forEach(([k, v]) => { if (FIXED.includes(k) || mdDoc.PRESERVE_KEYS.has(k)) return; if (v !== undefined && v !== null) props[k] = parseProp(v); });
   if (Object.keys(props).length) node.properties = props;
   /* 解析：#字段：值 行（描述/正文 为结构标记）；空行后的自由正文收集为 doc。
      三条护栏，都是为了避免「本应用自己写出的文件再读回来就损坏」：
@@ -236,23 +146,10 @@ const ENTITY_DIR = '_设定';
 /* 演变（版本历史）段落。**为什么用 ```json 围栏而不是 frontmatter**：
    Obsidian 的属性面板只认扁平键值，嵌套数组塞 frontmatter 既不好读、也不好写回；
    围栏里的 JSON 能原样往返 —— 历史数据"一个字节都别丢"比"看着好看"重要。
-   解析失败（用户在外部手改坏了）时走 `_framesRaw` 原样带回，绝不把历史写没。 */
-function framesToMd(e) {
-  if (e._framesBroken && typeof e._framesRaw === 'string' && e._framesRaw) return '\n' + e._framesRaw + '\n';
-  const frames = e.frames;
-  if (!Array.isArray(frames) || !frames.length) return '';
-  return `\n#演变：\n每帧只记与上一帧的区别（叠加在上面 frontmatter 的初稿上）；锚点是时间线上的事件节点。\n\n\`\`\`json\n${JSON.stringify(frames, null, 2)}\n\`\`\`\n`;
-}
-function entityToMd(e, typeName) {
-  const meta = ['id', 'name', 'type'].filter((k) => k === 'type' ? (typeName || e[k]) : (e[k] !== undefined && e[k] !== null))
-    .map((k) => (k === 'type' ? `type: ${typeName || e[k]}` : `${k}: ${e[k]}`)).join('\n');
-  const props = e.properties || {};
-  const propsMeta = Object.entries(props)
-    .filter(([k, v]) => v !== undefined && v !== null && !['id', 'name', 'type'].includes(k))
-    .map(([k, v]) => `${fmtKey(k)}: ${fmtProp(v)}`).join('\n');
-  const body = (e.doc ? `#正文：\n${e.doc}\n` : '') + framesToMd(e);
-  return `---\n${meta}${propsMeta ? '\n' + propsMeta : ''}\n---\n${body}`.replace(/\r\n/g, '\n');
-}
+   解析失败（用户在外部手改坏了）时走 `_framesRaw` 原样带回，绝不把历史写没。
+   ⚠️ 第一百四十八轮：段落的**生成**搬去 `md-doc.js` 的 `framesBody()`（同样一条规则，一处实现）。
+   节点/实体的「对象 → 文本」也整个搬走了（`applyNodeMd` / `applyEntityMd`）—— 这里不再保留
+   从零序列化的第二条路，免得两条路写出两种字节。 */
 /* 解析 `#演变：` 段（已连同标记行一起切下来）。JSON 读不出来就标记 broken + 留原文。 */
 function parseFrames(raw, e) {
   const text = String(raw || '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
@@ -284,7 +181,7 @@ function mdToEntity(text) {
   if (fm.type !== undefined) e.type = fm.type;
   const FIXED = ['id', 'name', 'type'];
   const props = {};
-  Object.entries(fm).forEach(([k, v]) => { if (!FIXED.includes(k) && v !== undefined && v !== null) props[k] = parseProp(v); });
+  Object.entries(fm).forEach(([k, v]) => { if (FIXED.includes(k) || mdDoc.PRESERVE_KEYS.has(k)) return; if (v !== undefined && v !== null) props[k] = parseProp(v); });
   if (Object.keys(props).length) e.properties = props;
   /* 正文：只认 `#正文：` 标签后的内容（没有标签就把整段当正文，兼容手写的 .md） */
   const lines = rest.split('\n');
@@ -342,7 +239,11 @@ function cleanupStaleVaultFiles() {
             const raw = fs.readFileSync(p, 'utf8');
             if (!/^kind:(\s|$)/m.test(raw)) continue;
             const node = mdToNode(raw);
-            if (node) fs.writeFileSync(p, nodeToMd(node), 'utf8');
+            if (!node) continue;
+            /* 第一百四十八轮：**合进**原文（只删那条 kind 行），不再整文件重写 ——
+               否则用户自己加的小节/说明会在启动清理里被抹掉。 */
+            const next = applyNodeMd(raw, node);
+            if (next !== raw) fs.writeFileSync(p, next, 'utf8');
           }
         };
         for (const sub of fs.readdirSync(tlDir, { withFileTypes: true })) {
@@ -724,12 +625,18 @@ function dropStaleNodeFiles(wsName, tlName, node, keepPath) {
   for (const p of elsewhere) if (fs.existsSync(p)) dropVaultFileIfSameId(p, keepPath, node.id, mdToNode);
 }
 
+/** 写一个节点 .md：**对着磁盘上那份改**（`md-doc.js` 的合并器），没变就不写。
+ *  为什么不能整文件重写：用户的库是他的文件（`docs/PRODUCT-DECISION-2026-11-28.md` §3），
+ *  重写会把 tags、自己加的小节、空行、CRLF 全部抹平；而「没变就不写」还顺带掐掉了
+ *  mtime 抖动 → vault watcher 自激 → 又一轮回扫的老循环。 */
 function writeVaultNodeSync(wsName, tlName, node) {
   const target = nodePath(wsName, tlName, node);
   const dir = path.dirname(target);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   dropStaleNodeFiles(wsName, tlName, node, target);
-  fs.writeFileSync(target, nodeToMd(node), 'utf8');
+  const prev = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
+  const next = applyNodeMd(prev, node);
+  if (next !== prev) fs.writeFileSync(target, next, 'utf8');
   /* 写完了：这个 id 现在住在这儿（收窄到一份；扫描期仍会登记同 id 的全部文件） */
   vaultFileIndex.set(vaultIdxKey(wsName, tlName, node.id), [target]);
 }
@@ -768,12 +675,15 @@ function dropStaleEntityFiles(wsName, entity, keepPath) {
   }
 }
 
+/** 写一个实体 .md：同上（合并 + 没变不写）。 */
 function writeVaultEntitySync(wsName, typeName, entity) {
   const target = entityPath(wsName, typeName, entity);
   const dir = path.dirname(target);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   dropStaleEntityFiles(wsName, entity, target);
-  fs.writeFileSync(target, entityToMd(entity, typeName), 'utf8');
+  const prev = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
+  const next = applyEntityMd(prev, entity, typeName);
+  if (next !== prev) fs.writeFileSync(target, next, 'utf8');
   vaultFileIndex.set(vaultIdxKey(wsName, ENTITY_DIR, entity.id), [target]);
 }
 

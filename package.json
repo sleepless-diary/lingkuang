@@ -12,7 +12,8 @@
     "dist": "vite build && electron-builder --win",
     "pack": "vite build && electron-builder --dir",
     "guard:roundtrip": "node tools/roundtrip/run.cjs",
-    "guard:timeline": "node tools/roundtrip/timeline.cjs"
+    "guard:timeline": "node tools/roundtrip/timeline.cjs",
+    "guard:merge": "node tools/roundtrip/merge.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
@@ -25,6 +26,7 @@
     },
     "files": [
       "main.js",
+      "md-doc.js",
       "preload.js",
       "mcp-server.js",
       "package.json",
