@@ -10,7 +10,8 @@
     "start": "vite build && electron .",
     "dev:electron": "vite build && electron .",
     "dist": "vite build && electron-builder --win",
-    "pack": "vite build && electron-builder --dir"
+    "pack": "vite build && electron-builder --dir",
+    "guard:roundtrip": "node tools/roundtrip/run.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
