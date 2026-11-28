@@ -131,7 +131,9 @@ function parseLoose(text) {
        · 有 ≥2 条键值 ⇒ 字段表
        · 其余 ⇒ 散文 */
     const yearKeys = b.fields.filter((f) => isYearKey(f.key)).length;
-    if (b.fields.length >= 3 && yearKeys >= Math.ceil(b.fields.length * 0.8)) b.kind = 'timeline';
+    /* ≥2 条年份行就算时间线：真实原稿里"时间线"那一节可能只有两三条，
+       硬要求 ≥3 会把短时间线当成字段表（实测踩到：2 条的 fixture 没被认出来）。 */
+    if (b.fields.length >= 2 && yearKeys >= Math.ceil(b.fields.length * 0.8)) b.kind = 'timeline';
     else if (/第[一二三四五六七八九十百千\d]+[话章回幕集]/.test(b.title)) b.kind = 'story';
     else if (b.fields.length) b.kind = 'fields';
     else b.kind = 'prose';

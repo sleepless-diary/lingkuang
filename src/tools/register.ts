@@ -4,6 +4,7 @@ import { isSettingsPanelOpen, closeSettingsPanel, openSettingsPanel } from '../u
 import { isAgentPanelOpen, closeAgentPanel, openAgentPanel } from '../ui/agent';
 import { isMapStudioOpen, closeMapStudio, openMapStudio } from '../ui/map-studio';
 import { isHelpPanelOpen, closeHelpPanel, openHelpPanel } from '../ui/help-panel';
+import { isImportPanelOpen, closeImportPanel, openImportPanel } from '../ui/import-panel';
 
 /** Lucide 风格图标（内联 SVG，线性） */
 const IC = {
@@ -129,6 +130,18 @@ export function registerAllTools(): void {
     open(_host, store) {
       if (!store) return;
       return openHelpPanel(store);
+    },
+  });
+  /* 导入散文件（`panel: true`，第一百五十八轮）：目标人群是「桌面上几个 txt」的人，
+     不是"已经整理好的库"。悬浮面板 —— 挑文件夹、看候选读法、勾掉不要的、导入。 */
+  registerTool({
+    id: 'import', name: '导入', icon: IC.export, group: 'manage',
+    panel: true,
+    isOpen: () => isImportPanelOpen(),
+    close: () => closeImportPanel(),
+    open(_host, store) {
+      if (!store) return;
+      return openImportPanel(store);
     },
   });
   /* 灵框助手（`panel: true`）：**右侧停靠**的对话框，Ctrl+K 也能呼出（见 `src/ui/shell.ts`）。

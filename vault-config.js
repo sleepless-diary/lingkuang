@@ -138,8 +138,29 @@ function detectCandidates(vaultDir) {
   return out;
 }
 
+/** 导入读法（`.lingkuang/import-profile.json`）。
+ *  与 `vault.json` 分开存：一个是"库怎么读"，一个是"这批文件怎么读"，混在一起改坏一个会连带另一个。 */
+const PROFILE_FILE = 'import-profile.json';
+
+function readImportProfile(vaultDir) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(vaultDir, DIR, PROFILE_FILE), 'utf8'));
+    return j && typeof j === 'object' ? j : { version: 1 };
+  } catch (err) {
+    return { version: 1 };
+  }
+}
+
+function writeImportProfile(vaultDir, profile) {
+  const p = path.join(vaultDir, DIR, PROFILE_FILE);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(profile || { version: 1 }, null, 2) + '\n', 'utf8');
+  return p;
+}
+
 module.exports = {
   DIR, FILE, configPath, safeName, normalizeBase,
   readConfig, writeConfig, worldsDir, worldDir, worldRel,
+  readImportProfile, writeImportProfile,
   looksLikeWorld, hasNotes, detectCandidates,
 };

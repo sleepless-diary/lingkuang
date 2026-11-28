@@ -48,6 +48,11 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   appInfo: () => ipcRenderer.invoke('app:info'),
   /* 库的读法（第一百五十二轮）：把世界父目录改成哪个 —— 写 `<vault>/.lingkuang/vault.json` */
   setWorldsBase: (base) => ipcRenderer.invoke('vault:set-worlds-base', { base }),
+  /* 导入散文件（第一百五十八轮）：挑文件夹 / 出候选读法 / 落盘 / 读上次的读法 */
+  importPick: (dir) => ipcRenderer.invoke('import:pick', { dir }),
+  importPlan: (files) => ipcRenderer.invoke('import:plan', { files }),
+  importApply: (files, profile, skip) => ipcRenderer.invoke('import:apply', { files, profile, skip }),
+  importProfile: () => ipcRenderer.invoke('import:profile'),
   /* 回收站（vault/.trash + index.json）：列表 / 恢复 / 彻底删除 */
   trashList: () => ipcRenderer.invoke('vault:trash-list'),
   trashRestore: (items) => ipcRenderer.invoke('vault:trash-restore', { items }),

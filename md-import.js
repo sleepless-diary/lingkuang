@@ -324,10 +324,12 @@ function materialize(plan, opts) {
     }
   }
 
-  /* ④ 原件：一字不改地放进 `_原始/`（`opts.originals` = [{world, name, text}]） */
+  /* ④ 原件：一字不改地放进**世界父目录**下的 `_原始/`（`opts.originals` = [{name, text}]）。
+     为什么不按世界分：原件是"原料"，世界是从原料里读出来的结论；分到各世界会把同一批原料
+     散在多处，而且重导时会漂。`_原始/` 与 `_设定/`、`assets/` 一样是保留目录，扫描会跳过。 */
   for (const f of o.originals || []) {
     out.push({
-      relPath: `${safe(f.world)}/_原始/${safe(f.name)}`,
+      relPath: `_原始/${safe(f.name)}`,
       content: f.text,
       kind: 'original',
     });

@@ -15,6 +15,8 @@ const { parseFm, fmtProp, fmtKey, parseKey, yearToDateStr, applyNodeMd, applyEnt
 const parseProp = mdDoc.parseValue;   /* 老名字，读侧一直这么叫 */
 /* 索引笔记（第一百四十九轮）：`时间线.md` 一行一条 ⇒ 节点。同一个实现守卫也在用。 */
 const mdIndex = require('./md-index.js');
+/* 导入散文件（第一百五十五~一百五十七轮）：切块 / 分类 / 计划 / 落盘全是纯函数 */
+const mdImport = require('./md-import.js');
 /* 库的读法（第一百五十二轮）：`<vault>/.lingkuang/vault.json` 里的 `worldsBase`
    —— 别人的库常是 `设定/第一世界/…` 两层，顶层目录不是世界。 */
 const vaultCfg = require('./vault-config.js');
@@ -728,9 +730,10 @@ function safeName(s) {
   return String(s || '').replace(/[\\/:*?"<>|]/g, '_');
 }
 
-/* vault 根目录下**不属于世界观**的保留目录：.trash（回收站）、assets（导入的图片）。
-   扫描必须跳过，否则它们会被列成空世界（.trash 靠 startswith('.') 挡，assets 要靠这张表）。 */
-const VAULT_RESERVED = new Set(['.trash', 'assets']);
+/* vault 根目录下**不属于世界观**的保留目录：.trash（回收站）、assets（导入的图片）、
+   `_原始`（第一百五十八轮：导入散文件时留下的原件，进 vault 时放在**世界父目录**下的这一层）。
+   扫描必须跳过，否则它们会被列成空世界（.trash 靠 startswith('.') 挡，其余靠这张表）。 */
+const VAULT_RESERVED = new Set(['.trash', 'assets', ENTITY_DIR, '_原始']);
 const isReservedDir = (name) => name.startsWith('.') || VAULT_RESERVED.has(name);
 
 /** 扫描一个时间线目录 → 节点数组（按 id 去重）。
@@ -1407,6 +1410,119 @@ ipcMain.handle('app:open-data-dir', () => {
     void shell.openPath(dir);
     return { ok: true, path: dir };
   } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+/* ══ 导入散文件（第一百五十八轮）══════════════════════════════════════════
+   用户的入口是「桌面上几个 txt」，不是"已经整理好的库"。三步都在 `md-import.js`（纯函数）：
+   挑文件 → 出候选读法 → 落盘。这里只管 IO、编码、以及"别覆盖已有文件"。
+
+   编码：先跳过 BOM，再按 UTF-8 **严格**解；解不动才退 gb18030（中文 Windows 的老 txt）。
+   实测用户那 8 份原稿都是 UTF-8，但别人的不一定是 —— 退路必须有。 */
+function decodeText(buf) {
+  const b = buf;
+  if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return b.subarray(3).toString('utf8');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); }
+  catch (err) {
+    try { return new TextDecoder('gb18030').decode(b); }
+    catch (err2) { return b.toString('utf8'); }
+  }
+}
+
+ipcMain.handle('import:pick', async (e, { dir } = {}) => {
+  try {
+    let folder = String(dir || process.env.LINGKUANG_TEST_IMPORT_DIR || '');
+    if (!folder) {
+      const r = await dialog.showOpenDialog(mainWin, {
+        title: '选一个放着 txt / md 的文件夹',
+        properties: ['openDirectory'],
+      });
+      if (!r || r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
+      folder = r.filePaths[0];
+    }
+    if (!fs.existsSync(folder)) return { ok: false, error: `文件夹不存在：${folder}` };
+    const files = [];
+    for (const ent of fs.readdirSync(folder, { withFileTypes: true })) {
+      if (!ent.isFile() || ent.name.startsWith('.')) continue;
+      if (!/\.(txt|md|markdown)$/i.test(ent.name)) continue;
+      files.push({ name: ent.name, text: decodeText(fs.readFileSync(path.join(folder, ent.name))) });
+    }
+    if (!files.length) return { ok: false, error: '这个文件夹里没有 .txt / .md' };
+    return { ok: true, dir: folder, files };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+/** 计划里**不带正文**：110 条的正文会把 IPC 撑到几十 MB，而且界面只用得到标题/字段/字数。
+ *  真正落盘时用 profile 复算一遍（`applyProfile`），结果与预览一致。 */
+function slimPlan(plan) {
+  return {
+    counts: plan.counts,
+    worlds: plan.worlds.map((w) => ({
+      name: w.name,
+      entries: w.entries.map((e) => ({ title: e.title, fieldCount: e.fields.length, bodyLen: e.bodyLen })),
+      timeline: w.timeline.map((t) => ({ year: t.year, title: t.title })),
+      story: w.story.map((s) => ({ title: s.title })),
+    })),
+  };
+}
+
+ipcMain.handle('import:plan', (e, { files } = {}) => {
+  try {
+    const r = mdImport.proposeImport(files || []);
+    /* 上次用的是哪套读法：面板据此**默认选中同一个候选**（用户 2026-11-28：「记住上一次」） */
+    const saved = vaultCfg.readImportProfile(VAULT_DIR());
+    return {
+      ok: true,
+      description: r.description,
+      savedCandidate: saved && saved.candidateId ? saved.candidateId : null,
+      candidates: r.candidates.map((c) => ({
+        id: c.id,
+        label: c.label,
+        counts: c.plan.counts,
+        plan: slimPlan(c.plan),
+        profile: c.profile,
+      })),
+    };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+ipcMain.handle('import:apply', (e, { files, profile, skip } = {}) => {
+  try {
+    const list = files || [];
+    const plan = mdImport.applyProfile(list, profile || { version: 1 });
+    /* `skip` = 用户在预览里取消勾选的 `世界|标题` */
+    const skipSet = new Set(skip || []);
+    const filtered = {
+      ...plan,
+      worlds: plan.worlds.map((w) => ({
+        ...w,
+        entries: w.entries.filter((x) => !skipSet.has(`${w.name}|${x.title}`)),
+      })),
+    };
+    const originals = list.map((f) => ({
+      world: mdImport.classifyFile(f.name, f.text).worldName || f.name.replace(/\.[^.]+$/, ''),
+      name: f.name,
+      text: f.text,
+    }));
+    const outs = mdImport.materialize(filtered, { originals });
+    const base = WORLDS_DIR();
+    let wrote = 0;
+    let skipped = 0;
+    for (const o of outs) {
+      const p = path.join(base, ...o.relPath.split('/'));
+      if (fs.existsSync(p)) { skipped++; continue; }        /* 已经有同名文件：不覆盖 */
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, o.content, 'utf8');
+      wrote++;
+    }
+    /* 记住这次的读法（第二次导入同一批文件不再问） */
+    try { vaultCfg.writeImportProfile(VAULT_DIR(), profile || { version: 1 }); } catch (err) { /* 记不住不挡导入 */ }
+    return { ok: true, wrote, skipped, total: outs.length, counts: filtered.counts };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+ipcMain.handle('import:profile', () => {
+  try { return { ok: true, profile: vaultCfg.readImportProfile(VAULT_DIR()) }; }
+  catch (err) { return { ok: false, error: String(err) }; }
 });
 
 ipcMain.handle('app:info', () => ({
