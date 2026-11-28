@@ -417,8 +417,9 @@ function framesBody(e) {
     '```json\n' + JSON.stringify(frames, null, 2) + '\n```';
 }
 
-/** 实体 → 文本（全量 / 合并）。 */
-function applyEntityMd(existing, e, typeName) {
+/** 实体 → 文本（全量 / 合并）。`opts.keepUnknown` = 不删灵框没见过的 frontmatter 键
+ *  （写进"导入进来的笔记"时用 —— 那份文件是作者自己的）。 */
+function applyEntityMd(existing, e, typeName, opts) {
   const doc = parseDoc(existing || '');
   const desired = new Map();
   if (e.id !== undefined && e.id !== null && e.id !== '') desired.set('id', String(e.id));
@@ -432,12 +433,33 @@ function applyEntityMd(existing, e, typeName) {
     if (ENTITY_FIXED.has(k)) continue;
     desired.set(k, fmtProp(v));
   }
-  mergeKeys(doc, desired, ENTITY_FIXED);
+  mergeKeys(doc, desired, ENTITY_FIXED, !!(opts && opts.keepUnknown));
 
   setSection(doc, '正文', (e.doc ?? '') === '' ? null : String(e.doc).trim());
   const fb = framesBody(e);
   setSection(doc, '演变', fb === '' ? null : fb, { keep: fb === null });
   return renderDoc(doc);
+}
+
+/** 整段正文替换（保留 frontmatter 与末尾换行习惯）。内容没变就返回原文。
+ *  给「还不是灵框格式的笔记」用：它们没有 `#正文：` 段，整段正文就是 doc，
+ *  写回去也只能整段替换 —— 否则会在原文上面再长出一份 `#正文：` 副本。 */
+function replaceWholeBody(prev, doc) {
+  const d = parseDoc(prev);
+  const want = String(doc ?? '');
+  if (d.body.replace(/\s+$/, '') === want.replace(/\s+$/, '')) return prev;
+  const tail = /(\r\n|\n|\r)$/.test(d.body) ? d.eol : '';
+  d.body = want + tail;
+  return renderDoc(d);
+}
+
+/** 往「导入来的笔记」写正文 / 字段：有 `#正文：` 段就只动那一段，没有就整段替换。
+ *  `keepUnknown` 全程打开 —— 那份文件的 frontmatter 是作者自己的。 */
+function applyImportedEntity(prev, e) {
+  if (/^#{1,6}[ \t]*正文[ \t]*[：:][ \t]*$/m.test(prev)) {
+    return applyEntityMd(prev, { doc: e.doc, properties: e.properties, desc: e.desc }, undefined, { keepUnknown: true });
+  }
+  return replaceWholeBody(prev, e.doc);
 }
 
 /* ══ 只读：正文里「人写的那套结构」（导入用） ═══════════════════════════ */
@@ -487,7 +509,7 @@ module.exports = {
   /* 段落 */
   getSection, setSection,
   /* 合并（写盘唯一入口） */
-  applyNodeMd, applyEntityMd, yearToDateStr, framesBody,
+  applyNodeMd, applyEntityMd, applyImportedEntity, replaceWholeBody, yearToDateStr, framesBody,
   /* 只读 */
   bodyFields, statsOf, PRESERVE_KEYS,
 };

@@ -13,7 +13,8 @@
     "pack": "vite build && electron-builder --dir",
     "guard:roundtrip": "node tools/roundtrip/run.cjs",
     "guard:timeline": "node tools/roundtrip/timeline.cjs",
-    "guard:merge": "node tools/roundtrip/merge.cjs"
+    "guard:merge": "node tools/roundtrip/merge.cjs",
+    "guard:import": "node tools/roundtrip/import.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",

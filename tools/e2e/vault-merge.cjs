@@ -79,7 +79,10 @@ async function main() {
   check('★1c 文件内容逐字节没变', read(ENT_FILE) === beforeEntText, diffOf(beforeEntText, read(ENT_FILE)));
 
   /* ── ② 改一个字段：只动那一行，tags 缩进列表与 `#备注：` 原样 ── */
+  /* ⚠️ 重载之后要等**左树真的画出来**再点 —— 早一步点，点击落在空树上，后面 `SEL('发色')` 就是 undefined */
+  await waitFor(async () => ev(`!!document.querySelector('[data-cx-id="e-md-1"]')`));
   await ev(`(() => { const r = document.querySelector('[data-cx-id="e-md-1"]'); if (r) r.click(); return !!r; })()`);
+  await waitFor(async () => ev(`!!(${SEL('发色')})`));
   await waitFor(async () => String(await ev(`(${SEL('发色')})?.value ?? ''`)) === '银白');
   const text0 = read(ENT_FILE);
   await ev(`(() => { const el = ${SEL('发色')}; el.value = '墨黑'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);

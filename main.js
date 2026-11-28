@@ -11,7 +11,7 @@ const crypto = require('crypto');
    （`md-doc.js`，第一百四十八轮从 tools/roundtrip 提上来）：写盘不再是整文件重新序列化，
    而是对着磁盘上那份文件改，没变就不写。 */
 const mdDoc = require('./md-doc.js');
-const { parseFm, fmtProp, fmtKey, parseKey, yearToDateStr, applyNodeMd, applyEntityMd } = mdDoc;
+const { parseFm, fmtProp, fmtKey, parseKey, yearToDateStr, applyNodeMd, applyEntityMd, applyImportedEntity, replaceWholeBody } = mdDoc;
 const parseProp = mdDoc.parseValue;   /* 老名字，读侧一直这么叫 */
 /* 索引笔记（第一百四十九轮）：`时间线.md` 一行一条 ⇒ 节点。同一个实现守卫也在用。 */
 const mdIndex = require('./md-index.js');
@@ -679,8 +679,18 @@ function dropStaleEntityFiles(wsName, entity, keepPath) {
   }
 }
 
-/** 写一个实体 .md：同上（合并 + 没变不写）。 */
+/** 写一个实体 .md：同上（合并 + 没变不写）。
+ *  ⭐ 第一百五十一轮：**导入来的笔记**（`importPath`）写回它原来那份文件 —— 不搬到 `_设定/`、
+ *  不塞 `id:`、不删用户自己的 frontmatter 键（`keepUnknown`）。 */
 function writeVaultEntitySync(wsName, typeName, entity) {
+  if (entity && entity.importPath) {
+    const target = path.join(VAULT_DIR(), entity.importPath);
+    if (!fs.existsSync(target)) return;
+    const prev = fs.readFileSync(target, 'utf8');
+    const next = applyImportedEntity(prev, entity);
+    if (next !== prev) fs.writeFileSync(target, next, 'utf8');
+    return;
+  }
   const target = entityPath(wsName, typeName, entity);
   const dir = path.dirname(target);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -869,13 +879,7 @@ function renderLinkedBody(prev, node) {
     };
     return applyNodeMd(prev, target, { keepUnknown: true });
   }
-  const d = mdDoc.parseDoc(prev);
-  const want = String(node.doc ?? '');
-  const cur = d.body.replace(/\s+$/, '');
-  if (cur === want.replace(/\s+$/, '')) return null;
-  const tail = /(\r\n|\n|\r)$/.test(d.body) ? d.eol : '';
-  d.body = want + tail;
-  return mdDoc.renderDoc(d);
+  return replaceWholeBody(prev, node.doc);
 }
 
 /** 删索引节点 = 删那一行。删之前把整份文件快照进 `.trash`（孤儿项，回收站里找得回）。 */
@@ -933,28 +937,84 @@ function scanTimelineDir(tlDir, wsName, tlName) {
   return [...nodesById.values()];
 }
 
-/** 扫描一个世界观目录 → { 时间线名: 节点[] }（跳过隐藏目录与实体根目录 `_设定`）。
+/** 扫描一个世界观目录 → `{ timelines, categories }`（跳过隐藏目录与实体根目录 `_设定`）。
  *  **空的时间线也要收（nodes: []）**：vault 的目录结构才是「这个世界有几条时间线」的依据，
  *  节点只是内容。过去只收「有节点的」时间线/世界，后果是：删掉一条时间线里的最后一个节点后，
  *  重扫结果里连这条时间线、这个世界都不存在了 —— 而渲染层是 `d.worldsets = 扫描结果` 整体替换，
- *  于是整个世界（地图/实体/循环/剧情线/自定义历法）当场从界面消失，并被随后的自动落盘写进 JSON。 */
+ *  于是整个世界（地图/实体/循环/剧情线/自定义历法）当场从界面消失，并被随后的自动落盘写进 JSON。
+ *
+ *  ⭐ 第一百五十一轮：**分类目录不再冒充时间线**。别人的 Obsidian 库里 `历史/`、`地理/`、`角色/`
+ *  是分类，不是时间线 —— 判据是里面的 `.md` **没有一个带 `id`**（灵框写的节点文件才有 id）。
+ *  这些笔记按目录名当**实体类型**进设定库（`importPath` 记住它原来住哪，写回就写回那份文件）。 */
 function scanWorldDir(wsDir, wsName) {
-  const tls = {};
-  for (const tl of fs.readdirSync(wsDir, { withFileTypes: true })) {
-    if (!tl.isDirectory() || tl.name.startsWith('.')) continue;
-    if (tl.name === ENTITY_DIR) continue;   /* 实体根目录不是一条时间线 */
-    tls[tl.name] = scanTimelineDir(path.join(wsDir, tl.name), wsName, tl.name);
+  const timelines = {};
+  const categories = {};
+  for (const d of fs.readdirSync(wsDir, { withFileTypes: true })) {
+    if (!d.isDirectory() || d.name.startsWith('.') || d.name === ENTITY_DIR) continue;
+    const dir = path.join(wsDir, d.name);
+    /* ① 目录里有索引文件 ⇒ 这条时间线是「一行一条」的 */
+    const idxFile = findIndexFile(dir, d.name);
+    if (idxFile) {
+      const nodes = nodesFromIndexFile(idxFile, wsName, d.name, wsDir);
+      if (nodes) { timelines[d.name] = nodes; continue; }
+    }
+    /* ② 目录里的 .md 有没有一个带 id（灵框写的节点文件） */
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')); } catch (err) { continue; }
+    let hasNodeFile = false;
+    const imports = [];
+    for (const f of files) {
+      const p = path.join(dir, f);
+      let raw;
+      try { raw = fs.readFileSync(p, 'utf8'); } catch (err) { continue; }
+      let n = null;
+      try { n = mdToNode(raw); } catch (err) { n = null; }
+      if (n && n.id) { hasNodeFile = true; break; }
+      imports.push({ file: f, path: p, raw });
+    }
+    if (hasNodeFile) { timelines[d.name] = scanTimelineDir(dir, wsName, d.name); continue; }
+    /* ③ 一个 id 都没有 ⇒ 分类目录：里面的笔记当实体（类型 = 目录名） */
+    if (imports.length) categories[d.name] = importsToEntities(imports);
   }
   /* 世界根上的 `时间线.md`（整库搬进来的那种库 —— 用户的 `设定/第一世界/时间线.md` 就是这样）：
      它是**一条**时间线，名字固定叫「时间线」。没有子目录的库因此也能有轴。 */
-  if (!tls['时间线']) {
+  if (!timelines['时间线']) {
     const rootIdx = findIndexFile(wsDir, null);
     if (rootIdx) {
       const nodes = nodesFromIndexFile(rootIdx, wsName, '时间线', wsDir);
-      if (nodes) tls['时间线'] = nodes;
+      if (nodes) timelines['时间线'] = nodes;
     }
   }
-  return tls;
+  return { timelines, categories };
+}
+
+/** 库内路径的稳定短 id：同一份文件每次扫描都是同一个 id（改内容不改名 ⇒ id 不变）。 */
+function importId(rel) {
+  let h = 5381;
+  const s = String(rel);
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return 'imp-' + h.toString(36);
+}
+
+/** 分类目录里的笔记 → 实体数组。**不写 frontmatter id**：id 由路径算，
+ *  这样灵框永远不会往用户的笔记里塞一个它自己才认识的键。 */
+function importsToEntities(list) {
+  const out = [];
+  for (const it of list) {
+    const rel = path.relative(VAULT_DIR(), it.path);
+    let n = null;
+    try { n = mdToNode(it.raw); } catch (err) { n = null; }
+    const e = {
+      id: importId(rel),
+      name: it.file.replace(/\.md$/, ''),
+      doc: (n && n.doc) || '',
+      importPath: rel,
+    };
+    if (n && n.desc) e.desc = n.desc;
+    if (n && n.properties && Object.keys(n.properties).length) e.properties = n.properties;
+    out.push(e);
+  }
+  return out;
 }
 
 /** 扫描一个世界的实体根目录 `_设定/<类型>/*.md` → { 类型名: 实体[] }（按 id 去重）。
@@ -1001,8 +1061,14 @@ ipcMain.handle('vault:scan', () => {
       if (!ws.isDirectory() || isReservedDir(ws.name)) continue;   /* .trash / assets 不是世界观 */
       /* 空世界也要收：世界目录存在 = 这个世界存在（见 scanWorldDir 注释） */
       const wsDir = path.join(root, ws.name);
-      worlds[ws.name] = scanWorldDir(wsDir, ws.name);
-      entities[ws.name] = scanEntityDir(wsDir, ws.name);
+      const scanned = scanWorldDir(wsDir, ws.name);
+      worlds[ws.name] = scanned.timelines;
+      const ents = scanEntityDir(wsDir, ws.name);
+      /* 分类目录（`历史/`、`地理/`…）里的笔记按目录名当实体类型并进设定库 */
+      for (const [typeName, list] of Object.entries(scanned.categories)) {
+        ents[typeName] = [...(ents[typeName] ?? []), ...list];
+      }
+      entities[ws.name] = ents;
     }
     return { ok: true, worlds, entities };
   } catch (err) {
@@ -1067,6 +1133,14 @@ ipcMain.handle('vault:write-entity', (e, { wsName, typeName, entity }) => {
 ipcMain.handle('vault:delete-entity', (e, { wsName, entity }) => {
   try {
     const root = VAULT_DIR();
+    /* 导入来的笔记：删它自己那份文件（进回收站，可恢复），别去 `_设定` 里瞎找 */
+    if (entity && entity.importPath) {
+      const moved = moveToTrash(entity.importPath, {
+        kind: 'entity', title: entity.name || path.basename(entity.importPath),
+        world: wsName, type: entity.typeId, entityId: entity.id,
+      });
+      return { ok: true, moved: moved ? 1 : 0 };
+    }
     const entRoot = path.join(root, safeName(wsName), ENTITY_DIR);
     if (!fs.existsSync(entRoot)) return { ok: true, moved: 0 };
     let moved = 0;

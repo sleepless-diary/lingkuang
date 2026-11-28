@@ -3,7 +3,7 @@ import createStore, { emptyData } from './store/store';
 import { renderShell } from './ui/shell';
 import { disposeCurrentTool } from './tools/registry';
 import { undoWithVault, redoWithVault } from './store/actions';
-import { ensureEntityTypes, ensureEntityFields } from './store/entities';
+import { ensureEntityTypes, ensureEntityFields, BUILTIN_ENTITY_TYPES } from './store/entities';
 import { showShellAlert, removeShellAlert } from './ui/alert';
 import { watchActivity } from './ui/agent-activity';
 import { restoreSession, watchSession } from './ui/session';
@@ -177,6 +177,23 @@ function vaultToWorldData(
        全丢了：`maps`（地图的区域/标记/路径）、`entities` / `entityTypes`（实体库）。
        而 vault 是源、外部 Obsidian 每改一次就回扫一次 —— 于是这些数据每次都被清空，
        紧接着又被写回 JSON 变成永久丢失（实测：回扫后 maps 被换成一张新建的空默认地图）。 */
+    const mergedEntities = Object.keys(entities?.[wsName] ?? {}).length
+      ? mergeEntities(entities![wsName], baseWs?.entities)
+      : (baseWs?.entities ?? {});
+    /* ⭐ 第一百五十一轮：**导入来的分类目录**（`历史/`、`地理/`…）会给出 `entityTypes` 里没有的类型。
+       设定库左树是按 `entityTypes` 列的，缺一个类型 = 那些条目在界面上根本不存在 ——
+       所以按实体实际用到的 `typeId` 把类型补齐（字段表为空 =「这个类型还没定义字段」）。
+       ⚠️ 补齐之前**先按老规矩播种内建类型**：`ensureEntityTypes` 只要看到 `entityTypes` 非空就不再播种，
+       而这里凭空造一个 `{角色, fields: []}` 会把「角色」的字段模板顶掉 —— 症状是设定库里所有角色
+       的「发色/性格…」整排消失（真机踩到：vault-merge 的 ★2 直接崩在 `SEL('发色')` 上）。 */
+    const entityTypes: Record<string, any> = { ...(baseWs?.entityTypes ?? {}) };
+    if (!Object.keys(entityTypes).length) {
+      for (const t of BUILTIN_ENTITY_TYPES) entityTypes[t.id] = { id: t.id, name: t.name, fields: t.fields.map((f) => ({ ...f })) };
+    }
+    for (const e of Object.values(mergedEntities) as any[]) {
+      const t = e && e.typeId;
+      if (t && !entityTypes[t]) entityTypes[t] = { id: t, name: t, fields: [] };
+    }
     worldsets[wsName] = {
       ...baseWs,
       name: wsName,
@@ -184,12 +201,8 @@ function vaultToWorldData(
       order,
       docs: baseWs?.docs ?? {},
       timeCursor: baseWs?.timeCursor ?? null,
-      /* 实体（设定库）与节点同一套「文件为源」语义：vault 里 `_设定/<类型>/*.md` 是源，
-         同 id 以文件版为准、文件里没有的实体就不在了（删除＝文件移进回收站，所以不会复活）。
-         **例外**：这个世界在 vault 里**还没有 `_设定` 目录**（= 实体从没被写过文件，
-         比如升级前建好的 JSON-only 实体）→ 保留 base 里的实体，别把它们整批抹掉。 */
-      entities: Object.keys(entities?.[wsName] ?? {}).length ? mergeEntities(entities![wsName], baseWs?.entities) : (baseWs?.entities ?? {}),
-      entityTypes: baseWs?.entityTypes ?? {},
+      entities: mergedEntities,
+      entityTypes,
     };
   }
   return { worldsets };
