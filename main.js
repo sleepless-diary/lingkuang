@@ -15,6 +15,16 @@ const { parseFm, fmtProp, fmtKey, parseKey, yearToDateStr, applyNodeMd, applyEnt
 const parseProp = mdDoc.parseValue;   /* 老名字，读侧一直这么叫 */
 /* 索引笔记（第一百四十九轮）：`时间线.md` 一行一条 ⇒ 节点。同一个实现守卫也在用。 */
 const mdIndex = require('./md-index.js');
+/* 库的读法（第一百五十二轮）：`<vault>/.lingkuang/vault.json` 里的 `worldsBase`
+   —— 别人的库常是 `设定/第一世界/…` 两层，顶层目录不是世界。 */
+const vaultCfg = require('./vault-config.js');
+
+/** 世界的**父目录**（默认就是 vault 根） */
+function WORLDS_DIR() { return vaultCfg.worldsDir(VAULT_DIR()); }
+/** 某个世界的目录：`<vault>/<worldsBase>/<世界名>` */
+function WORLD_ROOT(wsName) { return vaultCfg.worldDir(VAULT_DIR(), wsName); }
+/** 世界目录在 vault 里的相对路径（回收站索引 / 移动文件要用） */
+function REL_WORLD(wsName) { return vaultCfg.worldRel(wsName, vaultCfg.readConfig(VAULT_DIR())); }
 
 /* proper app identity → userData goes to %APPDATA%\lingkuang, not Electron。
    setName 在 Electron 偶发时序 bug（Cannot read properties of undefined (reading 'setName')），
@@ -204,7 +214,7 @@ function nodePath(wsName, tlName, n) {
    这是迁移到「文件夹=格式」结构后的历史遗留清理，只在确有重复副本时删除，绝不误删唯一文件。 */
 function cleanupStaleVaultFiles() {
   try {
-    const root = VAULT_DIR();
+    const root = WORLDS_DIR();
     if (!fs.existsSync(root)) return;
     for (const ws of fs.readdirSync(root, { withFileTypes: true })) {
       if (!ws.isDirectory() || ws.name.startsWith('.')) continue;   /* 跳过 .trash 等隐藏目录 */
@@ -647,11 +657,11 @@ function writeVaultNodeSync(wsName, tlName, node) {
 
 /** 实体的 .md 路径：<世界>/_设定/<类型>/<名字>.md */
 function entityPath(wsName, typeName, e) {
-  return path.join(VAULT_DIR(), safeName(wsName), ENTITY_DIR, safeName(typeName || '未分类'), safeName(e.name) + '.md');
+  return path.join(WORLD_ROOT(wsName), ENTITY_DIR, safeName(typeName || '未分类'), safeName(e.name) + '.md');
 }
 /** 实体根目录里的全部 .md 路径（`.trash` 等隐藏目录不算）。 */
 function entityFiles(wsName) {
-  const root = path.join(VAULT_DIR(), safeName(wsName), ENTITY_DIR);
+  const root = path.join(WORLD_ROOT(wsName), ENTITY_DIR);
   const out = [];
   if (!fs.existsSync(root)) return out;
   for (const t of fs.readdirSync(root, { withFileTypes: true })) {
@@ -1050,7 +1060,7 @@ function scanEntityDir(wsDir, wsName) {
 /* ── IPC: 扫描 vault 全部节点 .md（frontmatter + 正文）→ 按世界观/时间线分组；实体另开一路 ── */
 ipcMain.handle('vault:scan', () => {
   try {
-    const root = VAULT_DIR();
+    const root = WORLDS_DIR();
     /* 索引 = 「上一次扫描看到的样子」，所以每次整张重建：不然删掉/挪走的旧条目会越积越多。
        清空是安全的 —— 每一条都只是**线索**，真删之前还会再解析一遍确认 id（dropVaultFileIfSameId）。 */
     vaultFileIndex.clear();
@@ -1079,8 +1089,7 @@ ipcMain.handle('vault:scan', () => {
 /* ── IPC: 读取单个节点原始 .md 文本（检测 #正文： 标签是否缺失用）── */
 ipcMain.handle('vault:readNode', (e, { wsName, tlName, nodeId }) => {
   try {
-    const root = VAULT_DIR();
-    const wsDir = path.join(root, String(wsName || '').replace(/[\\/:*?"<>|]/g, '_'));
+    const wsDir = WORLD_ROOT(String(wsName || ''));
     if (!fs.existsSync(wsDir)) return { ok: false, error: '世界不存在' };
     for (const tl of fs.readdirSync(wsDir, { withFileTypes: true })) {
       if (!tl.isDirectory()) continue;
@@ -1141,7 +1150,7 @@ ipcMain.handle('vault:delete-entity', (e, { wsName, entity }) => {
       });
       return { ok: true, moved: moved ? 1 : 0 };
     }
-    const entRoot = path.join(root, safeName(wsName), ENTITY_DIR);
+    const entRoot = path.join(WORLD_ROOT(wsName), ENTITY_DIR);
     if (!fs.existsSync(entRoot)) return { ok: true, moved: 0 };
     let moved = 0;
     for (const t of fs.readdirSync(entRoot, { withFileTypes: true })) {
@@ -1250,7 +1259,7 @@ ipcMain.handle('vault:delete', (e, { wsName, tlName, node }) => {
       const removed = deleteIndexNodeSync(node);
       return { ok: true, moved: removed };
     }
-    const tlDir = path.join(VAULT_DIR(), safeName(wsName), safeName(tlName));
+    const tlDir = path.join(WORLD_ROOT(wsName), safeName(tlName));
     const found = [];
     const collect = (dir) => {
       if (!fs.existsSync(dir)) return;
@@ -1283,7 +1292,7 @@ ipcMain.handle('vault:delete', (e, { wsName, tlName, node }) => {
 /* ── IPC: 删除整条时间线 / 整个世界观（目录整体移进回收站，可恢复）── */
 ipcMain.handle('vault:delete-timeline', (e, { wsName, tlName }) => {
   try {
-    const ent = moveToTrash(path.join(safeName(wsName), safeName(tlName)), {
+    const ent = moveToTrash(path.join(REL_WORLD(wsName), safeName(tlName)), {
       kind: 'timeline', title: tlName, world: wsName, timeline: tlName,
     });
     return { ok: true, moved: ent ? 1 : 0, entry: ent };
@@ -1291,7 +1300,7 @@ ipcMain.handle('vault:delete-timeline', (e, { wsName, tlName }) => {
 });
 ipcMain.handle('vault:delete-world', (e, { wsName }) => {
   try {
-    const ent = moveToTrash(safeName(wsName), { kind: 'world', title: wsName, world: wsName });
+    const ent = moveToTrash(REL_WORLD(wsName), { kind: 'world', title: wsName, world: wsName });
     return { ok: true, moved: ent ? 1 : 0, entry: ent };
   } catch (err) { return { ok: false, error: String(err) }; }
 });
@@ -1307,7 +1316,7 @@ ipcMain.handle('vault:ensure-world', (e, payload) => {
   const name = String((payload && payload.name) || '').trim();
   if (!name) return { ok: false, error: '要建哪个世界的目录？（name）' };
   try {
-    const dir = path.join(VAULT_DIR(), safeName(name));
+    const dir = WORLD_ROOT(name);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return { ok: true, path: dir };
   } catch (err) { return { ok: false, error: String(err) }; }
@@ -1323,7 +1332,7 @@ ipcMain.handle('vault:rename-world', (e, { from, to } = {}) => {
     const b = safeName(String(to || '').trim());
     if (!a || !b) return { ok: false, error: '名字不能为空' };
     if (a === b) return { ok: true, moved: 0 };
-    const root = VAULT_DIR();
+    const root = WORLDS_DIR();
     const src = path.join(root, a);
     const dst = path.join(root, b);
     if (!fs.existsSync(src)) { if (!fs.existsSync(dst)) return { ok: false, error: '源目录不存在' }; return { ok: true, moved: 0 }; }
@@ -1340,8 +1349,8 @@ ipcMain.handle('vault:rename-timeline', (e, { wsName, from, to } = {}) => {
     const b = safeName(String(to || '').trim());
     if (!ws || !a || !b) return { ok: false, error: '名字不能为空' };
     if (a === b) return { ok: true, moved: 0 };
-    const src = path.join(VAULT_DIR(), ws, a);
-    const dst = path.join(VAULT_DIR(), ws, b);
+    const src = path.join(WORLD_ROOT(ws), a);
+    const dst = path.join(WORLD_ROOT(ws), b);
     if (!fs.existsSync(src)) { if (!fs.existsSync(dst)) return { ok: false, error: '源目录不存在' }; return { ok: true, moved: 0 }; }
     if (fs.existsSync(dst)) return { ok: false, error: `目标已存在：${b}` };
     fs.renameSync(src, dst);
@@ -1368,7 +1377,14 @@ ipcMain.handle('app:open-data-dir', () => {
   } catch (err) { return { ok: false, error: String(err) }; }
 });
 
-ipcMain.handle('app:info', () => ({ version: app.getVersion(), dataDir: app.getPath('userData'), vault: VAULT_DIR() }));
+ipcMain.handle('app:info', () => ({
+  version: app.getVersion(),
+  dataDir: app.getPath('userData'),
+  vault: VAULT_DIR(),
+  /* ⭐ 第一百五十二轮：库的读法 + 探测到的候选（渲染层据此提示"要不要按这个读法导入"） */
+  worldsBase: vaultCfg.readConfig(VAULT_DIR()).worldsBase,
+  worldCandidates: vaultCfg.detectCandidates(VAULT_DIR()),
+}));
 
 /* ── 地图底图缓存（⭐ 第一百三十三轮）─────────────────────────────────────────
    用户 2026-10-31：「为什么每次进入灵框时都要重新渲染一次地图」。

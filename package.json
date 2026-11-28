@@ -14,7 +14,8 @@
     "guard:roundtrip": "node tools/roundtrip/run.cjs",
     "guard:timeline": "node tools/roundtrip/timeline.cjs",
     "guard:merge": "node tools/roundtrip/merge.cjs",
-    "guard:import": "node tools/roundtrip/import.cjs"
+    "guard:import": "node tools/roundtrip/import.cjs",
+    "guard:worlds": "node tools/roundtrip/vault-config.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
@@ -29,6 +30,7 @@
       "main.js",
       "md-doc.js",
       "md-index.js",
+      "vault-config.js",
       "preload.js",
       "mcp-server.js",
       "package.json",
