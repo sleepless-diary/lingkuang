@@ -281,16 +281,83 @@ export async function renameWorld(store: Store, from: string, to: string): Promi
  *  `Worldset` 形状种一份更可靠，也能保证示例里正好是"新手第一天该见到的东西"：
  *  事件按年份排开（一眼看懂时间线）、两条剧情事件（看懂类型）、三条设定（看懂设定库与演变）。
  *
- *  它是**独立的一个世界**（名字带「示例 ·」），不会动用户已有的任何东西 —— 看完右键删掉即可。 */
+ *  它是**独立的一个世界**（名字带「示例 ·」），不会动用户已有的任何东西 —— 看完右键删掉即可。
+ *
+ *  ⭐ 2026-11-28 修（用户实测：「点看看示例事件后会创建一个示例世界，但是弹窗会再次出现，
+ *  我现在都创建十多个示例事件了」）——两件事一起做：
+ *    ① **幂等**：已经有示例世界就切过去，绝不造第二个；
+ *    ② **自愈**：切过去的那个世界如果空了（比如文件没写成功、回扫按"文件为源"把它清成了空世界），
+ *       就把 1 条主线 + 9 个事件补回去 —— 否则用户看到的还是那张"先看看示例世界"的卡片，
+ *       一点又是一份，永远出不来。
+ *  另外切完立刻 `lingkuang-force-save` 落一次盘：世界目录是被我们刚 mkdir 出来的，
+ *  vault watcher 会立刻回扫一次，"文件为源"那一刻它还什么都没有 —— 抢在回扫前把文件写进去。 */
 export function addSampleWorld(store: Store): string {
   const base = '示例 · 白石大陆';
-  let name = base;
-  for (let i = 2; store.data.worldsets[name]; i++) name = `${base} ${i}`;
-  const tlId = uid('tl');
+  const existed = Object.keys(store.data.worldsets).find((n) => n === base || n.startsWith(base + ' '));
+  if (existed) {
+    fillSampleContent(store, existed);
+    store.setActiveWorld(existed);
+    flushSoon();
+    return existed;
+  }
+  const name = base;
+  store.update((d) => {
+    const ws: Worldset = {
+      name,
+      timelines: { [sampleTlId()]: sampleTimeline() },
+      order: [],
+      docs: {},
+      entities: {},
+      maps: [{ id: uid('m'), name: '默认地图', width: 900, height: 500, regions: [], markers: [], paths: [] }],
+      timeCursor: null,
+    };
+    ws.order = Object.keys(ws.timelines);
+    /* 类型先种内建那 5 个，再把三条示例设定挂进去（不写死类型表，免得以后内建类型改了这里漂移） */
+    ensureEntityTypes(ws);
+    for (const e of sampleEntities()) ws.entities![e.id] = e;
+    d.worldsets[name] = ws;
+  });
+  store.setActiveWorld(name);
+  const api = (window as unknown as { lingkuangAPI?: { vaultEnsureWorld?: (n: string) => Promise<unknown> } }).lingkuangAPI;
+  void api?.vaultEnsureWorld?.(name)?.catch(() => { /* 建目录失败不挡 UI */ });
+  flushSoon();
+  return name;
+}
+
+/** 立刻落一次盘（`src/main.ts` 里那个 `lingkuang-force-save` 监听就是干这个的）。 */
+function flushSoon(): void {
+  window.dispatchEvent(new CustomEvent('lingkuang-force-save'));
+}
+
+function sampleTlId(): string {
+  /* 固定 id：自愈时重造时间线也不会和别的世界撞（世界内唯一即可；vault 里按名字写目录） */
+  return uid('tl');
+}
+
+function sampleTimeline(): Timeline {
+  return { id: sampleTlId(), name: '主线', absOffset: 0, nodes: sampleNodes(), loops: [], storylines: [] };
+}
+
+/** 示例世界空了就把时间线补回去（幂等：已经有节点就不动）。 */
+function fillSampleContent(store: Store, name: string): void {
+  const ws = store.data.worldsets[name];
+  if (!ws) return;
+  const hasNodes = Object.values(ws.timelines ?? {}).some((t) => (t.nodes ?? []).length > 0);
+  if (hasNodes) return;
+  store.update((d) => {
+    const w = d.worldsets[name];
+    if (!w) return;
+    const tl = sampleTimeline();
+    w.timelines[tl.id] = tl;
+    w.order = [...(w.order ?? []).filter((id) => w.timelines[id]), tl.id];
+  });
+}
+
+function sampleNodes(): TimelineNode[] {
   const mk = (
     year: number, title: string, type: TimelineNode['type'], desc: string, doc: string, kind = '事件'
   ): TimelineNode => ({ id: uid('n'), title, year, precision: 'year', type, kind, desc, doc, tag: '', people: [], places: [], properties: {} });
-  const nodes: TimelineNode[] = [
+  return [
     mk(-800, '上古之门开启', 'world_event', '传说中连通异界的门扉首次开启，秩序与混乱自此交织。', '#事件：\n门不是被谁造出来的，它一直开着。\n'),
     mk(-312, '裂蹄时代', 'world_event', '大陆裂变，诸城邦并起，史称裂蹄时代。', '#事件：\n地动之后，山脊裂成七段，后来每条商道都从裂缝上过。\n'),
     mk(0, '王城奠基', 'world_event', '第一座王城落成，白石纪年由此开始。', '#事件：\n纪年的零点不是巧合 —— 奠基那天，门第一次安静了整整一夜。\n'),
@@ -301,44 +368,26 @@ export function addSampleWorld(store: Store): string {
     mk(1450, '静默期', 'world_event', '近两百年的「静默期」，很少有重大事件被记录。', '#事件：\n不是没发生，是没人写下来。\n'),
     mk(1600, '无名之海', 'world_event', '第一批航海图绘出无名之海，故事从这里开始。', '#事件：\n你正在写的这一页，就从这里开始。\n'),
   ];
-  store.update((d) => {
-    const ws: Worldset = {
-      name,
-      timelines: {
-        [tlId]: { id: tlId, name: '主线', absOffset: 0, nodes, loops: [], storylines: [] },
-      },
-      order: [tlId],
-      docs: {},
-      entities: {},
-      maps: [{ id: uid('m'), name: '默认地图', width: 900, height: 500, regions: [], markers: [], paths: [] }],
-      timeCursor: null,
-    };
-    /* 类型先种内建那 5 个，再把三条示例设定挂进去（不写死类型表，免得以后内建类型改了这里漂移） */
-    ensureEntityTypes(ws);
-    const entities: Entity[] = [
-      {
-        id: uid('e'), typeId: '角色', name: '艾琳',
-        properties: { 性别: '女', 种族: '人类', 年龄: '不详', 发色: '灰白', 瞳色: '浅琥珀', 身高: 168, 外貌: '总像刚从雾里走出来，头发上还带着水汽。', 性格: '话少，记得路。', 能力: '在雾里认方向；认得每一种灯。', 所属: '无', 别名: [] },
-        doc: '## 她是谁\n\n盐村出生，黑潮之后离岸，是三界分立以来第一个从无名之海走回来的人。\n\n## 你可用的钩子\n\n她记得一盏灯 —— 灯在谁手里，是下一个故事的问题。\n',
-      },
-      {
-        id: uid('e'), typeId: '地点', name: '王城',
-        properties: { 所属区域: '白石大陆中部', 规模: '都会', 气候: '温带湿润', 描述: '第一座王城，建在裂缝交汇处。', 别名: ['白石城'] },
-        doc: '## 一眼看\n\n城是沿着裂缝长出来的，所以它没有正门 —— 七个城口朝着七条商道。\n',
-      },
-      {
-        id: uid('e'), typeId: '物品', name: '雾灯',
-        properties: { 种类: '遗物', 持有者: '艾琳', 能力: '在雾里指明方向，代价是带着它的人会忘记来路。', 说明: '黑潮之战的遗留物，世上不止一盏。' },
-        doc: '## 它为何重要\n\n灯不是道具，是代价：用一次，忘一段路。\n',
-      },
-    ];
-    for (const e of entities) ws.entities![e.id] = e;
-    d.worldsets[name] = ws;
-  });
-  store.setActiveWorld(name);
-  const api = (window as unknown as { lingkuangAPI?: { vaultEnsureWorld?: (n: string) => Promise<unknown> } }).lingkuangAPI;
-  void api?.vaultEnsureWorld?.(name)?.catch(() => { /* 建目录失败不挡 UI */ });
-  return name;
+}
+
+function sampleEntities(): Entity[] {
+  return [
+    {
+      id: uid('e'), typeId: '角色', name: '艾琳',
+      properties: { 性别: '女', 种族: '人类', 年龄: '不详', 发色: '灰白', 瞳色: '浅琥珀', 身高: 168, 外貌: '总像刚从雾里走出来，头发上还带着水汽。', 性格: '话少，记得路。', 能力: '在雾里认方向；认得每一种灯。', 所属: '无', 别名: [] },
+      doc: '## 她是谁\n\n盐村出生，黑潮之后离岸，是三界分立以来第一个从无名之海走回来的人。\n\n## 你可用的钩子\n\n她记得一盏灯 —— 灯在谁手里，是下一个故事的问题。\n',
+    },
+    {
+      id: uid('e'), typeId: '地点', name: '王城',
+      properties: { 所属区域: '白石大陆中部', 规模: '都会', 气候: '温带湿润', 描述: '第一座王城，建在裂缝交汇处。', 别名: ['白石城'] },
+      doc: '## 一眼看\n\n城是沿着裂缝长出来的，所以它没有正门 —— 七个城口朝着七条商道。\n',
+    },
+    {
+      id: uid('e'), typeId: '物品', name: '雾灯',
+      properties: { 种类: '遗物', 持有者: '艾琳', 能力: '在雾里指明方向，代价是带着它的人会忘记来路。', 说明: '黑潮之战的遗留物，世上不止一盏。' },
+      doc: '## 它为何重要\n\n灯不是道具，是代价：用一次，忘一段路。\n',
+    },
+  ];
 }
 
 /** 删除整条时间线：store 移除 + vault 对应目录移进回收站（可恢复）。
