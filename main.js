@@ -13,6 +13,8 @@ const crypto = require('crypto');
 const mdDoc = require('./md-doc.js');
 const { parseFm, fmtProp, fmtKey, parseKey, yearToDateStr, applyNodeMd, applyEntityMd } = mdDoc;
 const parseProp = mdDoc.parseValue;   /* 老名字，读侧一直这么叫 */
+/* 索引笔记（第一百四十九轮）：`时间线.md` 一行一条 ⇒ 节点。同一个实现守卫也在用。 */
+const mdIndex = require('./md-index.js');
 
 /* proper app identity → userData goes to %APPDATA%\lingkuang, not Electron。
    setName 在 Electron 偶发时序 bug（Cannot read properties of undefined (reading 'setName')），
@@ -630,6 +632,8 @@ function dropStaleNodeFiles(wsName, tlName, node, keepPath) {
  *  重写会把 tags、自己加的小节、空行、CRLF 全部抹平；而「没变就不写」还顺带掐掉了
  *  mtime 抖动 → vault watcher 自激 → 又一轮回扫的老循环。 */
 function writeVaultNodeSync(wsName, tlName, node) {
+  /* 索引里的节点：它没有自己的文件，写回 = 改 `时间线.md` 里的那一行 */
+  if (node && node.indexFile) { writeIndexNodeSync(node); return; }
   const target = nodePath(wsName, tlName, node);
   const dir = path.dirname(target);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -717,7 +721,92 @@ const isReservedDir = (name) => name.startsWith('.') || VAULT_RESERVED.has(name)
  *  同 id 以类型文件夹版为准。vault:scan 与回收站恢复共用这一份遍历逻辑（恢复那趟不传 wsName = 不登记索引）。
  *  顺带把**每个**解析到的 (id → 文件路径) 登记进 `vaultFileIndex`（含同 id 的败者），
  *  写盘时才能按 id O(1) 找旧文件删 —— 见该索引入口的注释。 */
+/** 索引模式（第一百四十九轮）：`<时间线>/时间线.md` 或 `<世界>/时间线.md` 一行一条。
+ *  命中就用**那些行**当这条时间线的全部节点（不再去扫 `种类/标题.md`）。 */
+const INDEX_FILE_NAMES = ['时间线.md', 'timeline.md'];
+
+/** 找一个目录里的索引文件（先试与目录/时间线同名的那个，再试固定名） */
+function findIndexFile(dir, tlName) {
+  const cands = [];
+  if (tlName) cands.push(path.join(dir, safeName(tlName) + '.md'));
+  for (const n of INDEX_FILE_NAMES) cands.push(path.join(dir, n));
+  for (const p of cands) if (fs.existsSync(p)) return p;
+  return null;
+}
+
+/** 索引文件的正文行 → 节点数组。没有 dated 行就返回 null（= 不是索引模式）。
+ *  ⚠️ v1 只做「轻节点」：一行一条，属性只有年份 / 标题 / 链接本身。
+ *  行末带 `[[链接]]` 的重节点，正文仍在那个文件里（灵框不改它，只把链接原样保留在行上）。 */
+function nodesFromIndexFile(file, wsName, tlName) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return null; }
+  const doc = mdIndex.parseIndex(text);
+  const dated = doc.entries.filter((e) => e.kind === 'dated');
+  if (!dated.length) return null;
+  const used = new Map();
+  return dated.map((e) => {
+    /* 同标题两条（一个文件里真会有人这么写）时给后一条加后缀，别让 id 撞 */
+    let id = mdIndex.stableId(tlName + '|' + e.title);
+    const n = (used.get(id) ?? 0) + 1;
+    used.set(id, n);
+    if (n > 1) id += '-' + n;
+    const node = {
+      id,
+      title: e.title,
+      year: e.start,
+      precision: 'year',
+      type: 'world_event',
+      kind: '事件',
+      desc: '',
+      doc: '',
+      /* 写回用：主进程据此改**那一行**，而不是写一个节点文件 */
+      indexFile: file,
+      indexLine: e.line,
+      indexTitle: e.title,
+    };
+    if (e.end !== undefined && e.end !== null && e.end !== e.start) node.endYear = e.end;
+    if (e.link) node.indexLink = e.link;
+    if (e.note) node.indexNote = e.note;
+    return node;
+  });
+}
+
+/** 索引节点写回：只改它那一行（年份 / 标题）。返回是否真的改了文件。 */
+function writeIndexNodeSync(node) {
+  const file = node.indexFile;
+  if (!file || !fs.existsSync(file)) return false;
+  const prev = fs.readFileSync(file, 'utf8');
+  const next = mdIndex.applyNodeToIndex(prev, node);
+  if (!next.changed) return false;
+  fs.writeFileSync(file, next.text, 'utf8');
+  return true;
+}
+
+/** 删索引节点 = 删那一行。删之前把整份文件快照进 `.trash`（孤儿项，回收站里找得回）。 */
+function deleteIndexNodeSync(node) {
+  const file = node.indexFile;
+  if (!file || !fs.existsSync(file)) return 0;
+  const prev = fs.readFileSync(file, 'utf8');
+  const doc = mdIndex.parseIndex(prev);
+  const e = mdIndex.findEntry(doc, { title: node.indexTitle || node.title, line: node.indexLine });
+  if (!e) return 0;
+  try {
+    const d = TRASH_DIR();
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+    fs.copyFileSync(file, path.join(d, `${Date.now()}-${path.basename(file)}`));
+  } catch (err) { /* 快照失败不该挡住删除本身 */ }
+  mdIndex.removeEntry(doc, doc.entries.indexOf(e));
+  fs.writeFileSync(file, mdIndex.renderIndex(doc), 'utf8');
+  return 1;
+}
+
 function scanTimelineDir(tlDir, wsName, tlName) {
+  /* 索引模式优先：目录里有 `时间线.md`（或与时间线同名的那份）⇒ 它就是这条时间线的节点表 */
+  const idxFile = findIndexFile(tlDir, tlName);
+  if (idxFile) {
+    const nodes = nodesFromIndexFile(idxFile, wsName, tlName);
+    if (nodes) return nodes;
+  }
   const nodesById = new Map();
   for (const f of fs.readdirSync(tlDir)) {
     if (!f.endsWith('.md')) continue;
@@ -759,6 +848,15 @@ function scanWorldDir(wsDir, wsName) {
     if (!tl.isDirectory() || tl.name.startsWith('.')) continue;
     if (tl.name === ENTITY_DIR) continue;   /* 实体根目录不是一条时间线 */
     tls[tl.name] = scanTimelineDir(path.join(wsDir, tl.name), wsName, tl.name);
+  }
+  /* 世界根上的 `时间线.md`（整库搬进来的那种库 —— 用户的 `设定/第一世界/时间线.md` 就是这样）：
+     它是**一条**时间线，名字固定叫「时间线」。没有子目录的库因此也能有轴。 */
+  if (!tls['时间线']) {
+    const rootIdx = findIndexFile(wsDir, null);
+    if (rootIdx) {
+      const nodes = nodesFromIndexFile(rootIdx, wsName, '时间线');
+      if (nodes) tls['时间线'] = nodes;
+    }
   }
   return tls;
 }
@@ -977,6 +1075,11 @@ function pathSize(p) {
 ipcMain.handle('vault:delete', (e, { wsName, tlName, node }) => {
   try {
     if (!node || !node.id) return { ok: false, error: 'missing node id' };
+    /* 索引里的节点：删那一行（没有文件可移）——先给整份索引文件留一个回收站快照 */
+    if (node.indexFile) {
+      const removed = deleteIndexNodeSync(node);
+      return { ok: true, moved: removed };
+    }
     const tlDir = path.join(VAULT_DIR(), safeName(wsName), safeName(tlName));
     const found = [];
     const collect = (dir) => {

@@ -27,6 +27,7 @@
     "files": [
       "main.js",
       "md-doc.js",
+      "md-index.js",
       "preload.js",
       "mcp-server.js",
       "package.json",

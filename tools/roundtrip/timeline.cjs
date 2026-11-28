@@ -93,6 +93,20 @@ function checkText(text) {
       if (!e2 || e2.start !== 4242) fail.push('④ 改完之后再解析，读不回 4242');
     }
   }
+
+  /* ⑤ `applyNodeToIndex`（主进程写回走的就是它）：年份 / 标题都只改那一行，括注保留 */
+  if (dated) {
+    const r1 = idx.applyNodeToIndex(text, { indexTitle: dated.title, year: 4242 });
+    if (!r1.changed) fail.push('⑤ 改年份没有生效');
+    else if (changedLines(text, r1.text) !== 1) fail.push(`⑤ 改年份影响了 ${changedLines(text, r1.text)} 行`);
+    else if (dated.note && !r1.text.includes(`（${dated.note}）`) && !r1.text.includes(`(${dated.note})`)) fail.push('⑤ 改年份把行尾括注丢了');
+
+    const r2 = idx.applyNodeToIndex(text, { indexTitle: dated.title, title: '守卫探针·改', year: dated.start });
+    if (!r2.changed || !r2.text.includes('守卫探针·改')) fail.push('⑤ 改标题没有生效');
+
+    const r3 = idx.applyNodeToIndex(text, { indexTitle: '根本不存在的条目', year: 1 });
+    if (r3.changed || r3.text !== text) fail.push('⑤ 找不到那一条时不该动文件');
+  }
   return fail;
 }
 
