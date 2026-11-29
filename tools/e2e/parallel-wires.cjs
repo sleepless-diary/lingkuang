@@ -48,7 +48,7 @@ ${title}
 
 `, 'utf8');
   };
-  mk('星海', '文明年表', NODE_A, '母星沦陷', 1200, NODE_B);
+  mk('星海', '文明年表', NODE_A, '母星沦陷', 1200);
   mk('第二世界', '远征史', NODE_B, '收到沦陷消息', 1300);
   console.log('seeded ' + root);
 }
@@ -82,6 +82,34 @@ async function main() {
   await sleep(1500);
   await ev(`window.__errs = []; window.addEventListener('error', (e) => window.__errs.push(String(e.message))); true`);
   await waitFor(async () => (await ev(`document.querySelectorAll('.tl__n').length`)) >= 1);
+
+  /* ── ★0 从界面上加一条**跨世界**因果：单轨 → 点事件 → 因果区「跨线选…」 ── */
+  /* 用指针事件"点"节点（合成 click 不触发选中：时间线的选中走 pointerup 的空间判定，
+     见 create-node-panel.cjs 里同一套做法） */
+  await ev(`(() => {
+    const el = document.querySelector('.tl-wrap .tl__n[data-id="n5000000000001"]');
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const opt = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse' };
+    el.dispatchEvent(new PointerEvent('pointerdown', opt));
+    window.dispatchEvent(new PointerEvent('pointerup', { ...opt, buttons: 0 }));
+    return true;
+  })()`);
+  const detailOpen = await waitFor(async () => (await ev(`!!document.getElementById('d-causes-cross')`)) === true);
+  await ev(`document.getElementById('d-causes-cross')?.click(); true`);
+  await sleep(250);
+  const pickItems = await ev(`[...document.querySelectorAll('.lk-lane-menu__item')].map((b) => b.textContent.trim())`);
+  const picked = await ev(`(() => {
+    const b = [...document.querySelectorAll('.lk-lane-menu__item')].find((x) => x.textContent.includes('收到沦陷消息'));
+    b?.click(); return !!b;
+  })()`);
+  const mdFile = path.join(VAULT, '星海', '文明年表', '事件', '母星沦陷.md');
+  const savedToMd = await waitFor(() => {
+    try { return /^causes:\s*\[n5000000000002\]/m.test(fs.readFileSync(mdFile, 'utf8')); } catch { return false; }
+  }, 8000);
+  check('★0 「跨线选…」能挑到别的世界的事件，并写进 causes（md 仍是 id 数组）',
+    detailOpen === true && Array.isArray(pickItems) && pickItems.some((t) => t.includes('第二世界')) && picked === true && savedToMd === true,
+    { detailOpen, pickItems: (pickItems ?? []).slice(0, 3), picked, savedToMd });
 
   /* ── 打开并列，并把第二个世界加进来 ── */
   await ev(`document.getElementById('lk-parallel')?.click(); true`);
@@ -142,7 +170,7 @@ async function main() {
 
   /* ── ★4 md 没被改写（causes 仍是 id 数组）── */
   const md = fs.readFileSync(path.join(VAULT, '星海', '文明年表', '事件', '母星沦陷.md'), 'utf8');
-  check('★4 md 一个字没改：causes 仍是 id 数组（跨世界靠全库解析，不写世界名）',
+  check('★4 md 里仍然只有 id（没有写世界名/时间线名，跨世界靠全库解析）',
     /^causes:\s*\[n5000000000002\]/m.test(md), md.split('\n').slice(0, 8));
 
   const errs = await ev(`window.__errs ?? []`);

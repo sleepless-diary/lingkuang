@@ -274,12 +274,55 @@ export function renderNodeDetail(
         </span>`).join('')
       ) +
       `<button id="d-causes-add" style="border:1px dashed var(--border-strong);background:none;color:var(--fg-2);border-radius:var(--radius-sm);padding:2px 8px;font-size:var(--text-xs);cursor:pointer;">+ 添加导致</button>` +
+      /* 跨世界/跨时间线的因果目标不在这条线上，吸管点不到它 ⇒ 给一个按名字挑的入口（P2） */
+      `<button id="d-causes-cross" title="从其他世界/时间线里挑一个事件当「因」（跨世界因果）" style="border:1px dashed var(--border-strong);background:none;color:var(--fg-2);border-radius:var(--radius-sm);padding:2px 8px;font-size:var(--text-xs);cursor:pointer;">跨线选…</button>` +
       `</div>`;
     box.querySelectorAll('[data-cid]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = (btn as HTMLElement).dataset.cid!;
         patch((n) => { n.causes = (n.causes ?? []).filter((x) => x !== id); });
         renderView();
+      });
+    });
+    box.querySelector('#d-causes-cross')?.addEventListener('click', (ev) => {
+      const anchor = ev.currentTarget as HTMLElement;
+      /* 候选：**其他时间线**（含其他世界）的所有节点；当前这条线的不列（那些用吸管/＋添加导致） */
+      const cur = new Set((tl?.nodes ?? []).map((n) => n.id));
+      const items: { label: string; id: string }[] = [];
+      for (const [wname, ws] of Object.entries(store.data.worldsets)) {
+        for (const [tid, t] of Object.entries(ws.timelines ?? {})) {
+          if (wname === currentWorld(store).name && tid === tlId) continue;
+          for (const n of t.nodes ?? []) {
+            if (cur.has(n.id)) continue;
+            items.push({ label: `${wname} · ${t.name} · ${n.title}（${n.year}）`, id: n.id });
+          }
+        }
+      }
+      items.sort((a, b) => a.label.localeCompare(b.label, 'zh'));
+      const MAX = 60;
+      const shown = items.slice(0, MAX);
+      const menu = document.createElement('div');
+      menu.className = 'lk-lane-menu';
+      menu.innerHTML = shown.length
+        ? shown.map((it, i) => `<button class="lk-lane-menu__item" data-i="${i}">${escapeHtml(it.label)}</button>`).join('')
+          + (items.length > MAX ? `<div class="lk-lane-menu__empty">只列出前 ${MAX} 条（共 ${items.length} 条）</div>` : '')
+        : '<div class="lk-lane-menu__empty">其他时间线里还没有事件</div>';
+      document.body.appendChild(menu);
+      const r = anchor.getBoundingClientRect();
+      menu.style.left = `${Math.round(r.left)}px`;
+      menu.style.top = `${Math.round(r.bottom + 4)}px`;
+      const close = (): void => { menu.remove(); document.removeEventListener('mousedown', onDoc, true); };
+      const onDoc = (m: MouseEvent): void => { if (!menu.contains(m.target as Node)) close(); };
+      document.addEventListener('mousedown', onDoc, true);
+      menu.querySelectorAll<HTMLElement>('.lk-lane-menu__item').forEach((b) => {
+        b.addEventListener('click', () => {
+          const it = shown[Number(b.dataset.i)];
+          if (it) {
+            patch((n) => { n.causes = [...new Set([...(n.causes ?? []), it.id])]; });
+            renderView();
+          }
+          close();
+        });
       });
     });
     box.querySelector('#d-causes-add')?.addEventListener('click', () => {
