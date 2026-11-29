@@ -56,13 +56,29 @@ export interface Storyline {
   color?: string;
 }
 
-/** 循环（轮回） */
+/** 循环区间的一个"纯时间点"端点（没有对应事件时用，比如"从第 3 年的 1 月 1 日起"） */
+export interface LoopPoint { year: number; month?: number; day?: number; }
+
+/** 循环（轮回）
+ *  ⭐ 第一百六十七轮升级（设计稿 §10）：区间是机制，节点只是可选的锚。
+ *   - `startId/startAt`：回到哪（节点锚优先，没节点就用时间点）；
+ *   - `endId/endAt`：从哪回溯（都不填 = 一直延伸到线尾）；
+ *   - `count`：重复次数；`'inf'` = 无限循环（渲染只画 3 帧 + ∞，不真展开）；
+ *   - `includesSelf`：**回溯动作本身算在区间内** ⇒ 每轮结束又触发一次回溯 ⇒ 天然无限
+ *     （仍可用 count 截断，写成 3 就是"看着无限、只演 3 轮"）；
+ *   - `withBranches`：这段循环把该线在区间内的**子分支**一起重置（并列视图里画同色淡带）；
+ *   - `atIteration`：分支钉在第几轮（设计稿 §11：默认 1，绝不自动增殖分支）。 */
 export interface Loop {
   id: string;
   name: string;
   startId?: string;
+  startAt?: LoopPoint;
   endId?: string;
-  count: number;
+  endAt?: LoopPoint;
+  count: number | 'inf';
+  includesSelf?: boolean;
+  withBranches?: boolean;
+  atIteration?: number;
   color?: string;
 }
 

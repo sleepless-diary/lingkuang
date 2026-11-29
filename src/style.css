@@ -2828,3 +2828,15 @@ select.lk-tbx { padding: 0 6px; }
   pointer-events: none;
   overflow: visible;
 }
+
+/* 并列泳道里的循环带（父线开了"含分支"时，子泳道这一段随主线重置） */
+.lk-lane__loop {
+  position: absolute;
+  top: 0; bottom: 0;
+  background: rgba(158, 194, 98, 0.07);
+  border-left: 1px dashed rgba(158, 194, 98, 0.45);
+  border-right: 1px dashed rgba(158, 194, 98, 0.45);
+  pointer-events: auto;
+}
+/* 含自身的循环：闭环虚线（画在循环带上方，不挡节点） */
+.tl-loop-self { z-index: 3; }

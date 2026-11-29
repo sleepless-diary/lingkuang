@@ -3,7 +3,7 @@
  */
 import type { Store } from '../store/store';
 import { currentWorld } from '../store/store';
-import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras, forkTimeline, inheritNode } from '../store/actions';
+import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras, forkTimeline, inheritNode, updateLoop } from '../store/actions';
 import { uid } from '../store/ids';
 import type { Timeline, TimelineNode, Storyline, Loop, Era } from '../store/types';
 import { renderNodeForm } from './node-form';
@@ -2254,10 +2254,16 @@ export function mountTimeline(
     return nid ? tl?.nodes.find((n) => n.id === nid) : undefined;
   }
   function loopRange(L: Loop): { lo: number; hi: number; span: number } | null {
-    const s = findNodeById(L.startId), e = findNodeById(L.endId);
-    if (!s || !e) return null;
-    const lo = Math.min(s.year, e.year), hi = Math.max(s.year, e.year);
+    /* 端点：节点锚优先，没有就用纯时间点（设计稿 §10：区间是机制、节点只是可选的锚） */
+    const sy = findNodeById(L.startId)?.year ?? L.startAt?.year;
+    const ey = findNodeById(L.endId)?.year ?? L.endAt?.year;
+    if (sy === undefined || ey === undefined) return null;
+    const lo = Math.min(sy, ey), hi = Math.max(sy, ey);
     return { lo, hi, span: hi - lo };
+  }
+  /** 循环的实际帧数（∞ 只画 3 帧，绝不真展开 —— 设计稿 §11 的渲染上限） */
+  function loopFrames(L: Loop): number {
+    return L.count === 'inf' ? 3 : Math.max(1, L.count);
   }
 
   function renderLoops() {
@@ -2274,17 +2280,27 @@ export function mountTimeline(
     loopsOf().forEach((L) => {
       const r = loopRange(L);
       if (!r) return;
+      const n = loopFrames(L);
       const x0 = timeToX(yearEpoch(r.lo)), x1 = timeToX(yearEpoch(r.hi));
-      frames.innerHTML += `<div class="tl__loop" data-loop-id="${escapeHtml(L.id)}" style="left:${x0}px;width:${Math.max(2, x1 - x0)}px;" title="${escapeHtml(L.name)}（${L.count} 次）"><span class="tl__loop-badge">${L.count}×</span></div>`;
-      /* 幽灵节点：范围内节点复制 count-1 次，偏移 span */
-      if (L.count > 1) {
-        const inner = tl.nodes.filter((n) => n.year >= r.lo && n.year <= r.hi);
-        for (let c = 1; c < L.count; c++) {
-          inner.forEach((n) => {
-            const x = timeToX(yearEpoch(n.year + c * r.span));
-            frames!.innerHTML += `<div class="tl__ghost" style="left:${x}px;"><div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}²</div></div>`;
+      const label = L.count === 'inf' ? (L.includesSelf ? '含自身 ⇒ ∞' : '∞') : `${L.count}×`;
+      frames.innerHTML += `<div class="tl__loop${L.includesSelf ? ' is-self' : ''}" data-loop-id="${escapeHtml(L.id)}" style="left:${x0}px;width:${Math.max(2, x1 - x0)}px;" title="${escapeHtml(L.name)}（${label}）"><span class="tl__loop-badge">${label}</span></div>`;
+      /* 幽灵节点：范围内节点复制 n-1 次，偏移 span */
+      if (n > 1) {
+        const inner = tl.nodes.filter((nn) => nn.year >= r.lo && nn.year <= r.hi);
+        for (let c = 1; c < n; c++) {
+          inner.forEach((nn) => {
+            const x = timeToX(yearEpoch(nn.year + c * r.span));
+            frames!.innerHTML += `<div class="tl__ghost" style="left:${x}px;"><div class="cap"></div><div class="tl__name">${escapeHtml(nn.title)}²</div></div>`;
           });
         }
+      }
+      /* 含自身：回溯那一刻也在区间里 ⇒ 每轮结束又回溯一遍。画一条从左端回到右端的虚线闭环 + ∞ */
+      if (L.includesSelf) {
+        const y = 8;
+        frames!.innerHTML += `<svg class="tl-loop-self" style="position:absolute;left:${Math.min(x0, x1)}px;top:0;width:${Math.max(8, Math.abs(x1 - x0))}px;height:14px;overflow:visible;pointer-events:none;">
+          <path d="M ${Math.abs(x1 - x0)} ${y} C ${Math.abs(x1 - x0) * 0.66} ${y - 9}, ${Math.abs(x1 - x0) * 0.33} ${y - 9}, 2 ${y}" fill="none" stroke="var(--accent-ink)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#lk-loop-arrow)"/>
+          <defs><marker id="lk-loop-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0.5 L6,3.5 L0,6.5 z" fill="var(--accent-ink)"/></marker></defs>
+        </svg>`;
       }
     });
     /* 双击循环框 → 面板（右侧） */
@@ -2311,23 +2327,51 @@ export function mountTimeline(
         <div style="display:flex;align-items:center;gap:8px;">
           <span style="font-size:var(--text-xs);color:var(--fg-2);">循环次数</span>
           <button id="lp-minus" style="width:24px;height:24px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--fg);cursor:pointer;">−</button>
-          <span id="lp-count" style="font-size:var(--text-sm);color:var(--accent-ink);min-width:24px;text-align:center;">${L.count ?? 1}</span>
+          <span id="lp-count" style="font-size:var(--text-sm);color:var(--accent-ink);min-width:24px;text-align:center;">${L.count === 'inf' ? '∞' : (L.count ?? 1)}</span>
           <button id="lp-plus" style="width:24px;height:24px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--fg);cursor:pointer;">＋</button>
+          <button id="lp-inf" title="无限循环（渲染只画 3 帧 + ∞）" style="height:24px;padding:0 8px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--fg);cursor:pointer;">∞</button>
         </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--fg-2);cursor:pointer;">
+          <input type="checkbox" id="lp-self" ${L.includesSelf ? 'checked' : ''}/>
+          含自身（回溯那一刻也算在区间里 ⇒ 每轮结束又回溯，天然无限）
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--fg-2);cursor:pointer;">
+          <input type="checkbox" id="lp-branch" ${L.withBranches ? 'checked' : ''}/>
+          含分支（这条线的子分支在区间里一起重置）
+        </label>
         <button id="lp-del" style="background:transparent;border:1px solid var(--danger);color:var(--danger);border-radius:var(--radius-sm);padding:6px;font-size:var(--text-sm);cursor:pointer;">删除循环</button>
 
       </div>`;
     toolHost.querySelector('#lp-minus')?.addEventListener('click', () => {
       const tid = activeTimelineId();
       if (!L || !tid) return;
-      setLoopCount(store, tid, L.id, Math.max(1, (L.count ?? 1) - 1));
+      setLoopCount(store, tid, L.id, Math.max(1, (typeof L.count === 'number' ? L.count : 3) - 1));
       renderLoopPanel(); renderLoops();
     });
     toolHost.querySelector('#lp-plus')?.addEventListener('click', () => {
       const tid = activeTimelineId();
       if (!L || !tid) return;
-      setLoopCount(store, tid, L.id, Math.min(20, (L.count ?? 1) + 1));
+      setLoopCount(store, tid, L.id, Math.min(20, (typeof L.count === 'number' ? L.count : 3) + 1));
       renderLoopPanel(); renderLoops();
+    });
+    toolHost.querySelector('#lp-inf')?.addEventListener('click', () => {
+      const tid = activeTimelineId();
+      if (!L || !tid) return;
+      updateLoop(store, tid, L.id, { count: L.count === 'inf' ? 2 : 'inf' });
+      renderLoopPanel(); renderLoops();
+    });
+    toolHost.querySelector('#lp-self')?.addEventListener('change', (ev) => {
+      const tid = activeTimelineId();
+      if (!L || !tid) return;
+      const on = (ev.target as HTMLInputElement).checked;
+      updateLoop(store, tid, L.id, { includesSelf: on, ...(on ? { count: 'inf' } : {}) });
+      renderLoopPanel(); renderLoops();
+    });
+    toolHost.querySelector('#lp-branch')?.addEventListener('change', (ev) => {
+      const tid = activeTimelineId();
+      if (!L || !tid) return;
+      updateLoop(store, tid, L.id, { withBranches: (ev.target as HTMLInputElement).checked });
+      renderLoops();
     });
     toolHost.querySelector('#lp-del')?.addEventListener('click', () => {
       const tid = activeTimelineId();

@@ -3,7 +3,7 @@ import type { Store } from './store';
 import { currentWorld } from './store';
 import { uid } from './ids';
 import { ensureEntityTypes } from './entities';
-import type { Timeline, TimelineNode, Entity, Worldset, WorldData, PropValue, Era } from './types';
+import type { Timeline, TimelineNode, Entity, Worldset, WorldData, PropValue, Era, Loop } from './types';
 
 export function addTimeline(store: Store, name: string): string {
   const id = uid('tl');
@@ -19,6 +19,16 @@ export function addTimeline(store: Store, name: string): string {
 /** 从某条时间线分叉出一条子线（P3）。
  *  子线**继承**父线在分叉点之前的历史（只读、不复制文件）—— 这是"防时间悖论"的一半：
  *  过去的文件只有一份，子线永远不写父线的文件；真要改，走 `inheritNode` 做节点级 COW。 */
+/** 改一条循环的任意字段（面板上的开关都走这里，一次一个 update ⇒ 一个撤销格） */
+export function updateLoop(store: Store, tlId: string, loopId: string, patch: Partial<Loop>): void {
+  store.update((d) => {
+    const tl = d.worldsets[store.activeWorld]?.timelines[tlId];
+    const L = tl?.loops?.find((x) => x.id === loopId);
+    if (!L) return;
+    Object.assign(L, patch);
+  });
+}
+
 export function forkTimeline(store: Store, parentTlId: string, forkNodeId?: string): string {
   const ws = currentWorld(store);
   const parent = ws.timelines[parentTlId];

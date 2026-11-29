@@ -110,6 +110,33 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     return sel.map(laneOf).filter((x): x is Lane => !!x).slice(0, MAX_LANES);
   }
 
+  /** 这条泳道的父线（fork）：并列里要画"随主线重置"的循环带 */
+  function parentOf(tl: Timeline): Timeline | undefined {
+    const fork = tl.fork;
+    if (!fork || fork.inherit === false) return undefined;
+    const ws = store.data.worldsets[store.activeWorld];
+    const byId = ws?.timelines?.[fork.tlId];
+    if (byId && byId !== tl) return byId;
+    return Object.values(ws?.timelines ?? {}).find((t) => t !== tl && String(t.name ?? '') === String(fork.tlName ?? ''));
+  }
+
+  /** 循环区间（与 timeline.ts 的 loopRange 同口径，但按泳道自己的历法换算 x） */
+  /** ⚠️ 端点 id 属于**父线**（循环是父线建的）；换算年份要用父线的节点表找，
+      但 x 要按**本泳道的历法**算 —— 两个 tl 参数不能混（第一版把两者都用本泳道，
+      结果子线里找不到父线的节点 ⇒ 循环带根本不出现）。 */
+  function loopSpan(
+    L: { startId?: string; startAt?: { year: number }; endId?: string; endAt?: { year: number } },
+    refTl: Timeline,
+    calTl: Timeline,
+  ): { x0: number; x1: number } | null {
+    const cal = calendarOf(calTl);
+    const yOf = (id?: string, at?: { year: number }) => (id ? (refTl.nodes ?? []).find((n) => n.id === id)?.year : at?.year);
+    const sy = yOf(L.startId, L.startAt), ey = yOf(L.endId, L.endAt);
+    if (sy === undefined || ey === undefined) return null;
+    const x = (y: number) => (yearEpoch(cal, y) / SEC_PER_YEAR) * view.spacing + view.panX;
+    return { x0: x(Math.min(sy, ey)), x1: x(Math.max(sy, ey)) };
+  }
+
   function laneHtml(lane: Lane): string {
     const cal = calendarOf(lane.tl);
     return `<div class="lk-lane" data-lane="${escapeHtml(lane.tlId)}" data-world="${escapeHtml(lane.world)}">
@@ -173,6 +200,17 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
       </div>`;
     }
     track.innerHTML = nodes;
+    /* 父线的循环如果开了 withBranches，子泳道在区间里也画一条淡色带（设计稿 §10.3） */
+    const parent = parentOf(lane.tl);
+    if (parent) {
+      const loops = (parent.loops ?? []).filter((L) => L.withBranches);
+      for (const L of loops) {
+        const sp = loopSpan(L, parent, lane.tl);
+        if (!sp) continue;
+        const w = Math.max(2, sp.x1 - sp.x0);
+        track.innerHTML += `<div class="lk-lane__loop" style="left:${sp.x0}px;width:${w}px;" title="「${escapeHtml(L.name)}」打开了含分支：这段随主线一起重置"></div>`;
+      }
+    }
   }
 
   /* ── 跨泳道因果线（P2 的核心：这就是"事件传播"长什么样）──
