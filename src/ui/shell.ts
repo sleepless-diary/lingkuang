@@ -10,7 +10,7 @@ import { addTimeline, addWorld, removeTimeline, removeWorld, undoWithVault, redo
 import { confirmDialog, promptDialog } from './confirm';
 import { currentWorld } from '../store/store';
 import { renderNodeForm } from './node-form';
-import { staggerIn, tweenNumber } from './motion';
+import { cascadeIn, tweenNumber } from './motion';
 import { setAgentFocus, setAgentView } from './agent-context';
 import { rememberTool } from './session';
 import { showShellAlert } from './alert';
@@ -25,6 +25,7 @@ export function renderShell(store: Store, host: HTMLElement): void {
         <nav class="lk-toolbar" id="lk-toolbar"></nav>
         <div class="lk-right">
           <header class="lk-worldbar">
+            <span class="lk-bar-label">世界</span>
             <div class="lk-worldbar-tabs" id="lk-world-tabs"></div>
           </header>
           <section class="lk-sandbox" id="lk-sandbox">
@@ -36,7 +37,7 @@ export function renderShell(store: Store, host: HTMLElement): void {
                  aria-label="拖动调整时间线与地图的上下比例；双击收起/展开地图"
                  title="拖动调整上下比例（双击收起/展开地图）"></div>
             <div class="lk-pane lk-pane-map" id="lk-pane-map">
-              <div class="lk-pane-head"><span class="lk-pane-title">地图</span><button class="lk-tl-tab is-new" id="lk-map-toggle" title="收起地图，让时间线独占全高">收起</button></div>
+              <div class="lk-pane-head"><span class="lk-pane-title">地图</span><button class="lk-tab-act is-text" id="lk-map-toggle" title="收起地图，让时间线独占全高">收起</button></div>
               <div class="lk-pane-body lk-placeholder">地图视图</div>
             </div>
           </section>
@@ -75,6 +76,8 @@ export function renderShell(store: Store, host: HTMLElement): void {
     renderWorldTabs(store);
     renderTimelineTabs(store);
   });
+  /* 首次挂载的入场：等一帧，让页签真的有了盒子（`cascadeIn` 按 `getClientRects()` 排延迟） */
+  requestAnimationFrame(() => playEntryMotion());
 }
 
 /* 世界栏签名缓存：与时间线页签同理 —— renderWorldTabs 挂在 store 订阅里，
@@ -257,6 +260,19 @@ function deleteWorldFlow(store: Store, name: string): void {
   }).then((okDel) => { if (okDel) removeWorld(store, name); });
 }
 
+/** 进入沙盘面板时**只播一次**入场（世界页签 + 时间线页签依次浮现）。
+ *
+ *  用户 2026-11-29：「切换世界观/时间线时会播放初始动画，…我想要这个动画只在刚进入面板时播放，
+ *  其他操作就是平滑切换」。所以入场只挂在这两个时刻：① 首次挂载（`renderShell` 尾部）；
+ *  ② 从别的工具切回世界沙盘（`activate('sandbox')`）。
+ *  ⚠️ 用的是 `cascadeIn` 而不是 `staggerIn`：后者给容器挂的是**常驻**类，之后每个新建子项都会
+ *  再播一遍（切世界重建页签、新建页签都会闪），正是用户要去掉的那个"初始动画"。 */
+function playEntryMotion(): void {
+  /* 世界页签（深色栏）与时间线页签（浅色栏）各来一遍；延迟按块序号给，两栏互不等待 */
+  cascadeIn(document.getElementById('lk-world-tabs'), 60, 360);
+  cascadeIn(document.querySelector('.lk-tl-tabs'), 50, 300);
+}
+
 function renderWorldTabs(store: Store): void {
   const tabs = document.getElementById('lk-world-tabs');
   if (!tabs) return;
@@ -271,8 +287,10 @@ function renderWorldTabs(store: Store): void {
           `<button class="lk-world-tab${w === store.activeWorld ? ' is-active' : ''}" data-world="${escapeHtml(w)}" title="${escapeHtml(w)}（右键可删除）">${escapeHtml(w)}</button>`
       )
       .join('')
-    + `<button class="lk-world-tab is-new" id="lk-world-new" title="新建世界观">＋</button>`
-    + `<button class="lk-world-tab is-new lk-tab-more" id="lk-world-more" title="当前世界：改名 / 删除">⋯</button>`;
+    /* 动作和页签**不是一类东西**（用户 2026-11-29：「很多按钮都长得一样，分不清哪些是世界哪些是按钮」）：
+       世界 = 文字页签（圆点 + 下划线），动作 = 有边框的方钮，中间还隔一条竖线。 */
+    + `<span class="lk-tab-acts is-dark"><button class="lk-tab-act" id="lk-world-new" title="新建世界观">＋</button>`
+    + `<button class="lk-tab-act" id="lk-world-more" title="当前世界：改名 / 删除">⋯</button></span>`;
   tabs.querySelectorAll('.lk-world-tab[data-world]').forEach((el) => {
     const name = (el as HTMLElement).dataset.world!;
     el.addEventListener('click', () => store.setActiveWorld(name));
@@ -291,9 +309,9 @@ function renderWorldTabs(store: Store): void {
       { label: '删除这个世界…', onClick: () => deleteWorldFlow(store, w) },
     ]);
   });
-  /* 页签错峰入场。只在这个分支里调：签名没变就早退了，拖动节点时不会重放。
-     延迟按子项序号由 CSS 给（style.css 的 .lk-enter-stagger），所以之后新加的页签也有错峰。 */
-  staggerIn(tabs);
+  /* 页签错峰入场**不在这里**（2026-11-29 用户：「切换世界观/时间线时会播放初始动画，我想要
+     这个动画只在刚进入面板时播放，其他操作就是平滑切换」）—— 入场由 `playEntryMotion()` 在
+     首次挂载 / 从别的工具切回沙盘时播一次；这里增删页签只做就地更新，不播入场。 */
   tabs.querySelector('#lk-world-new')?.addEventListener('click', () => {
     void promptDialog({
       title: '新建世界观',
@@ -400,7 +418,7 @@ function renderTimelineTabs(store: Store): void {
        ⚠️ `#lk-state` 以前只被 timeline.ts **查询**、从没人创建（死分支：非线性永远留在
        #lk-tools 里，和「＋循环」挤在一起）。这里把它建出来，那条搬移逻辑才真的生效。 */
     head.innerHTML =
-      `<button class="lk-tl-tab is-new" id="lk-undo" title="撤销 (Ctrl+Z)">↶</button><button class="lk-tl-tab is-new" id="lk-redo" title="重做 (Ctrl+Y)">↷</button><span class="lk-tl-sep"></span><span id="lk-state" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span><span class="lk-tl-sep"></span><span class="lk-tl-tabs"></span><span class="lk-tl-sep"></span><button class="lk-tl-tab is-new" id="lk-node-new" title="新建节点">＋节点</button><span id="lk-tools" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span>`;
+      `<button class="lk-tab-act" id="lk-undo" title="撤销 (Ctrl+Z)">↶</button><button class="lk-tab-act" id="lk-redo" title="重做 (Ctrl+Y)">↷</button><span class="lk-tl-sep"></span><span id="lk-state" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span><span class="lk-tl-sep"></span><span class="lk-bar-label">时间线</span><span class="lk-tl-tabs"></span><span class="lk-tl-sep"></span><button class="lk-tab-act is-text" id="lk-node-new" title="新建节点">＋节点</button><span id="lk-tools" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span>`;
     tabs = head.querySelector('.lk-tl-tabs') as HTMLElement;
     undoBtn = head.querySelector('#lk-undo');
     redoBtn = head.querySelector('#lk-redo');
@@ -463,10 +481,14 @@ function renderTimelineTabs(store: Store): void {
           return `<button class="lk-tl-tab${id === active ? ' is-active' : ''}${l.empty ? ' is-empty' : ''}" data-tl="${escapeHtml(id)}" title="${escapeHtml(l.name)}${l.empty ? '（还没有节点）' : ''}"><span class="nm">${escapeHtml(l.name)}</span><span class="cnt">${l.empty ? '空' : (ws.timelines[id]?.nodes.length ?? 0)}</span></button>`;
         })
         .join('');
-      tabs.innerHTML = tabsHtml + `<button class="lk-tl-tab is-new" id="lk-tl-new" title="新建时间线">＋</button>`
-        + (ids.length ? `<button class="lk-tl-tab is-new lk-tab-more" id="lk-tl-more" title="当前时间线：改名 / 删除">⋯</button>` : '')
-        + (emptyIds.length || showEmpty ? `<button class="lk-tl-tab is-new" id="lk-tl-empty" title="${showEmpty ? '收起 0 节点的时间线' : '展开 0 节点的时间线'}">${showEmpty ? '收起空线' : `空线 ${emptyIds.length}`}</button>` : '');
-      staggerIn(tabs);   /* 页签错峰入场：只有「页签集合变了」这一条路会重建 DOM */
+      tabs.innerHTML = tabsHtml
+        /* 时间线 = 二级页签（计数徽标 + 选中态描边）；它的动作收进右侧那组方钮里 */
+        + `<span class="lk-tab-acts"><button class="lk-tab-act" id="lk-tl-new" title="新建时间线">＋</button>`
+        + (ids.length ? `<button class="lk-tab-act" id="lk-tl-more" title="当前时间线：改名 / 删除">⋯</button>` : '')
+        + (emptyIds.length || showEmpty ? `<button class="lk-tab-act is-text" id="lk-tl-empty" title="${showEmpty ? '收起 0 节点的时间线' : '展开 0 节点的时间线'}">${showEmpty ? '收起空线' : `空线 ${emptyIds.length}`}</button>` : '')
+        + `</span>`;
+      /* 页签集合变了（新建/删除时间线）也**不播入场** —— 入场只留在"进入面板"那一刻（playEntryMotion）。
+         同一处以前挂的是常驻的 `staggerIn`：容器类不摘，之后每个新建子项都再播一次，切世界时整条栏又弹一遍。 */
       tabs.querySelectorAll('.lk-tl-tab[data-tl]').forEach((el) => {
         const id = (el as HTMLElement).dataset.tl!;
         el.addEventListener('click', () => store.setActiveTimeline(id));
@@ -513,10 +535,7 @@ function renderTimelineTabs(store: Store): void {
         if (id === active) el.classList.add('is-active');
         else el.classList.remove('is-active');
       });
-      if (switched) {
-        timelineTabsActive = activeKey;
-        staggerIn(tabs);   /* 换页签：显式切换，播一次错峰（e2e motion-switch ★15 断言这条） */
-      }
+      if (switched) timelineTabsActive = activeKey;   /* 换页签只换选中态（颜色/底是过渡），不播入场 */
     }
   }
 }
@@ -619,6 +638,8 @@ function renderToolbar(store: Store): void {
       if (moduleView) { moduleView.style.display = 'none'; moduleView.innerHTML = ''; }
       if (toolHost) { toolHost.style.display = ''; toolHost.innerHTML = ''; }
       if (right) right.style.display = '';
+      /* 从别的工具**切回沙盘** = 重新进入面板 ⇒ 播一次入场（切换世界/时间线不播，见 playEntryMotion） */
+      playEntryMotion();
       return;
     }
     /* 其他模块：隐藏右区（sandbox/worldbar），模块 flex 占满工具栏右侧（工具栏始终可见） */
@@ -727,3 +748,4 @@ function bindPanelEvents(): void {
     syncPanelButtons();
   });
 }
+

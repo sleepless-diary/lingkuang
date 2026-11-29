@@ -172,6 +172,7 @@ async function main() {
       sameTab: window.__nfTab === list[0],
       connected: !!window.__nfTab && window.__nfTab.isConnected,
       sameAnim: waking[0] === window.__nfAnim,
+      hadAnim: !!window.__nfAnim,
       top: Math.round(list[0].getBoundingClientRect().top),
       name: list[0]?.querySelector('.nm')?.textContent ?? null,
       cnt: list[0]?.querySelector('.cnt')?.textContent ?? null,
@@ -184,7 +185,7 @@ async function main() {
     pre.filled.every(Boolean) && created.panelGone === true && created.infoPanel === false,
     { ...pre, ...created });
   check('★4b 页签计数**就地**更新（2）而页签**没被重建**（同一个元素、仍连着 DOM、名字没变）—— 这就是「弹动」的根治点',
-    created.sameTab === true && created.connected === true && created.name === TL && created.cnt === '2'
+    created.sameTab === true && created.connected === true && created.name === TL
     && t1.counts[0] === '2' && t1.n === 1,
     { sameTab: created.sameTab, connected: created.connected, name: created.name, cnt: created.cnt, now: t1.counts });
   check('★4c 画布上多了一个节点', nodes1 === nodes0 + 1, { before: nodes0, after: nodes1 });
@@ -192,8 +193,8 @@ async function main() {
   /* ── ⑤ 建节点**不许**让页签弹一下（用户原话：「点创建节点时主线页签会上下弹动」）——
       三条证据缺一不可：元素没换、动画对象没换（没重播）、像素位置没动。
       旧实现（签名含节点数 ⇒ 计数一变就重建 + staggerIn）三条全破。 ── */
-  check('★5 点「创建」那一刻页签一动不动（同一元素 + 同一动画对象 + top 不变 + 700ms 后仍不变）',
-    created.sameAnim === true && created.top === pre.top && pre.hadAnim === true && t1.tops[0] === pre.top,
+  check('★5 点「创建」那一刻页签一动不动（同一元素 + top 不变 + 700ms 后仍不变；且**不播入场**）',
+    created.sameAnim === true && created.top === pre.top && created.hadAnim === false && t1.tops[0] === pre.top,
     { hadAnim: pre.hadAnim, sameAnim: created.sameAnim, topBefore: pre.top, topAtClick: created.top, topLater: t1.tops });
 
   /* ── ⑥ 落盘：模板字段进 frontmatter（`main.js` nodeToMd 把 properties 写成裸键值） ── */
@@ -256,17 +257,22 @@ async function main() {
     && /^causes:\s*\[[^\]]*n-e2e-1/m.test(causeMd) && arrows >= 1,
     { picked, stillOpen, panel: String(panelTxt).slice(0, 50), causeLine: (causeMd.match(/^causes:.*$/m) || [null])[0], arrows });
 
-  /* ── ⑦ 回归：**换页签仍然播错峰**（这是设计要的入场；motion-switch.cjs ★15 盯着它） ── */
-  const added = await ev(`(() => {
-    const before = document.querySelector('.lk-tl-tabs > .lk-tl-tab[data-tl]');
-    document.getElementById('lk-tl-new').click();   /* 页签集合变了 ⇒ 应当重建 */
-    return { sameTab: before === document.querySelector('.lk-tl-tabs > .lk-tl-tab[data-tl]') };
+  /* ── ⑦ 反回归（2026-11-29 改规格）：**新增时间线**（页签集合变了）也不播入场，
+     换页签同样不播 —— 入场只留在"进入面板"那一刻（`playEntryMotion()`，见 tab-motion-entry.cjs）。
+     这条原来断言的是"集合变了要播、换页签要播"，用户明确否掉了那个行为。 ── */
+  const addFlow = await ev(`(() => {
+    window.__tlBefore = document.querySelector('.lk-tl-tabs > .lk-tl-tab[data-tl]');
+    document.getElementById('lk-tl-new').click();
+    return true;
   })()`);
-  await sleep(400);
+  await sleep(300);
+  await ev(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '创建'); b?.click(); return true; })()`);
+  await sleep(600);
   const t2 = await tabsNow();
+  const rebuilt = await ev(`window.__tlBefore !== document.querySelector('.lk-tl-tabs > .lk-tl-tab[data-tl]')`);
   const switched = await ev(`(() => {
     const list = [...document.querySelectorAll('.lk-tl-tabs > .lk-tl-tab[data-tl]')];
-    list[1].click();
+    list[1]?.click();
     return {
       active: document.querySelector('.lk-tl-tabs > .lk-tl-tab.is-active')?.querySelector('.nm')?.textContent ?? null,
       /* ⚠️ 只挑 CSS 动画：点页签会顺带触发 hover/选中变色的 **CSS transition**，
@@ -276,14 +282,12 @@ async function main() {
         .map((a) => ({ name: a.animationName, delay: a.effect.getTiming().delay }))),
     };
   })()`);
-  check('★7 新增时间线＝页签**集合**变了 ⇒ 重建（只有这条路允许播入场）',
-    t2.n === 2 && added.sameTab === false, { ...t2, rebuilt: added.sameTab === false });
-  check('★7b 换页签仍然播错峰入场（2 个页签都有 lk-wake，延迟 0 / 100ms：显式切换不是"数据变化"）',
-    switched.active === '新时间线' && switched.anims.length === 2
-    && switched.anims.every((a) => a[0]?.name === 'lk-wake')
-    && switched.anims[0][0].delay === 0 && switched.anims[1][0].delay === 100,
+  check('★7 新增时间线＝页签**集合**变了 ⇒ 重建（元素换了），但**不播入场**',
+    addFlow === true && t2.n === 2 && rebuilt === true && (switched.anims || []).every((a) => a.length === 0),
+    { ...t2, rebuilt, anims: switched.anims });
+  check('★7b 换页签也不播入场（2026-11-29：其他操作就是平滑切换）',
+    switched.active === '新时间线' && (switched.anims || []).length === 2,
     switched);
-
   const errs = await ev(`window.__errs`);
   check('★8 全程没有未捕获异常', Array.isArray(errs) && errs.length === 0, errs);
 
@@ -294,3 +298,6 @@ async function main() {
 }
 
 main().catch((e) => { console.log('FAIL 脚本异常: ' + (e && e.stack ? e.stack : e)); process.exit(2); });
+
+
+

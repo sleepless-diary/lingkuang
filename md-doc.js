@@ -235,16 +235,24 @@ function setField(doc, key, value) {
   return doc;
 }
 
-/** 设置一个键（**已经序列化好的**值文本，如 `312-07-15` 这种不该被加引号的日期）。 */
+/** 设置一个键（入参是**已经序列化好的**值文本，如 `312-07-15` 这种不该被加引号的日期）。
+ *
+ *  ⚠️ 落盘前 `serializeBlock` 还会再 `fmtProp()` 一次 —— 所以这里必须**先解析回值**再存，
+ *  不能把原文直接塞进 `b.value`：否则二次转义，空串变成 `"\"\""`、`[a, b]` 变成 `"[a, b]"`。
+ *  第一百六十一轮实测到的两个症状都由这条引起：
+ *    · 新建节点时模板字段全空 ⇒ 文件里是 `地点: "\"\""`（值成了两个字面引号）；
+ *    · 节点的 `causes: [id]` 被写成字符串 `"[id]"` ⇒ 回扫时 `Array.isArray` 不成立、因果箭头全没了。
+ *  对"已经合法的文本"（`fmtProp` 的产物）这一步是恒等变换，不会改变任何现有文件的写法。 */
 function setFieldRaw(doc, key, raw) {
   ensureFm(doc);
   const text = String(raw ?? '');
+  const value = parseValue(text);
   const b = doc.blocks.find((x) => x.key === key);
   if (b) {
-    if (b.value.trim() !== text.trim()) { b.value = text; b.dirty = true; }
+    if (fmtProp(b.value) !== text.trim()) { b.value = value; b.dirty = true; }
     return doc;
   }
-  doc.blocks.push({ key, keyRaw: fmtKey(key), value: text, raw: '', dirty: true });
+  doc.blocks.push({ key, keyRaw: fmtKey(key), value, raw: '', dirty: true });
   return doc;
 }
 

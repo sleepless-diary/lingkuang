@@ -223,11 +223,12 @@ async function main() {
     Array.isArray(a3) && a3.length === 0
       && (await ev(`document.querySelector('#lk-module-view').style.display === 'none'`)), a3);
 
-  /* ── ⑤ 页签错峰：两个时间线页签的延迟必须是 0 / 100ms ── */
+  /* ── ⑤ 页签错峰：两个时间线页签的延迟必须是 0 / 50ms ──
+     （2026-11-29 起入场由 `playEntryMotion()` 的 `cascadeIn(tabs, 50)` 给，不再是 CSS 的 100ms 台阶） */
   const t1 = await tabAnims();
   const delays = (t1 || []).map((x) => x[0]?.delay);
-  check('★10 时间线页签错峰（延迟 0 / 100ms，动画 lk-wake）',
-    (t1 || []).length === 2 && delays[0] === 0 && delays[1] === 100 && t1.every((x) => x[0]?.name === 'lk-wake'),
+  check('★10 时间线页签错峰（延迟 0 / 50ms，动画 lk-wake）',
+    (t1 || []).length === 2 && delays[0] === 0 && delays[1] === 50 && t1.every((x) => x[0]?.name === 'lk-wake'),
     t1);
 
   /* ── ⑤ 弹窗：遮罩淡入（快）+ 卡片上浮（--motion-base） ── */
@@ -281,9 +282,11 @@ async function main() {
       list: map(list.children).filter((x) => x.length),
       stagger: root.classList.contains('lk-enter-stagger'),
       ghost: !!ghostEl,
-      /* 2026-10-24：换条目的动效从"行级转场"改成"擦除"（幽灵卡片 clip-path 从右往左裁），
-         入场不再有行动画（用户：「把入场时的滑动也撤了吧」）⇒ 这里守的是**幽灵身上那条裁切动画**。 */
-      wipe: !!ghostEl && ghostEl.getAnimations().some((a) => (a.effect?.getKeyframes?.() ?? []).some((k) => k.clipPath)),
+      /* 2026-10-24 第三版（用户：「没有文件切换的感觉」）：换条目 = **整页推走** ——
+         幽灵卡 translateX 往左滑出、新内容同步从右推进来，中间永远是一条干净的竖边。
+         ⚠️ 早期版本是 clip-path 擦除（当时的字段叫 wipe），后来改成了推走；这里守的必须是**现在这条**
+         （translateX 关键帧），否则守卫会一直盯着一个已经不存在的实现报 FAIL。 */
+      push: !!ghostEl && ghostEl.getAnimations().some((a) => (a.effect?.getKeyframes?.() ?? []).some((k) => typeof k.transform === 'string' && k.transform !== '')),
       bodyCssAnims: body.getAnimations().filter((a) => a.animationName).map((a) => a.animationName),
       rowN: rows.length,
       rowAnims: rows.reduce((n, el) => n + el.getAnimations().filter((a) => !a.animationName).length, 0),
@@ -296,16 +299,16 @@ async function main() {
      整块错峰的**节奏**断言由 ★1/★8（切工具）覆盖 —— 那条路仍然整块重建。
      换内容的动效本身改成**行级转场**（旧内容幽灵往左退 → 新内容从右淡入，一行比一行晚 10ms），
      参数与设置旋钮由 `tools/e2e/codex-swap-motion.cjs` 细查，这里只守"接力棒交到了它手上"。 */
-  check('★13 工作台换类别（设定条目 → 时间线节点）**不重播整块错峰**，改播行级转场（幽灵层 + 行动画）',
+  check('★13 工作台换类别（设定条目 → 时间线节点）**不重播整块错峰**，改播推走（幽灵层 translateX + 新内容推入）',
     !a6.missing && a6.root.length === 0 && a6.list.length === 0 && a6.stagger === false
-      && a6.bodyCssAnims.length === 0 && a6.ghost === true && a6.wipe === true, a6);
+      && a6.bodyCssAnims.length === 0 && a6.ghost === true && a6.push === true, a6);
 
   await sleep(700);
   const a7 = await swapProbe(`document.querySelector('#cx-list [data-cx-id]').click();`);
   const backName = await waitFor(`!!document.querySelector('#cx-name')`);
-  check('★14 换回设定条目同样只换内容（无整块错峰 + 行级转场），且中栏真的换成实体版',
+  check('★14 换回设定条目同样只换内容（无整块错峰 + 推走），且中栏真的换成实体版',
     !a7.missing && a7.root.length === 0 && a7.list.length === 0 && a7.stagger === false
-      && a7.bodyCssAnims.length === 0 && a7.ghost === true && a7.wipe === true && backName === true, { a7, backName });
+      && a7.bodyCssAnims.length === 0 && a7.ghost === true && a7.push === true && backName === true, { a7, backName });
 
   /* ── ⑦ 减少动效降级：DESIGN.md:159（关掉错峰，只留短淡入） ── */
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
@@ -317,20 +320,20 @@ async function main() {
   const a8 = await childAnims('#cx-root');
   await sleep(300);
   await ev(`document.querySelector('[data-tool="sandbox"]').click(); true`);
-  await sleep(400);
+  /* 回沙盘会播一次入场（playEntryMotion）—— 等它跑完再点页签，否则量到的是那次入场的尾巴 */
+  await sleep(700);
   /* 点第二个**真页签**（`＋` 也在 .lk-tl-tabs 里，必须按 data-tl 挑，别按下标） */
   await ev(`[...document.querySelectorAll('.lk-tl-tabs > .lk-tl-tab[data-tl]')].find((b) => b.textContent.includes('支线'))?.click(); true`);
-  await sleep(500);
+  await sleep(120);
   const t2 = await tabAnims();
-  const delays2 = (t2 || []).map((x) => x[0]?.delay);
-  check('★15 减少动效：入场降级为 lk-fade/200ms，且错峰延迟全部为 0（含行内延迟）',
+  check('★15 减少动效：设定库块降级为 lk-fade/200ms；**切页签不再播入场**（用户 2026-11-29 要求）',
     reduced === true
       /* ⚠️ 只挑**真的播了动画**的块：设定库底部那句消息行没消息时是 display:none（不占高度，
          2026-09-13 修「凭空一条滚动条」时改的），它不作动画 ⇒ 空数组不该让 every 判失败。
          块数也别写死：工作台撤掉页签那行之后只剩 2 个可见块（2026-09-13 左栏重做）。 */
       && Array.isArray(a8) && a8.filter((x) => x.length).length >= 2
       && a8.filter((x) => x.length).every((x) => x[0]?.name === 'lk-fade' && x[0]?.dur === 200 && x[0]?.delay === 0)
-      && delays2.length === 2 && delays2.every((d) => d === 0) && (t2 || []).every((x) => x[0]?.name === 'lk-fade'),
+      && (t2 || []).every((x) => x.length === 0),
     { reduced, tool: a8, tabs: t2 });
 
   /* 卡片级错峰也必须自己吃降级：cascadeIn 写的是**行内**延迟，媒体查询压不住（motion.ts 里那条注释） */
@@ -510,3 +513,4 @@ async function main() {
   process.exit(n === results.length ? 0 : 1);
 }
 main().catch((e) => { console.log('FAIL 脚本异常: ' + (e && e.stack || e)); process.exit(2); });
+

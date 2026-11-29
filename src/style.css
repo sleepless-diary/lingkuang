@@ -85,9 +85,29 @@ body {
   cursor: pointer;
   border-radius: var(--radius-sm);
   white-space: nowrap;
+  /* 世界 = **一级页签**：文字 + 左侧圆点 + 选中时下划线。层级靠"像页签"表达，
+     而不是靠颜色深浅 —— 动作按钮走 .lk-tab-act（有边框的方钮），两套一眼分得开。 */
+  display: inline-flex;
+  align-items: center;
+  transition: opacity var(--motion-base) var(--ease-standard),
+              background-color var(--motion-base) var(--ease-standard),
+              color var(--motion-base) var(--ease-standard);
+}
+.lk-world-tab[data-world]::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+  margin-right: 7px;
+  flex-shrink: 0;
+  transition: opacity var(--motion-base) var(--ease-standard),
+              background-color var(--motion-base) var(--ease-standard);
 }
 .lk-world-tab:hover { opacity: 1; background: var(--chrome-2); }
-.lk-world-tab.is-active { opacity: 1; color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.lk-world-tab.is-active { opacity: 1; color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
+.lk-world-tab.is-active[data-world]::before { opacity: 1; background: var(--accent); }
 .lk-worldbar-tools { display: flex; align-items: center; gap: 2px; padding: 0 8px; border-left: 1px solid var(--chrome-2); }
 .lk-tool-btn {
   display: flex;
@@ -282,7 +302,18 @@ body.lk-split-drag, body.lk-split-drag * { cursor: row-resize !important; }
   flex-shrink: 0;   /* 选中/切换时不被压缩移位 */
 }
 .lk-tl-tab:hover { background: var(--surface); color: var(--fg); }
-.lk-tl-tab.is-active { background: var(--chrome); color: var(--accent); }
+/* 时间线 = **二级页签**：胶囊（有底、有边、带计数徽标），与一级的"下划线页签"形状不同；
+   它的动作（＋ / ⋯ / 空线）是右侧那组方钮（.lk-tab-acts），不再长得像页签。 */
+.lk-tl-tab.is-active {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--border);
+  font-weight: 600;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
+  transition: background-color var(--motion-base) var(--ease-standard),
+              color var(--motion-base) var(--ease-standard),
+              border-color var(--motion-base) var(--ease-standard);
+}
 .lk-tl-tab .cnt { font-family: var(--font-mono); font-size: 11px; opacity: 0.75; }
 /* 0 节点的时间线：名字压低、计数写「空」——「0」在密集的页签里几乎看不见，
    而「这条是空壳」恰恰是最该一眼认出的信息（真实数据里三条空时间线都叫得出名字）。 */
@@ -291,6 +322,67 @@ body.lk-split-drag, body.lk-split-drag * { cursor: row-resize !important; }
 .lk-tl-tab.is-active .cnt { opacity: .85; }
 .lk-tl-tab.is-new { font-weight: 600; color: var(--fg-2); }
 .lk-tl-tab.is-new:hover { color: var(--fg); }
+
+/* ── 层级：栏上的「名字」与「动作」是两类东西（2026-11-29 用户：「很多按钮都长得一样，
+      导致有点分不清哪些是世界哪些是按钮」）─────────────────────────────────────────
+   规则只有两条：
+     · 页签 = 文字（一级带圆点 + 下划线，二级带计数徽标）—— 没有边框；
+     · 动作 = 方钮（固定 24px 高、1px 边框、浅底），与页签之间还隔一条竖线。
+   深色世界栏里的方钮走 `.is-dark`（透明底 + chrome 边），不然在深底上像贴了一块白。 */
+.lk-bar-label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--fg-2);
+  opacity: 0.75;
+  padding: 0 2px 0 4px;
+  flex-shrink: 0;
+  user-select: none;
+}
+.lk-worldbar .lk-bar-label { color: var(--fg-inverse); opacity: 0.42; }
+.lk-tab-act {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+  font-family: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg-2);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color var(--motion-base) var(--ease-standard),
+              border-color var(--motion-base) var(--ease-standard),
+              background-color var(--motion-base) var(--ease-standard);
+}
+.lk-tab-act:hover { color: var(--fg); border-color: var(--fg-2); }
+.lk-tab-act:active { transform: translateY(1px); }
+.lk-tab-act.is-text { padding: 0 8px; font-size: 11px; }
+.lk-tab-act.is-active { color: var(--accent); border-color: var(--accent); background: rgba(158, 194, 98, 0.12); }
+.lk-tab-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-soft);
+  flex-shrink: 0;
+}
+.lk-tab-acts.is-dark { border-left-color: var(--chrome-2); }
+.lk-tab-acts.is-dark .lk-tab-act {
+  background: transparent;
+  border-color: var(--chrome-2);
+  color: var(--fg-inverse);
+  opacity: 0.78;
+}
+.lk-tab-acts.is-dark .lk-tab-act:hover { opacity: 1; background: var(--chrome-2); border-color: var(--fg-2); }
+/* 撤销/重做：24px 方钮里两个箭头字符偏小，抬一档（这两颗是图标钮，不是文字钮） */
+#lk-undo, #lk-redo { font-size: 14px; }
+#lk-undo:disabled, #lk-redo:disabled { opacity: 0.4; cursor: default; }
 .lk-ph { color: var(--fg); font-size: 11px; }
 .lk-pane-body { flex: 1; min-height: 0; overflow: auto; }
 .lk-placeholder {

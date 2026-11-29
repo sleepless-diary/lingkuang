@@ -1721,8 +1721,8 @@ export function mountTimeline(
       `<div style="font-size:15px;font-weight:600;color:var(--fg);">${escapeHtml(ln.name)}</div>`,
       '<div style="display:flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--fg-2);">',
       `<span>${ln.segments.length} 段</span>`,
-      brushing ? '<span style="color:var(--accent-ink);">正在拾取…</span><button id="seg-cancel" class="lk-tl-tab">取消</button>' : '',
-      '<button id="seg-add" class="lk-tl-tab is-new" title="在时间线上拖动框出一段（Alt 拖 = 擦除；靠近节点会吸附）" style="margin-left:auto;">＋ 添加一段</button>',
+      brushing ? '<span style="color:var(--accent-ink);">正在拾取…</span><button id="seg-cancel" class="lk-tab-act is-text">取消</button>' : '',
+      '<button id="seg-add" class="lk-tab-act is-text" title="在时间线上拖动框出一段（Alt 拖 = 擦除；靠近节点会吸附）" style="margin-left:auto;">＋ 添加一段</button>',
       '</div>',
       `<div style="display:flex;flex-direction:column;gap:4px;">${(ln.segments.length ? ln.segments.map((s, i) => [
         '<div style="display:flex;align-items:center;gap:6px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:4px 8px;">',
@@ -1839,7 +1839,7 @@ export function mountTimeline(
       '<div style="display:flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--fg-2);">',
       `<span>${pendingSegs.length} 段（单位：年）</span>`,
       brushing ? '<span style="color:var(--accent-ink);">在时间线上拖出一段…</span>' : '',
-      '<button id="nl-add" class="lk-tl-tab is-new" title="在时间线上拖动框出一段（Alt 拖 = 擦除；靠近节点会吸附）" style="margin-left:auto;">＋ 添加一段</button>',
+      '<button id="nl-add" class="lk-tab-act is-text" title="在时间线上拖动框出一段（Alt 拖 = 擦除；靠近节点会吸附）" style="margin-left:auto;">＋ 添加一段</button>',
       '</div>',
       `<div style="display:flex;flex-direction:column;gap:4px;">${pendingSegs.length ? pendingSegs.map(segRow).join('') : '<div style="font-size:var(--text-xs);color:var(--fg-2);">（还没有段：点「＋ 添加一段」在时间线上拖）</div>'}</div>`,
       '<div style="display:flex;gap:8px;">',
@@ -2035,8 +2035,8 @@ export function mountTimeline(
     ext = document.createElement('span');
     ext.id = 'lk-extras';
     ext.style.cssText = 'display:flex;gap:4px;align-items:center;flex-shrink:0;';    ext.innerHTML = `
-      <button class="lk-tl-tab is-new" id="lk-loop-new" title="新建循环（选起终节点）">＋循环</button>
-      <button class="lk-tl-tab${nonlinearMode ? ' is-active' : ''}" id="lk-nonlinear" title="非线性：按序列顺序均匀排列">非线性</button>`;
+      <button class="lk-tab-act is-text" id="lk-loop-new" title="新建循环（选起终节点）">＋循环</button>
+      <button class="lk-tab-act is-text${nonlinearMode ? ' is-active' : ''}" id="lk-nonlinear" title="非线性：按序列顺序均匀排列">非线性</button>`;
 
     /* 把它搬进面板头最左的状态区（顺序：非线性 | 全览下拉）。 */
     TL_HEAD.querySelectorAll('#lk-state #lk-nonlinear').forEach((el) => el.remove());   /* 去重：只留一个 */
