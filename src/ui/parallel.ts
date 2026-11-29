@@ -234,6 +234,34 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
       nodes = `<div class="lk-lane__rewrite" style="left:${Math.min(x0, xf)}px;width:${Math.max(2, Math.abs(xf - x0))}px;" title="改写段：回到过去改写了这一段（父线不受影响）"></div>` + nodes;
     }
     track.innerHTML = nodes;
+    /* ── 标签分层（第一百七十轮）：泳道只有 ~100px 高，事件挨得近时名字会叠在一起。
+       做法：按 x 排序，逐个别"这一行最远排到哪"，放不下就往下一层（上/下两带各最多 3 层）；
+       三层都放不下就折叠（只留圆点，悬停出名字）—— 和单轨沙盘同一套取舍，只是更省地方。 */
+    const nameEls = Array.from(track.querySelectorAll<HTMLElement>('.tl__n')).map((el) => ({
+      el,
+      x: parseFloat(el.style.left || '0'),
+      story: el.classList.contains('is-story'),
+      name: el.querySelector<HTMLElement>('.tl__name'),
+    })).filter((it) => it.name).sort((a, b) => a.x - b.x);
+    const lastRight: Record<'up' | 'down', number[]> = { up: [], down: [] };
+    const MAX_TIER = 3;
+    for (const it of nameEls) {
+      const w = it.name!.getBoundingClientRect().width || 40;
+      const left = it.x - w / 2, right = it.x + w / 2;
+      const band: 'up' | 'down' = it.story ? 'up' : 'down';
+      const arr = lastRight[band];
+      let tier = 0;
+      while (tier < MAX_TIER) {
+        const last = arr[tier] ?? Number.NEGATIVE_INFINITY;
+        if (left > last + 4) break;
+        tier++;
+      }
+      if (tier >= MAX_TIER) { it.el.classList.add('is-label-folded'); continue; }
+      arr[tier] = right;
+      it.el.dataset.tier = String(tier);
+      it.name!.style.top = `${band === 'up' ? -19 - tier * 15 : 22 + tier * 15}px`;
+    }
+
     /* 父线的循环如果开了 withBranches，子泳道在区间里也画一条淡色带（设计稿 §10.3） */
     const parent = parentOf(lane.tl);
     if (parent) {

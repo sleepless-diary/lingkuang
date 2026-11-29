@@ -2856,3 +2856,8 @@ select.lk-tbx { padding: 0 6px; }
 /* 并列里的继承节点：不挡点击（分支泳道只读展示） */
 .lk-lane__track .tl__n.is-inherited { opacity: .55; }
 .lk-lane__track .tl__n.is-inherited .cap { border-style: dashed; background: transparent; }
+
+/* 并列泳道的标签分层：泳道加高一点（三层 × 15px 上下各一档），折起来的只留圆点、悬停出名字 */
+.lk-lane { min-height: 120px; }
+.lk-lane__track .tl__n.is-label-folded .tl__name { opacity: 0; }
+.lk-lane__track .tl__n.is-label-folded:hover .tl__name { opacity: 1; }
