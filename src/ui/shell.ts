@@ -70,7 +70,9 @@ export function renderShell(store: Store, host: HTMLElement): void {
      单独一个容器叠在 .tl-wrap 上面，开关只切 display（DOM 都留着，来回切不丢视图状态）。
      渲染逻辑在 src/ui/parallel.ts，**不碰 timeline.ts 的标尺**（那套有私有账本）。 */
   const parHost = document.createElement('div');
-  parHost.id = 'lk-parallel';
+  /* ⚠️ 容器 id 不能叫 `lk-parallel`：面板头那颗开关按钮已经是这个 id 了（getElementById 拿到按钮），
+     两处同 id 会让"找并列容器"的查询静默命中按钮 —— 实测量出来的坐标全是按钮的。 */
+  parHost.id = 'lk-parallel-host';
   timelineBody.appendChild(parHost);
   const parallel = mountParallel(store, parHost);
   const tlWrap = timelineBody.querySelector<HTMLElement>('.tl-wrap');

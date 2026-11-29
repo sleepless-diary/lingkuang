@@ -9,6 +9,8 @@ import type { Timeline, TimelineNode, Storyline, Loop, Era } from '../store/type
 import { renderNodeForm } from './node-form';
 import { isEyedropActive, pick } from './eyedrop';
 import { escapeHtml } from './html';
+import { buildNodeIndex, findNode } from '../store/node-index';
+import type { NodeRef } from '../store/types';
 import { confirmDialog } from './confirm';
 import { toEpoch, fromEpoch, calendarOf, timePointOf, buildYearTable } from '../calendar';
 import type { Calendar, YearTable } from '../calendar';
@@ -932,9 +934,73 @@ export function mountTimeline(
     }
     return p;
   }
+  /* ── 全库节点索引（跨世界因果解析，第一百六十五轮）──
+     id 全局唯一 ⇒ md 不用写"这是哪个世界的节点"；按 WorldData 对象身份缓存，
+     store 每次 update 换新对象 ⇒ 自动失效。 */
+  const idxCache: { data: unknown; map: Map<string, NodeRef[]> } = { data: null, map: new Map() };
+  function nodeIndex(): Map<string, NodeRef[]> {
+    if (idxCache.data !== store.data) { idxCache.data = store.data; idxCache.map = buildNodeIndex(store.data); }
+    return idxCache.map;
+  }
+
+  /* ── 跨世界/跨时间线的因果：单轨模式下画成**渐隐侧枝**（设计稿 §11）──
+     目标不在这条线上，画不到它，所以只从源节点往画布上方长一小截、用渐变淡出；
+     点/悬停时 <title> 说明它连到哪（世界 · 时间线 · 事件名）。 */
+  let sideGroup: SVGGElement | null = null;
+  function ensureSideFade(): void {
+    if (!causeDefs) {
+      causeDefs = document.createElementNS(SVG_NS, 'defs') as SVGDefsElement;
+      causesSvg.appendChild(causeDefs);
+    }
+    if (!document.getElementById('lk-side-fade')) {
+      const g = document.createElementNS(SVG_NS, 'linearGradient') as SVGLinearGradientElement;
+      g.setAttribute('id', 'lk-side-fade');
+      g.setAttribute('x1', '0'); g.setAttribute('y1', '1');
+      g.setAttribute('x2', '0'); g.setAttribute('y2', '0');
+      const a = document.createElementNS(SVG_NS, 'stop') as SVGStopElement;
+      a.setAttribute('offset', '0');
+      a.setAttribute('stop-color', 'var(--accent-ink)');
+      a.setAttribute('stop-opacity', '0.55');
+      const b = document.createElementNS(SVG_NS, 'stop') as SVGStopElement;
+      b.setAttribute('offset', '1');
+      b.setAttribute('stop-color', 'var(--accent-ink)');
+      b.setAttribute('stop-opacity', '0');
+      g.appendChild(a); g.appendChild(b);
+      causeDefs.appendChild(g);
+    }
+  }
+  function drawSideBranches(items: { c: CauseCenter; ref: NodeRef }[]): void {
+    if (!items.length) { sideGroup?.replaceChildren(); return; }
+    ensureSideFade();
+    if (!sideGroup) {
+      sideGroup = document.createElementNS(SVG_NS, 'g') as SVGGElement;
+      sideGroup.setAttribute('id', 'lk-side-causes');
+      causesSvg.appendChild(sideGroup);
+    }
+    sideGroup.replaceChildren();
+    items.forEach(({ c, ref }, i) => {
+      const len = 74 + (i % 3) * 10;               /* 高度错开一点，几条并排时不叠成一条 */
+      const path = document.createElementNS(SVG_NS, 'path') as SVGPathElement;
+      path.setAttribute('d', `M ${c.x} ${c.y} C ${c.x} ${c.y - len * 0.35}, ${c.x - len * 0.35} ${c.y - len * 0.7}, ${c.x - len * 0.6} ${c.y - len}`);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', 'url(#lk-side-fade)');
+      path.setAttribute('stroke-width', '1.2');
+      path.setAttribute('stroke-dasharray', '3 3');
+      path.setAttribute('data-side', '1');
+      const tlName = store.data.worldsets[ref.world]?.timelines?.[ref.tlId]?.name ?? ref.tlId;
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = `→ ${ref.world} · ${tlName} · ${ref.node.title}（跨世界因果，去并列模式看连线）`;
+      path.appendChild(title);
+      sideGroup!.appendChild(path);
+    });
+  }
+
   function drawCauses() {
     const tl = timeline();
     const byId = new Map<string, TimelineNode>((tl?.nodes ?? []).map((n) => [n.id, n]));
+    const curWorld = store.activeWorld;
+    const curTl = store.activeTimeline;
+    const sidestubs: { c: CauseCenter; ref: NodeRef }[] = [];
     let idx = 0;
     /* 弧线形状系数：末端切线角度 = atan(CURVE_DY / CURVE_DX) ≈ 32°，与跨距无关，
        也是端点贴圆点边缘时用的到达角（两者必须同源，否则贴边方向与弧线切线不连续） */
@@ -948,7 +1014,11 @@ export function mountTimeline(
     const needIds = new Set<string>();
     for (const n of tl?.nodes ?? []) {
       for (const cid of n.causes ?? []) {
-        if (!byId.has(cid)) continue;
+        if (!byId.has(cid)) {
+          /* 目标不在本线：可能在世界别处 ⇒ 记下来，下面画渐隐侧枝（本地测不到 rect） */
+          if (findNode(nodeIndex(), cid)) needIds.add(n.id);
+          continue;
+        }
         needIds.add(n.id);
         needIds.add(cid);
       }
@@ -1011,6 +1081,20 @@ export function mountTimeline(
         idx++;
       }
     }
+    /* 跨世界/跨时间线的因果：本线画不到目标，只从源节点长一截渐隐侧枝 */
+    for (const n of tl?.nodes ?? []) {
+      const a = centers.get(n.id);
+      if (!a) continue;
+      for (const cid of n.causes ?? []) {
+        if (byId.has(cid)) continue;
+        const hit = findNode(nodeIndex(), cid);
+        if (!hit) continue;                       /* 断链：目标真的不存在，不画 */
+        if (hit.world === curWorld && hit.tlId === curTl) continue;   /* 同一位置（重复 id）不重复画 */
+        sidestubs.push({ c: a, ref: hit });
+      }
+    }
+    drawSideBranches(sidestubs);
+
     /* 这一帧用不到的弧线（图变小 / 换世界 / 没时间线 / 在聚焦线外）：藏掉，**不删** ——
        元素留在池子里下次复用。 */
     for (let i = idx; i < causePaths.length; i++) causePaths[i].style.display = 'none';

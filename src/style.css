@@ -2757,3 +2757,19 @@ select.lk-tbx { padding: 0 6px; }
 }
 .lk-lane-menu__item:hover { background: var(--chrome-2); }
 .lk-lane-menu__empty { padding: 8px; font-size: var(--text-xs); color: var(--fg-2); }
+
+/* 并列模式：跨泳道因果线（虚线 + 箭头；hover 出「→ 世界 · 时间线 · 事件」） */
+#lk-par-wires {
+  position: absolute;
+  left: 0; top: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: visible;
+}
+.lk-wire {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 4;
+  opacity: 0.8;
+}

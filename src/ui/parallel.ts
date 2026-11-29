@@ -19,6 +19,9 @@ import type { Timeline, TimelineNode } from '../store/types';
 import { calendarOf, fromEpoch, toEpoch, timePointOf, buildYearTable } from '../calendar';
 import type { Calendar, YearTable } from '../calendar';
 import { escapeHtml } from './html';
+import { buildNodeIndex, findNode } from '../store/node-index';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const SEC_PER_YEAR = 31557600;   /* 与 timeline.ts 同一个口径（平均年宽） */
 const MAX_LANES = 4;             /* 再多字就挤成一条线（设计稿 §11 的渲染上限） */
@@ -172,6 +175,63 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     track.innerHTML = nodes;
   }
 
+  /* ── 跨泳道因果线（P2 的核心：这就是"事件传播"长什么样）──
+     数据仍是 `node.causes`（md 一个字没改）；这里只是把 id 拿到**全库**去解析，
+     目标落在别的泳道上时画一条曲线过去。同一泳道内的因果由单轨沙盘那边负责，这里不重复画。
+     坐标用 getBoundingClientRect 相对**滚动容器**算（并列是纵向滚动的），
+     所以还要加上 host.scrollTop。 */
+  function drawWires(lanes: Lane[]): void {
+    let svg = host.querySelector<SVGSVGElement>('#lk-par-wires');
+    if (!svg) {
+      svg = document.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+      svg.id = 'lk-par-wires';
+      host.appendChild(svg);
+    }
+    svg.setAttribute('width', String(host.clientWidth));
+    svg.setAttribute('height', String(host.scrollHeight));
+    const defs = `<defs><marker id="lk-wire-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0,0.5 L6,3.5 L0,6.5 z" fill="var(--accent-ink)"/></marker></defs>`;
+    const hostRect = host.getBoundingClientRect();
+    const rows = Array.from(host.querySelectorAll<HTMLElement>('.lk-lane'));
+    const laneAt = new Map<string, number>();
+    lanes.forEach((l, i) => laneAt.set(l.world + '/' + l.tlId, i));
+    const idx = buildNodeIndex(store.data);
+    const paths: string[] = [];
+    rows.forEach((row, i) => {
+      const lane = lanes[i];
+      if (!lane) return;
+      const track = row.querySelector<HTMLElement>('.lk-lane__track');
+      if (!track) return;
+      for (const el of Array.from(track.querySelectorAll<HTMLElement>('.tl__n'))) {
+        const id = el.dataset.id ?? '';
+        const n = (lane.tl.nodes ?? []).find((x) => x.id === id);
+        if (!n) continue;
+        for (const cid of n.causes ?? []) {
+          const hit = findNode(idx, cid);
+          if (!hit) continue;                         /* 断链：目标不存在，不画 */
+          const j = laneAt.get(hit.world + '/' + hit.tlId);
+          if (j === undefined || j === i) continue;   /* 只画**跨泳道**的（同泳道归单轨沙盘） */
+          const target = rows[j]?.querySelector<HTMLElement>(`.tl__n[data-id="${cid}"]`);
+          if (!target) continue;
+          const a = el.getBoundingClientRect();
+          const b = target.getBoundingClientRect();
+          const x1 = a.left + a.width / 2 - hostRect.left;
+          const y1 = a.top + a.height / 2 - hostRect.top + host.scrollTop;
+          const x2 = b.left + b.width / 2 - hostRect.left;
+          const y2 = b.top + b.height / 2 - hostRect.top + host.scrollTop;
+          const dy = y2 - y1;
+          /* 控制点沿竖直方向分，落点从目标的正上方/正下方进入 ⇒ 箭头不会横着糊在名字上 */
+          const d = `M ${x1} ${y1} C ${x1} ${y1 + dy * 0.45}, ${x2} ${y2 - dy * 0.45}, ${x2} ${y2}`;
+          const tlName = hit.world === lane.world
+            ? (store.data.worldsets[hit.world]?.timelines?.[hit.tlId]?.name ?? hit.tlId)
+            : `${hit.world} · ${store.data.worldsets[hit.world]?.timelines?.[hit.tlId]?.name ?? hit.tlId}`;
+          paths.push(`<path class="lk-wire" d="${d}" marker-end="url(#lk-wire-arrow)"><title>→ ${escapeHtml(tlName)} · ${escapeHtml(hit.node.title)}</title></path>`);
+        }
+      }
+    });
+    svg.innerHTML = defs + paths.join('');
+  }
+
   /** 「＋ 泳道」的下拉：所有世界里还没上镜的时间线，按世界分组列出。
    *  自己画一个小菜单（别 import shell 的 openMenu —— 那是壳的私有函数，跨模块借用会把两边绑死）。 */
   function openLaneMenu(anchor: HTMLElement, current: Lane[]): void {
@@ -268,6 +328,7 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
       ev.stopPropagation();
       openLaneMenu(ev.currentTarget as HTMLElement, lanes);
     });
+    drawWires(lanes);
   }
 
   /* ── 交互：滚轮缩放、拖动平移（所有泳道共用一套 view，所以一起动）── */

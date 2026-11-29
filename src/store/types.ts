@@ -315,3 +315,11 @@ export interface WorldData {
   worldsets: Record<string, Worldset>;
   formats?: Record<string, WorldFormat>;   // 格式/结构体定义（kind → 应填字段）
 }
+
+/** 全库索引里的一条：某个节点住在哪个世界/哪条时间线（`src/store/node-index.ts`）。
+ *  因果线跨世界解析就靠它 —— id 全局唯一，所以 md 不用写"这是哪个世界的节点"。 */
+export interface NodeRef {
+  world: string;
+  tlId: string;
+  node: TimelineNode;
+}
