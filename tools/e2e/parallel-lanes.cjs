@@ -26,9 +26,8 @@ function check(n, ok, extra) {
 
 function seed(root) {
   fs.rmSync(root, { recursive: true, force: true });
-  const ws = path.join(root, '星海');
-  const mk = (tl, id, title, year) => {
-    const dir = path.join(ws, tl, '事件');
+  const mk = (ws, tl, id, title, year) => {
+    const dir = path.join(root, ws, tl, '事件');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${title}.md`), `---
 id: ${id}
@@ -45,9 +44,38 @@ ${title}
 
 `, 'utf8');
   };
-  mk('文明年表', 'n4000000000001', '第一批殖民舰出发', -3000);
-  mk('文明年表', 'n4000000000002', '母星信号抵达', 1200);
-  mk('殖民地史', 'n4000000000003', '殖民地建立', 40);
+  mk('星海', '文明年表', 'n4000000000001', '第一批殖民舰出发', -3000);
+  mk('星海', '文明年表', 'n4000000000002', '母星信号抵达', 1200);
+  mk('星海', '殖民地史', 'n4000000000003', '殖民地建立', 40);
+  /* 第二个世界：跨世界泳道用 */
+  mk('第二世界', '远征史', 'n4000000000004', '远征队出发', 500);
+
+  /* 给「殖民地史」一套 12 个月、共 412 天/年的历法（只存在 JSON 里）——
+     这样两条泳道在同一时刻读出的年份会不同，才验得到"每行用自己的历法"。
+     ⚠️ vaultToWorldData 按 `tl-<时间线名>` 认时间线 id（见 src/main.ts）。 */
+  const DATA = process.env.LINGKUANG_TEST_DATA;
+  if (DATA) {
+    fs.mkdirSync(path.dirname(DATA), { recursive: true });
+    fs.writeFileSync(DATA, JSON.stringify({
+      worldsets: {
+        星海: {
+          name: '星海', order: [], docs: {},
+          timelines: {
+            'tl-殖民地史': {
+              id: 'tl-殖民地史', name: '殖民地史', absOffset: 0, nodes: [], loops: [], storylines: [],
+              calendar: {
+                id: 'c-412', name: '殖民地历（412天）', mode: 'table',
+                anchor: { year: 0 },
+                unit: { day: 24, hour: 60, minute: 60 },
+                layers: [{ id: 'month', values: [34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 34, 38] }],
+                switches: [],
+              },
+            },
+          },
+        },
+      },
+    }, null, 2), 'utf8');
+  }
   console.log('seeded ' + root);
 }
 
@@ -135,6 +163,62 @@ async function main() {
   const s3 = await snap();
   check('★5 关掉「并列」→ 单轨沙盘回来（.tl-wrap 可见）',
     s3.on === false && s3.wrapVisible === true, { on: s3.on, wrapVisible: s3.wrapVisible });
+
+  /* ── ★7 跨世界：＋泳道 的下拉里能选到别的世界 ── */
+  await ev(`document.getElementById('lk-parallel')?.click(); true`);   /* 重新打开并列 */
+  await waitFor(async () => (await snap()).laneCount >= 2);
+  await ev(`document.getElementById('par-add')?.click(); true`);
+  await sleep(250);
+  const menuItems = await ev(`[...document.querySelectorAll('.lk-lane-menu__item')].map((b) => b.textContent.trim())`);
+  check('★7 「＋ 泳道」能选到其他世界的时间线（跨世界）',
+    Array.isArray(menuItems) && menuItems.some((t) => String(t).includes('第二世界')), menuItems);
+
+  await ev(`(() => {
+    const b = [...document.querySelectorAll('.lk-lane-menu__item')].find((x) => x.textContent.includes('远征史'));
+    b?.click();
+    return true;
+  })()`);
+  await sleep(500);
+  const s4 = await snap();
+  check('★7b 加上之后变成三条泳道，第二条世界也在里面',
+    s4.laneCount === 3 && s4.metas.some((m) => String(m).includes('第二世界')), { laneCount: s4.laneCount, metas: s4.metas });
+
+  /* ── ★8 收掉一条 → 刷新后还记得（localStorage）── */
+  await ev(`document.querySelectorAll('.lk-lane__x')[2]?.click(); true`);
+  await sleep(400);
+  const s5 = await snap();
+  const stored = await ev(`localStorage.getItem('lingkuang-lanes')`);
+  check('★8 点 × 收掉一条，且写进了 localStorage',
+    s5.laneCount === 2 && !!stored && String(stored).includes('远征史') === false, { laneCount: s5.laneCount, stored });
+
+  await send('Page.enable');
+  /* ⚠️ 先打个"这一代 JS 上下文"的记号：reload 返回得**很早**，此时旧页面还在跑，
+     直接去等按钮会拿到旧 DOM、点在旧页面上（实测：点了等于没点，刷新后 0 条泳道）。 */
+  await ev(`window.__beforeReload = 1; true`);
+  await send('Page.reload', { ignoreCache: false });
+  for (let i = 0; i < 100; i++) { if ((await ev(`typeof window.__beforeReload === 'undefined'`)) === true) break; await sleep(100); }
+  for (let i = 0; i < 300; i++) { if (await ev(`!!document.getElementById('lk-parallel')`)) break; await sleep(100); }
+  await ev(`document.getElementById('lk-parallel')?.click(); true`);
+  for (let i = 0; i < 200; i++) { if ((await ev(`document.querySelectorAll('.lk-lane').length`)) >= 1) break; await sleep(100); }
+  await sleep(300);
+  const s6 = await snap();
+  check('★8b 刷新之后泳道清单还是刚选的（不回到默认 4 条）',
+    s6.laneCount === 2, { laneCount: s6.laneCount, names: s6.names });
+
+  /* ── ★9 跨历法：同一个年份刻度在两行**不落在同一个 x**（每行用自己的历法换算） ──
+     只看文字列表是不够的：两行的步长都是 1000 年、标签值一模一样（-3000/-2000/…），
+     但"第 1000 年那一刻"在两套历法里对应的 epoch 秒不同 ⇒ 屏幕位置必须不同。 */
+  const tickMap = await ev(`[...document.querySelectorAll('.lk-lane')].map((l) => {
+    const out = {};
+    for (const t of l.querySelectorAll('.lk-tick')) out[t.textContent.trim()] = Math.round(parseFloat(t.style.left || '0'));
+    return out;
+  })`);
+  const metaOk = s6.metas.some((m) => String(m).includes('殖民地历'));
+  const common = Object.keys(tickMap?.[0] ?? {}).filter((k) => tickMap?.[1] && k in tickMap[1]);
+  const diffs = common.map((k) => Math.abs(tickMap[0][k] - tickMap[1][k]));
+  check('★9 跨历法：殖民地史那行标出自己的历法名，且同一年份刻度落在不同 x',
+    metaOk && common.length > 0 && diffs.some((d) => d > 8),
+    { metaOk, common: common.slice(0, 4), diffs: diffs.slice(0, 4) });
 
   const errs = await ev(`window.__errs ?? []`);
   check('★6 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);

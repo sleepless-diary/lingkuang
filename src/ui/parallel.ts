@@ -69,22 +69,52 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     return toEpoch(cal, tp, table);
   }
 
-  /** 挑泳道：当前世界里**有节点**的时间线；一个都没有就退到当前选中的那条。 */
-  function pickLanes(): Lane[] {
+  /* ── 泳道选择（会话态，存 localStorage）──
+     默认 = 当前世界里**有节点**的时间线；用户点 × / ＋ 之后变成显式清单（**可以跨世界**）。
+     存的是 {world, tlId} 引用：时间线改名/删掉之后，读出来时按存在性过滤，不会崩。 */
+  const LS_KEY = 'lingkuang-lanes';
+  interface LaneRef { world: string; tlId: string; }
+
+  function readSel(): LaneRef[] | null {
+    try {
+      const a = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      if (!Array.isArray(a)) return null;
+      const ok = a.filter((x) => x && typeof x.world === 'string' && typeof x.tlId === 'string'
+        && !!store.data.worldsets[x.world]?.timelines?.[x.tlId]);
+      return ok.length ? ok : null;
+    } catch { return null; }
+  }
+  function writeSel(refs: LaneRef[]): void {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(refs)); } catch { /* 存不了不挡用 */ }
+  }
+  function laneOf(ref: LaneRef): Lane | null {
+    const ws = store.data.worldsets[ref.world];
+    const tl = ws?.timelines?.[ref.tlId];
+    return ws && tl ? { world: ref.world, tlId: ref.tlId, tl } : null;
+  }
+  /** 默认泳道：当前世界里**有节点**的时间线；一个都没有就退到当前选中的那条。 */
+  function defaultRefs(): LaneRef[] {
     const ws = currentWorld(store);
     const ids = (ws.order ?? []).filter((id) => ws.timelines[id]);
     const withNodes = ids.filter((id) => (ws.timelines[id].nodes?.length ?? 0) > 0);
     const pick = withNodes.length ? withNodes : (store.activeTimeline && ws.timelines[store.activeTimeline] ? [store.activeTimeline] : ids.slice(0, 1));
     /* 当前选中的那条排第一（它通常是正在编的），其余按 order */
     const sorted = pick.slice().sort((a, b) => (a === store.activeTimeline ? -1 : b === store.activeTimeline ? 1 : 0));
-    return sorted.slice(0, MAX_LANES).map((tlId) => ({ world: ws.name, tlId, tl: ws.timelines[tlId] }));
+    return sorted.slice(0, MAX_LANES).map((tlId) => ({ world: ws.name, tlId }));
+  }
+  function resolveLanes(): Lane[] {
+    const sel = readSel() ?? defaultRefs();
+    return sel.map(laneOf).filter((x): x is Lane => !!x).slice(0, MAX_LANES);
   }
 
   function laneHtml(lane: Lane): string {
     const cal = calendarOf(lane.tl);
-    return `<div class="lk-lane" data-lane="${escapeHtml(lane.tlId)}">
+    return `<div class="lk-lane" data-lane="${escapeHtml(lane.tlId)}" data-world="${escapeHtml(lane.world)}">
       <div class="lk-lane__head">
-        <b class="lk-lane__name">${escapeHtml(lane.tl.name)}</b>
+        <div class="lk-lane__title">
+          <b class="lk-lane__name" title="${escapeHtml(lane.tl.name)}">${escapeHtml(lane.tl.name)}</b>
+          <button class="lk-lane__x" title="从并置里收掉这条（不删时间线）">×</button>
+        </div>
         <span class="lk-lane__meta">${escapeHtml(lane.world)} · ${escapeHtml(cal.name || '默认历法')}</span>
       </div>
       <div class="lk-lane__body">
@@ -142,14 +172,54 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     track.innerHTML = nodes;
   }
 
+  /** 「＋ 泳道」的下拉：所有世界里还没上镜的时间线，按世界分组列出。
+   *  自己画一个小菜单（别 import shell 的 openMenu —— 那是壳的私有函数，跨模块借用会把两边绑死）。 */
+  function openLaneMenu(anchor: HTMLElement, current: Lane[]): void {
+    const have = new Set(current.map((l) => l.world + '/' + l.tlId));
+    const items: { label: string; add: LaneRef }[] = [];
+    for (const [wname, ws] of Object.entries(store.data.worldsets)) {
+      for (const id of ws.order ?? []) {
+        const tl = ws.timelines[id];
+        if (!tl || have.has(wname + '/' + id)) continue;
+        items.push({ label: `${wname} · ${tl.name}（${tl.nodes?.length ?? 0} 个事件）`, add: { world: wname, tlId: id } });
+      }
+    }
+    const menu = document.createElement('div');
+    menu.className = 'lk-lane-menu';
+    menu.innerHTML = items.length
+      ? items.map((it, i) => `<button class="lk-lane-menu__item" data-i="${i}">${escapeHtml(it.label)}</button>`).join('')
+      : '<div class="lk-lane-menu__empty">没有别的可选时间线了</div>';
+    document.body.appendChild(menu);
+    const r = anchor.getBoundingClientRect();
+    menu.style.left = `${Math.round(r.left)}px`;
+    menu.style.top = `${Math.round(r.bottom + 4)}px`;
+    const onDoc = (ev: MouseEvent): void => { if (!menu.contains(ev.target as Node)) close(); };
+    const close = (): void => { menu.remove(); document.removeEventListener('mousedown', onDoc, true); };
+    document.addEventListener('mousedown', onDoc, true);
+    menu.querySelectorAll<HTMLElement>('.lk-lane-menu__item').forEach((b) => {
+      b.addEventListener('click', () => {
+        const it = items[Number(b.dataset.i)];
+        if (!it) return;
+        writeSel([...current.map((l) => ({ world: l.world, tlId: l.tlId })), it.add]);
+        close();
+        userMoved = false;
+        render();
+      });
+    });
+  }
+
   function render(): void {
     if (!on) return;
-    const lanes = pickLanes();
+    const lanes = resolveLanes();
     if (!lanes.length) {
       host.innerHTML = `<div class="lk-parallel__empty">这个世界还没有时间线 —— 先建一条，再来并置。</div>`;
       return;
     }
-    host.innerHTML = lanes.map(laneHtml).join('');
+    host.innerHTML = `<div class="lk-parallel__bar">
+        <span class="lk-parallel__title">时间并置</span>
+        <span class="lk-parallel__hint">同一时刻垂直对齐 · 每行用自己的历法读数</span>
+        <button class="lk-tab-act is-text" id="par-add" title="再加一条时间线（可跨世界）">＋ 泳道</button>
+      </div>` + lanes.map(laneHtml).join('');
     const sig = lanes.map((l) => l.world + '/' + l.tlId).join('|');
     if (sig !== laneSig) { laneSig = sig; fitted = false; }
     const firstBody = host.querySelector<HTMLElement>('.lk-lane__body');
@@ -179,6 +249,24 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     host.querySelectorAll<HTMLElement>('.lk-lane').forEach((row, i) => {
       const body = row.querySelector<HTMLElement>('.lk-lane__body');
       if (body) paintLane(body, lanes[i]);
+    });
+
+    /* ── 泳道增删（写 localStorage；下次进来还是这个清单）── */
+    const refsOf = (): LaneRef[] => lanes.map((l) => ({ world: l.world, tlId: l.tlId }));
+    host.querySelectorAll<HTMLElement>('.lk-lane__x').forEach((btn, i) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (lanes.length <= 1) return;          /* 至少留一条（全收掉就回默认，等于没操作） */
+        const refs = refsOf();
+        refs.splice(i, 1);
+        writeSel(refs);
+        userMoved = false;                      /* 集合变了 ⇒ 重新 fit */
+        render();
+      });
+    });
+    host.querySelector('#par-add')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openLaneMenu(ev.currentTarget as HTMLElement, lanes);
     });
   }
 
