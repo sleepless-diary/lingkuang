@@ -164,7 +164,7 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
           ${prefix}<b class="lk-lane__name" title="${escapeHtml(lane.tl.name)}">${escapeHtml(lane.tl.name)}</b>
           <button class="lk-lane__x" title="从并置里收掉这条（不删时间线）">×</button>
         </div>
-        <span class="lk-lane__meta">${escapeHtml(lane.world)} · ${escapeHtml(cal.name || '默认历法')}</span>
+        <span class="lk-lane__meta">${escapeHtml(lane.world)} · ${escapeHtml(cal.name || '默认历法')}${(lane.tl.fork?.atIteration ?? 1) > 1 ? ` · 第 ${lane.tl.fork!.atIteration} 轮` : ''}</span>
       </div>
       <div class="lk-lane__body">
         <div class="lk-lane__scale"></div>

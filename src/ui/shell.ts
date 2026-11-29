@@ -7,7 +7,7 @@ import { mountTimeline } from './timeline';
 import { mountParallel } from './parallel';
 import { renderNodeDetail } from './detail';
 import { escapeHtml } from './html';
-import { addTimeline, addWorld, removeTimeline, removeWorld, undoWithVault, redoWithVault, renameWorld, renameTimeline, forkTimeline } from '../store/actions';
+import { addTimeline, addWorld, removeTimeline, removeWorld, undoWithVault, redoWithVault, renameWorld, renameTimeline, forkTimeline, setForkIteration } from '../store/actions';
 import { confirmDialog, promptDialog } from './confirm';
 import { currentWorld } from '../store/store';
 import { renderNodeForm } from './node-form';
@@ -535,6 +535,22 @@ function renderTimelineTabs(store: Store): void {
               actions: [{ text: '知道了', onClick: () => {} }],
             });
           } },
+          /* 分支线多一条：钉在第几轮（设计稿 §11：分支不自动增殖，只标注轮次） */
+          ...(tl.fork ? [{
+            label: `分支钉在第几轮…（现在是第 ${tl.fork.atIteration ?? 1} 轮）`,
+            onClick: () => {
+              void promptDialog({
+                title: '这条分支钉在循环的第几轮？',
+                label: '轮次（1 起）',
+                value: String(tl.fork?.atIteration ?? 1),
+                confirmText: '确定',
+              }).then((v) => {
+                if (v === null) return;
+                const n = Number(v.trim());
+                if (Number.isFinite(n) && n >= 1) setForkIteration(store, id, n);
+              });
+            },
+          }] : []),
           { label: '删除这条时间线…', onClick: () => deleteTimelineFlow(store, id) },
         ]);
       });

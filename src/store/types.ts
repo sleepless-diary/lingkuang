@@ -99,6 +99,9 @@ export interface TimelineFork {
   tlName?: string;
   nodeId?: string;      // 分叉点；空 = 从父线起点分叉（继承全部历史）
   inherit?: boolean;    // 默认 true；false = 完全独立（不显示父线历史）
+  /* 这条分支钉在父线循环的第几轮（1 基，默认 1）。设计稿 §11：**绝不自动增殖分支** ——
+     循环不会因为"每轮都分叉"而长出 N 条泳道，分支永远只有一条，只是标注它属于第几轮。 */
+  atIteration?: number;
 }
 
 export interface Timeline {

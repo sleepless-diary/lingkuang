@@ -43,7 +43,7 @@ export function forkTimeline(store: Store, parentTlId: string, forkNodeId?: stri
     if (!w) return;
     w.timelines[id] = {
       id, name, absOffset: parent.absOffset ?? 0, nodes: [], loops: [], storylines: [],
-      fork: { tlId: parentTlId, tlName: String(parent.name ?? ''), nodeId: forkNodeId, inherit: true },
+      fork: { tlId: parentTlId, tlName: String(parent.name ?? ''), nodeId: forkNodeId, inherit: true, atIteration: 1 },
     };
     w.order.push(id);
   });
@@ -52,6 +52,15 @@ export function forkTimeline(store: Store, parentTlId: string, forkNodeId?: stri
 
 /** 节点级 COW：把父线上某个继承来的节点**复制**成子线自己的（新 id + origin 指回原件）。
  *  父线文件一个字节不动；之后子线改的是这份副本（"被改写的那段退化成快照"）。 */
+/** 改"这条分支钉在第几轮"（只影响显示与并列里的角标，不改任何时间/文件）。 */
+export function setForkIteration(store: Store, tlId: string, n: number): void {
+  store.update((d) => {
+    const tl = d.worldsets[store.activeWorld]?.timelines[tlId];
+    if (!tl?.fork) return;
+    tl.fork.atIteration = Math.max(1, Math.round(n));
+  });
+}
+
 export function inheritNode(store: Store, tlId: string, parentNodeId: string): string {
   const ws = currentWorld(store);
   const child = ws.timelines[tlId];

@@ -59,7 +59,7 @@ ${title}
           timelines: {
             'tl-分支1': {
               id: 'tl-分支1', name: '分支1', absOffset: 0, nodes: [], loops: [], storylines: [],
-              fork: { tlId: 'tl-主线', tlName: '主线', nodeId: 'n8000000000002', inherit: true },
+              fork: { tlId: 'tl-主线', tlName: '主线', nodeId: 'n8000000000002', inherit: true, atIteration: 2 },
             },
           },
         },
@@ -115,6 +115,7 @@ async function main() {
       rewrite: l.querySelectorAll('.lk-lane__rewrite').length,
       rewriteW: Math.round(parseFloat(l.querySelector('.lk-lane__rewrite')?.style.width || '0')),
       names: [...l.querySelectorAll('.tl__name')].map((x) => x.textContent.trim()),
+      meta: l.querySelector('.lk-lane__meta')?.textContent ?? '',
     }));
     return { n: lanes.length, info, rewriteBandsInBody: document.querySelectorAll('.lk-lane__body .lk-lane__rewrite').length };
   })()`);
@@ -132,6 +133,9 @@ async function main() {
 
   check('★3 改写段：自有事件比分叉点早 ⇒ 铺一条淡色带',
     !!br && br.rewrite === 1 && br.rewriteW > 4, { rewrite: br?.rewrite, width: br?.rewriteW });
+
+  check('★1b 「钉在第几轮」：分支泳道标出第 2 轮（分支不会自动增殖，只标注轮次）',
+    !!br && String(br.meta).includes('第 2 轮'), { meta: br?.meta });
 
   check('★4 主线泳道不受影响（没有继承节点、没有改写段）',
     !!main && main.inherited === 0 && main.rewrite === 0, main);

@@ -4044,3 +4044,17 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
 
 守卫：`tools/e2e/parallel-branch.cjs` **5/5**；回归 `parallel-lanes` 11/11、`timeline-fork` 12/12。
 （`atIteration` 字段已在类型里，但"分支钉在第几轮"的交互还没做 —— 目前分支永远算第一轮，这是安全的默认值。）
+
+## 2026-11-29 · 钉轮次 / 全量回归 / 真库冒烟（第一百六十九轮 · 收尾）
+
+- **atIteration**：`fork.atIteration`（默认 1）。时间线「⋯」里分支线多一条「分支钉在第几轮…」，
+  并列泳道的地名后标「· 第 N 轮」。**分支不会自动增殖** —— 循环不会因为"每轮分叉"长出 N 条泳道，
+  只是标注它属于第几轮（设计稿 §11）。
+- **真库冒烟守卫** `tools/e2e/scale-real-smoke.cjs`：不假设库里有什么，只验"打开 → 并列 → 缩放/拖动 →
+  关掉再开"全程不炸。拿真库副本跑 **4/4**（4 条时间线 / 27 个事件，并列 4 条泳道全部出刻度）。
+- **全量回归**（本轮跑过）：md-roundtrip 6/6、sample-world 8/8、scale-eras 9/9、scale-big-year 5/5、
+  parallel-lanes 11/11、parallel-wires 7/7、parallel-branch 6/6、timeline-fork 12/12、
+  timeline-loop-rewind 4/4。
+
+**已知局限（并列 v1）**：并列里**没有做节点名分层**——同一泳道内事件挨得近时名字会叠在一起
+（单轨沙盘有一套自适应分层，并列还是简单的居中标签）。这条记进 TODO，下一刀做并列的标签分层。
