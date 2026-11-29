@@ -169,10 +169,22 @@ export function mountTimeline(
     return toEpoch(cal(), timePointOf(Math.floor(y), { month: 1, day: 1, hour: 0 }), getYearTable());
   }
   /* 按当前标尺档位(unit)裁剪显示：从『年』显示到该档位，如 unit='日' → 316年7月15日；unit='时' → ...9时 */
+  /* ⭐ 第一百六十二轮 · P0「超长时间尺度」第一步：**年份读得出来**。
+     星际/多纪元世界观里年份会到 10^5~10^7，`3000000年` 既长又难读（标尺一屏挤不下几个）。
+     |y| ≥ 1 万时读成「300 万 / 1.2 亿」—— 只改**显示**，节点里存的 year 仍是绝对年整数，
+     排序、坐标、落盘一律不受影响（这条纪律见 `docs/SCALE-DESIGN.md` §4）。 */
+  function bigYear(y: number): string {
+    const trim = (n: number): string => String(Math.round(n * 10) / 10).replace(/\.0$/, '');
+    const abs = Math.abs(y);
+    if (abs >= 1e8) return `${trim(y / 1e8)}亿`;
+    if (abs >= 1e4) return `${trim(y / 1e4)}万`;
+    return String(y);
+  }
+
   function epochText(epoch: number, unit?: string): string {
     const tp = fromEpoch(cal(), epoch, getYearTable());
     const y = tp.anchor.year, v = tp.values;
-    let s = `${y}年`;
+    let s = `${bigYear(y)}年`;
     if (unit === '年') return s;                    /* 只到年 */
     if (v.month >= 1) s += `${v.month}月`;
     if (unit === '月') return s;
@@ -239,8 +251,8 @@ export function mountTimeline(
     const y = tp.anchor.year, v = tp.values;
     const m = v.month, d = v.day, h = v.hour, mi = v.minute;
     switch (unit) {
-      case '年': return { prev: '', cur: `${y}年` };
-      case '月': return { prev: `${y}年`, cur: `${m}月` };
+      case '年': return { prev: '', cur: `${bigYear(y)}年` };
+      case '月': return { prev: `${bigYear(y)}年`, cur: `${m}月` };
       case '日': return { prev: `${m}月`, cur: `${d}号` };
       case '时': return { prev: `${d}日`, cur: `${h}时` };      /* 上一级=日（纯日） */
       case '分': return { prev: `${h}时`, cur: `${mi}分` };
@@ -1011,7 +1023,7 @@ export function mountTimeline(
     /* 年份跟在名字后面，**弱一档**（第一百二十八轮，用户提的）：
        密集时位置只能表达"大概什么时候"，准确年份得靠这串字读；
        样式在 `.tl__year`（10px / --fg-2 / 稍透明），排版量宽度时自然把它算进去。 */
-    const yearTxt = n.year < 0 ? `前 ${-n.year} 年` : `${n.year} 年`;
+    const yearTxt = n.year < 0 ? `前 ${bigYear(-n.year)} 年` : `${bigYear(n.year)} 年`;
     return `<div class="tl__n${sel ? ' is-sel' : ''}${typeCls}" data-id="${n.id}" style="left:${x}px;" title="${escapeHtml(n.title)} · ${yearTxt}">
       <div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}<span class="tl__year">${yearTxt}</span></div>
     </div>`;
@@ -2272,3 +2284,4 @@ export function mountTimeline(
     render();
   }).observe(wrap);
 }
+
