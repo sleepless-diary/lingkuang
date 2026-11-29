@@ -166,6 +166,21 @@ async function main() {
   check('★4b 回扫之后纪元还在（eras 从 base 抄回来了，没被整份替换清空）',
     afterScan.segs === 2 && afterScan.titles.some((t) => String(t).includes('第一纪元')), afterScan);
 
+  /* ── ★10 年份读法：切到「纪元内年」⇒ 刻度与节点年份都按纪元读（只改显示） ── */
+  await ev(`document.getElementById('lk-year-unit')?.click(); true`);
+  await sleep(600);
+  const eraRead = await ev(`(() => ({
+    btn: document.getElementById('lk-year-unit')?.textContent ?? '',
+    ticks: [...document.querySelectorAll('.tl__axis-label')].map((x) => x.textContent),
+    nodeYears: [...document.querySelectorAll('.tl__year')].map((x) => x.textContent),
+  }))()`);
+  check('★10 切到「纪元内年」：刻度与节点年份都读成「第一纪元 N 年」',
+    String(eraRead.btn).includes('纪元') && (eraRead.ticks ?? []).some((t) => t.includes('第一纪元'))
+      && (eraRead.nodeYears ?? []).some((t) => t.includes('第一纪元')),
+    { btn: eraRead.btn, ticks: (eraRead.ticks ?? []).slice(0, 5), nodeYears: eraRead.nodeYears });
+  await ev(`document.getElementById('lk-year-unit')?.click(); true`);   /* 切回绝对年，别影响后面的断言 */
+  await sleep(300);
+
   const errs = await ev(`window.__errs ?? []`);
   check('★6 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);
 

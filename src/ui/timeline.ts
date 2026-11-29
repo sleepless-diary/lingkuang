@@ -12,7 +12,7 @@ import { escapeHtml } from './html';
 import { buildNodeIndex, findNode } from '../store/node-index';
 import type { NodeRef } from '../store/types';
 import { confirmDialog } from './confirm';
-import { toEpoch, fromEpoch, calendarOf, timePointOf, buildYearTable } from '../calendar';
+import { toEpoch, fromEpoch, calendarOf, timePointOf, buildYearTable, defaultCalendar } from '../calendar';
 import type { Calendar, YearTable } from '../calendar';
 
 interface View {
@@ -183,10 +183,24 @@ export function mountTimeline(
     return String(y);
   }
 
+  /* ── 年份读法：绝对年 / 纪元内年（P0 第 3 条）──
+     纪元只影响**显示**（节点里存的永远是绝对年，换纪元起点不改写任何数据）。
+     状态存 localStorage（这是"这台机器怎么看"的习惯，不是数据）。 */
+  let yearUnit: 'abs' | 'era' = (() => {
+    try { return localStorage.getItem('lingkuang-year-unit') === 'era' ? 'era' : 'abs'; } catch { return 'abs'; }
+  })();
+  function yearText(y: number): string {
+    if (yearUnit === 'era') {
+      const e = erasOf().find((it) => y >= it.start && (it.end === undefined || it.end === null || y <= it.end));
+      if (e) return `${e.name} ${y - e.start + 1} 年`;
+    }
+    return `${bigYear(y)} 年`;
+  }
+
   function epochText(epoch: number, unit?: string): string {
     const tp = fromEpoch(cal(), epoch, getYearTable());
     const y = tp.anchor.year, v = tp.values;
-    let s = `${bigYear(y)}年`;
+    let s = yearText(y);
     if (unit === '年') return s;                    /* 只到年 */
     if (v.month >= 1) s += `${v.month}月`;
     if (unit === '月') return s;
@@ -253,8 +267,8 @@ export function mountTimeline(
     const y = tp.anchor.year, v = tp.values;
     const m = v.month, d = v.day, h = v.hour, mi = v.minute;
     switch (unit) {
-      case '年': return { prev: '', cur: `${bigYear(y)}年` };
-      case '月': return { prev: `${bigYear(y)}年`, cur: `${m}月` };
+      case '年': return { prev: '', cur: yearText(y) };
+      case '月': return { prev: yearText(y), cur: `${m}月` };
       case '日': return { prev: `${m}月`, cur: `${d}号` };
       case '时': return { prev: `${d}日`, cur: `${h}时` };      /* 上一级=日（纯日） */
       case '分': return { prev: `${h}时`, cur: `${mi}分` };
@@ -1111,7 +1125,8 @@ export function mountTimeline(
     /* 年份跟在名字后面，**弱一档**（第一百二十八轮，用户提的）：
        密集时位置只能表达"大概什么时候"，准确年份得靠这串字读；
        样式在 `.tl__year`（10px / --fg-2 / 稍透明），排版量宽度时自然把它算进去。 */
-    const yearTxt = n.year < 0 ? `前 ${bigYear(-n.year)} 年` : `${bigYear(n.year)} 年`;
+    /* 负数走「前 N 年」只在**绝对年**模式下；纪元模式下照常按纪元读（-3000 就是第一纪元 1 年） */
+    const yearTxt = n.year < 0 && yearUnit === 'abs' ? `前 ${bigYear(-n.year)} 年` : yearText(n.year);
     return `<div class="tl__n${sel ? ' is-sel' : ''}${typeCls}" data-id="${n.id}" style="left:${x}px;" title="${escapeHtml(n.title)} · ${yearTxt}">
       <div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}<span class="tl__year">${yearTxt}</span></div>
     </div>`;
@@ -1998,6 +2013,64 @@ export function mountTimeline(
     });
   }
 
+  /* ══════════ 历法（P1 第 1 条：换一套年月）══════════
+   *  用户要的是"不同星球各有一套时间/历法"——这个面板是**唯一入口**（之前历法只能手改 JSON）。
+   *  预设只给常见几套（公历 / 360 / 364 / 412 天），够表达"别处的一年不一样"；
+   *  更复杂的（闰法、多纪元、手填月长）以后再加，别一上来就摊一堆输入框。
+   *  ⚠️ 换历法**不改节点里的 year 数字**，但**会改变它落在轴上哪一刻**（历法就是"年 → 天"的换算）。
+   *  这是有意的：作者换历法往往就是想让"第 100 年"变成另一天。 */
+  const CAL_PRESETS: { id: string; name: string; months: number[] }[] = [
+    { id: 'gregorian', name: '现实公历（格里高利）', months: [] },
+    { id: 'd360', name: '360 天制（12 × 30 天）', months: Array(12).fill(30) as number[] },
+    { id: 'd364', name: '364 天制（13 × 28 天）', months: Array(13).fill(28) as number[] },
+    { id: 'd412', name: '412 天制（11 × 34 + 38 天）', months: [...Array(11).fill(34), 38] as number[] },
+  ];
+  function calOfPreset(p: { id: string; name: string; months: number[] }): Calendar {
+    if (!p.months.length) return { ...defaultCalendar() };
+    return {
+      id: `cal-${p.id}`, name: p.name, mode: 'table',
+      anchor: { year: 0 },
+      unit: { day: 24, hour: 60, minute: 60 },
+      layers: [{ id: 'month', values: p.months.slice() }],
+      switches: [],
+    };
+  }
+  function renderCalendarPanel(): void {
+    const tl = timeline();
+    const tid = activeTimelineId();
+    const toolHost = document.getElementById('lk-tool-host');
+    if (!toolHost || !tl || !tid) return;
+    const cur = calendarOf(tl);
+    const row = (p: { id: string; name: string; months: number[] }): string => {
+      const on = String(cur.id) === String(calOfPreset(p).id) || (p.months.length === 0 && cur.mode === 'function' && cur.fn === 'gregorian');
+      return `<button class="lk-cal-row${on ? ' is-on' : ''}" data-cal="${p.id}">
+        <b>${escapeHtml(p.name)}</b><span>${p.months.length ? p.months.join('/') + ' 天' : '内置函数（闰年按格里高利）'}</span>
+      </button>`;
+    };
+    toolHost.innerHTML = `
+      <div class="lk-era-panel">
+        <div class="lk-era-panel__title">历法</div>
+        <div class="lk-era-panel__hint">这条线用哪套年月。不同星球可以不一样；并列里各按各的历法读数。<b>换历法不改事件的年份数字，但会改它落在轴上哪一刻。</b></div>
+        <div class="lk-era-panel__list">${CAL_PRESETS.map(row).join('')}</div>
+        <div class="lk-era-panel__hint">当前：${escapeHtml(cur.name)}</div>
+      </div>`;
+    toolHost.querySelectorAll<HTMLElement>('.lk-cal-row').forEach((b) => {
+      b.addEventListener('click', () => {
+        const p = CAL_PRESETS.find((x) => x.id === b.dataset.cal);
+        if (!p) return;
+        store.update((d) => {
+          const t = d.worldsets[store.activeWorld]?.timelines[tid];
+          if (!t) return;
+          const c = calOfPreset(p);
+          if (p.months.length === 0) delete t.calendar;
+          else t.calendar = c;
+        });
+        renderCalendarPanel();
+        render();
+      });
+    });
+  }
+
   /* ══════════ 分支继承（第一百六十六轮 · P3）══════════
    *  子线（`Timeline.fork`）在分叉点**之前**显示父线的历史，但只是**引用**：
    *  父线的 .md 一个字节不动，子线也不写它 —— 这就是设计稿 §9 的"过去的不要动"。
@@ -2428,6 +2501,8 @@ export function mountTimeline(
     ext.style.cssText = 'display:flex;gap:4px;align-items:center;flex-shrink:0;';    ext.innerHTML = `
       <button class="lk-tab-act is-text" id="lk-loop-new" title="新建循环（选起终节点）">＋循环</button>
       <button class="lk-tab-act is-text" id="lk-era-edit" title="纪元：在时间轴下方标色带（超长时间尺度）">纪元</button>
+      <button class="lk-tab-act is-text" id="lk-cal-edit" title="历法：这条线用哪套年月（不同星球可以不一样）">历法</button>
+      <button class="lk-tab-act is-text" id="lk-year-unit" title="年份读法：绝对年 / 纪元内年（只影响显示）">年份：${yearUnit === 'era' ? '纪元' : '绝对'}</button>
       <button class="lk-tab-act is-text${nonlinearMode ? ' is-active' : ''}" id="lk-nonlinear" title="非线性：按序列顺序均匀排列">非线性</button>`;
 
     /* 把它搬进面板头最左的状态区（顺序：非线性 | 全览下拉）。 */
@@ -2440,6 +2515,16 @@ export function mountTimeline(
     if (tools) tools.appendChild(ext); else TL_HEAD.insertBefore(ext, TL_HEAD.querySelector('#lk-node-new') ?? TL_HEAD.lastChild);
     syncLoopBtn();
     ext.querySelector('#lk-era-edit')?.addEventListener('click', () => { renderEraPanel(); });
+    ext.querySelector('#lk-cal-edit')?.addEventListener('click', () => { renderCalendarPanel(); });
+    ext.querySelector('#lk-year-unit')?.addEventListener('click', () => {
+      yearUnit = yearUnit === 'era' ? 'abs' : 'era';
+      try { localStorage.setItem('lingkuang-year-unit', yearUnit); } catch { /* 存不了不挡用 */ }
+      const btn = document.getElementById('lk-year-unit');
+      if (btn) btn.textContent = `年份：${yearUnit === 'era' ? '纪元' : '绝对'}`;
+      /* ⚠️ 节点 DOM 有"结构签名"复用：签名不含年份读法 ⇒ 不清掉的话节点上的年份不会变（只有刻度会变） */
+      nodeSig = '';
+      render();
+    });
     ext.querySelector('#lk-loop-new')?.addEventListener('click', () => {
       const tl = timeline();
       if (!tl) return;

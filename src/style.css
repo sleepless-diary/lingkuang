@@ -2861,3 +2861,22 @@ select.lk-tbx { padding: 0 6px; }
 .lk-lane { min-height: 120px; }
 .lk-lane__track .tl__n.is-label-folded .tl__name { opacity: 0; }
 .lk-lane__track .tl__n.is-label-folded:hover .tl__name { opacity: 1; }
+
+/* 历法面板的行（当前那套高亮） */
+.lk-cal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  width: 100%;
+  padding: 7px 9px;
+  background: var(--surface-2);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.lk-cal-row:hover { border-color: var(--border-strong); }
+.lk-cal-row.is-on { border-color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.lk-cal-row > b { font-size: var(--text-sm); font-weight: 600; }
+.lk-cal-row > span { font-size: 10px; color: var(--fg-2); font-family: var(--font-mono); }
