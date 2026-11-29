@@ -36,6 +36,7 @@ export interface TimelineNode {
   type: 'world_event' | 'story_event' | 'loop-boundary';
   kind?: string;                // 引用格式（character/place/item/... 在 formats.json 定义应填字段）
   causes?: string[];            // 因果线：本节点由哪些节点导致（存目标节点 id，frontmatter Obsidian 双向可读）
+  origin?: string;              // COW 快照来源：从父线继承的那个节点的 id（只在"改过之后"的副本上有）
   desc?: string;
   doc?: string;                 // 节点本体（Markdown，frontmatter 存元数据）
   tag?: string;
@@ -75,6 +76,15 @@ export interface Era {
   end?: number;       // 结束年（含）；空 = 一直到无穷
 }
 
+/** 分支关系：子线继承父线 fork 点之前的历史（只读），改过的部分按 COW 复制成子线自己的节点。
+ *  `tlId` 由名字派生（tl-<名字>），时间线改名会变 ⇒ 同时存名字兜底（解析时先 id 后名字）。 */
+export interface TimelineFork {
+  tlId: string;
+  tlName?: string;
+  nodeId?: string;      // 分叉点；空 = 从父线起点分叉（继承全部历史）
+  inherit?: boolean;    // 默认 true；false = 完全独立（不显示父线历史）
+}
+
 export interface Timeline {
   id: string;
   name: string;
@@ -83,6 +93,7 @@ export interface Timeline {
   loops: Loop[];
   storylines: Storyline[];
   eras?: Era[];       // 纪元色带（可选；空 = 不画）
+  fork?: TimelineFork; // 分支：从哪条线/哪个事件分出来的（只进 JSON，见 docs/SCALE-DESIGN.md §9）
   calendar?: import('../../src/calendar').Calendar;   // 该线历法；空则默认 360 天制（兼容现有数据）
 }
 

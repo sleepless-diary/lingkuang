@@ -384,7 +384,7 @@ function mergeKeys(doc, desired, fixed, keepUnknown) {
 
 /* ⚠️ `kind` **故意不在** fixed 里：种类由"所在文件夹"承载，frontmatter 里那条旧 `kind:` 要
    被合并顺手删掉（这正是原来 `cleanupStaleVaultFiles` 里 `stripKind` 干的事，现在免费了）。 */
-const NODE_FIXED = new Set(['id', 'title', 'year', 'precision', 'type', 'causes']);
+const NODE_FIXED = new Set(['id', 'title', 'year', 'precision', 'type', 'causes', 'origin']);
 const ENTITY_FIXED = new Set(['id', 'name', 'type']);
 
 /**
@@ -402,6 +402,8 @@ function applyNodeMd(existing, n, opts) {
   if (n.precision) desired.set('precision', String(n.precision));
   if (n.type) desired.set('type', String(n.type));
   if (Array.isArray(n.causes) && n.causes.length) desired.set('causes', `[${n.causes.join(', ')}]`);
+  /* COW 副本的来源节点 id（只在"从父线继承后改过"的副本上有；普通节点不写这个键） */
+  if (n.origin) desired.set('origin', String(n.origin));
   const props = n.properties || {};
   for (const k of Object.keys(props)) {
     const v = props[k];

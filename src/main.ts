@@ -213,6 +213,9 @@ function vaultToWorldData(
         ...(prev?.calendar ? { calendar: prev.calendar } : {}),
         /* 纪元（时间轴下方的色带）同理：只存在 JSON 里，回扫一次就丢的话等于用户白标了一遍 */
         ...(Array.isArray(prev?.eras) && prev.eras.length ? { eras: prev.eras } : {}),
+        /* 分支关系（fork）同理：只存在 JSON 里 —— 回扫丢了它，子线就变成"独立线"，
+           父线历史当场消失（用户会以为数据没了）。 */
+        ...(prev?.fork ? { fork: prev.fork } : {}),
       };
     }
     /* **空时间线必须保留**：vault 里「一条时间线 = 一个目录」，而还没放节点的时间线**没有目录**

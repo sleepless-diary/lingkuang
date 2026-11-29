@@ -16,6 +16,51 @@ export function addTimeline(store: Store, name: string): string {
   return id;
 }
 
+/** 从某条时间线分叉出一条子线（P3）。
+ *  子线**继承**父线在分叉点之前的历史（只读、不复制文件）—— 这是"防时间悖论"的一半：
+ *  过去的文件只有一份，子线永远不写父线的文件；真要改，走 `inheritNode` 做节点级 COW。 */
+export function forkTimeline(store: Store, parentTlId: string, forkNodeId?: string): string {
+  const ws = currentWorld(store);
+  const parent = ws.timelines[parentTlId];
+  if (!parent) return '';
+  const taken = new Set(Object.values(ws.timelines).map((t) => String(t.name ?? '').trim()));
+  let base = `${parent.name}·分支`;
+  let name = `${base}1`;
+  for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
+  const id = uid('tl');
+  store.update((d) => {
+    const w = d.worldsets[store.activeWorld];
+    if (!w) return;
+    w.timelines[id] = {
+      id, name, absOffset: parent.absOffset ?? 0, nodes: [], loops: [], storylines: [],
+      fork: { tlId: parentTlId, tlName: String(parent.name ?? ''), nodeId: forkNodeId, inherit: true },
+    };
+    w.order.push(id);
+  });
+  return id;
+}
+
+/** 节点级 COW：把父线上某个继承来的节点**复制**成子线自己的（新 id + origin 指回原件）。
+ *  父线文件一个字节不动；之后子线改的是这份副本（"被改写的那段退化成快照"）。 */
+export function inheritNode(store: Store, tlId: string, parentNodeId: string): string {
+  const ws = currentWorld(store);
+  const child = ws.timelines[tlId];
+  if (!child) return '';
+  const fork = child.fork;
+  if (!fork) return '';
+  const parent = ws.timelines[fork.tlId]
+    ?? Object.values(ws.timelines).find((t) => String(t.name ?? '') === String(fork.tlName ?? ''));
+  const src = parent?.nodes?.find((n) => n.id === parentNodeId);
+  if (!src) return '';
+  const id = uid('n');
+  store.update((d) => {
+    const tl = d.worldsets[store.activeWorld]?.timelines[tlId];
+    if (!tl) return;
+    tl.nodes.push({ ...src, id, origin: parentNodeId });
+  });
+  return id;
+}
+
 export function addNode(store: Store, tlId: string, node: Partial<TimelineNode>): string {
   const id = uid('n');
   store.update((d) => {

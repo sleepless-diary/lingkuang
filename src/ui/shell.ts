@@ -7,7 +7,7 @@ import { mountTimeline } from './timeline';
 import { mountParallel } from './parallel';
 import { renderNodeDetail } from './detail';
 import { escapeHtml } from './html';
-import { addTimeline, addWorld, removeTimeline, removeWorld, undoWithVault, redoWithVault, renameWorld, renameTimeline } from '../store/actions';
+import { addTimeline, addWorld, removeTimeline, removeWorld, undoWithVault, redoWithVault, renameWorld, renameTimeline, forkTimeline } from '../store/actions';
 import { confirmDialog, promptDialog } from './confirm';
 import { currentWorld } from '../store/store';
 import { renderNodeForm } from './node-form';
@@ -523,6 +523,18 @@ function renderTimelineTabs(store: Store): void {
         if (!id || !tl) return;
         openMenu(ev.currentTarget as HTMLElement, [
           { label: '重命名这条时间线…', onClick: () => { void renameTimelineFlow(store, id, String(tl.name)); } },
+          /* 分支（P3）：子线继承这条线的历史（只读），之后各走各的 */
+          { label: '从这条线分叉…', onClick: () => {
+            const nid = forkTimeline(store, id);
+            if (!nid) return;
+            store.setActiveTimeline(nid);
+            showShellAlert({
+              id: 'fork-created',
+              title: '分出新分支：' + (store.data.worldsets[store.activeWorld]?.timelines[nid]?.name ?? '分支'),
+              body: '它继承这条线在分叉点之前的历史（暗色只读，父线文件一个字节不动）。在分叉点之前新建事件 = 回到过去改写；改继承来的节点会先复制成这一线自己的一份。',
+              actions: [{ text: '知道了', onClick: () => {} }],
+            });
+          } },
           { label: '删除这条时间线…', onClick: () => deleteTimelineFlow(store, id) },
         ]);
       });

@@ -111,8 +111,10 @@ function mdToNode(text) {
   }
   /* 因果线：causes 存目标节点 id 数组（Obsidian 行内数组格式 [id1, id2]） */
   if (fm.causes !== undefined) { const c = parseProp(fm.causes); node.causes = Array.isArray(c) ? c.map(String) : []; }
+  /* COW 副本的来源（只出现在"从父线继承后改过"的节点上） */
+  if (fm.origin !== undefined && fm.origin !== '') node.origin = String(parseProp(fm.origin));
   /* 自定义笔记属性：frontmatter 里非固定 key 的任意键值 → properties（Obsidian 加的能读回） */
-  const FIXED = ['id', 'title', 'year', 'precision', 'type', 'kind', 'causes'];
+  const FIXED = ['id', 'title', 'year', 'precision', 'type', 'kind', 'causes', 'origin'];
   const props = {};
   Object.entries(fm).forEach(([k, v]) => { if (FIXED.includes(k) || mdDoc.PRESERVE_KEYS.has(k)) return; if (v !== undefined && v !== null) props[k] = parseProp(v); });
   if (Object.keys(props).length) node.properties = props;

@@ -3,7 +3,7 @@
  */
 import type { Store } from '../store/store';
 import { currentWorld } from '../store/store';
-import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras } from '../store/actions';
+import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras, forkTimeline } from '../store/actions';
 import { uid } from '../store/ids';
 import type { Timeline, TimelineNode, Storyline, Loop, Era } from '../store/types';
 import { renderNodeForm } from './node-form';
@@ -850,6 +850,8 @@ export function mountTimeline(
       return;
     }
     const nodes = tl.nodes;
+    /* 有继承历史时**不显示"还没有内容"那张卡**：它会把下面的继承节点全挡住 */
+    const inheritedCount = inheritedNodes().length;
     const lineHtml = '<div class="tl-line"></div><svg class="tl-leaders"></svg>';   /* 时间线 + 引线层（引线在节点之前 ⇒ 压在下面） */
     /* ── 结构没变就**不重建 DOM**（第一百二十四轮）─────────────────────────────
        用户 2026-10-25：「部分节点名在拖动指针时会闪烁」。
@@ -867,7 +869,7 @@ export function mountTimeline(
       }
     } else {
       nodeSig = sig;
-      track.innerHTML = lineHtml + (nodes.length ? '' : emptyCanvasHtml('empty-timeline')) + nodes.map((n) => nodeHtml(n, timeToX(nodeEpoch(n)), n.id === selectedId)).join('');
+      track.innerHTML = lineHtml + (nodes.length || inheritedCount ? '' : emptyCanvasHtml('empty-timeline')) + nodes.map((n) => nodeHtml(n, timeToX(nodeEpoch(n)), n.id === selectedId)).join('');
       nodeEls.clear();
       for (const el of Array.from(track.querySelectorAll<HTMLElement>('.tl__n'))) {
         if (el.dataset.id) nodeEls.set(el.dataset.id, el);
@@ -877,6 +879,7 @@ export function mountTimeline(
     layoutNodeLabels();
     renderScale();
     renderEras();          /* 纪元色带与标尺同频：平移/缩放每帧跟着走 */
+    renderInherited();     /* 分支继承：父线历史画在节点层之下（只读） */
     updateCursor();
     /* 0 → 1：把视图居中到那唯一一个节点（见 lastNodeCount 的注释）。
        只在"从没有节点变成有节点"这一下做，之后加节点不改视图 —— 否则每建一个就跳一次画布。 */
@@ -1995,6 +1998,73 @@ export function mountTimeline(
     });
   }
 
+  /* ══════════ 分支继承（第一百六十六轮 · P3）══════════
+   *  子线（`Timeline.fork`）在分叉点**之前**显示父线的历史，但只是**引用**：
+   *  父线的 .md 一个字节不动，子线也不写它 —— 这就是设计稿 §9 的"过去的不要动"。
+   *  真要改某一条，走 `inheritNode`（节点级 COW：复制成子线自己的一份、新 id + origin）。
+   *
+   *  渲染上**单独一层**（`#lk-inherited`，在节点层之下、pointer-events:none）：
+   *  继承节点不参与选中/拖动/因果线，也不进 `renderBase` 的签名与 fit —— 它们不是"这条线的数据"。
+   *  自愈：子线已经 COW 出副本（`origin === 父节点 id`）的位置，不再画继承版。
+   */
+  function parentTimeline(tl: Timeline | undefined): Timeline | undefined {
+    const fork = tl?.fork;
+    if (!fork || fork.inherit === false) return undefined;
+    const ws = currentWorld(store);
+    const byId = ws.timelines?.[fork.tlId];
+    if (byId && byId !== tl) return byId;
+    const byName = Object.values(ws.timelines ?? {}).find((t) => t !== tl && String(t.name ?? '') === String(fork.tlName ?? ''));
+    return byName;
+  }
+  /** 继承来的节点（按 fork 点截断；已被 COW 复制过的位置让位给副本） */
+  function inheritedNodes(): TimelineNode[] {
+    const child = timeline();
+    const parent = parentTimeline(child);
+    if (!child || !parent) return [];
+    const ownOrigins = new Set((child.nodes ?? []).map((n) => n.origin).filter(Boolean) as string[]);
+    const ownIds = new Set((child.nodes ?? []).map((n) => n.id));
+    const forkNode = child.fork?.nodeId ? (parent.nodes ?? []).find((n) => n.id === child.fork!.nodeId) : undefined;
+    const cutoff = forkNode ? nodeEpoch(forkNode) : Number.POSITIVE_INFINITY;
+    return (parent.nodes ?? []).filter((n) => !ownIds.has(n.id) && !ownOrigins.has(n.id) && nodeEpoch(n) <= cutoff);
+  }
+  function renderInherited(): void {
+    let layer = wrap.querySelector('#lk-inherited') as HTMLElement | null;
+    const items = inheritedNodes();
+    const parent = parentTimeline(timeline());
+    if (!items.length || !parent) { layer?.remove(); return; }
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = 'lk-inherited';
+      layer.className = 'tl-inherited';
+      wrap.appendChild(layer);
+    }
+    let html = items.map((n) => {
+      const x = timeToX(nodeEpoch(n));
+      const yearTxt = `${bigYear(n.year ?? 0)} 年`;
+      return `<div class="tl__n is-inherited" style="left:${x}px;" title="继承自「${escapeHtml(parent.name)}」· ${escapeHtml(n.title)}（只读）">
+        <div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}<span class="tl__year">${escapeHtml(yearTxt)}</span></div>
+      </div>`;
+    }).join('');
+    /* 分叉点：一条竖虚线 + 小旗（"从这里长出新分支"） */
+    const forkNode = timeline()?.fork?.nodeId ? (parent.nodes ?? []).find((n) => n.id === timeline()!.fork!.nodeId) : undefined;
+    if (forkNode) {
+      const fx = timeToX(nodeEpoch(forkNode));
+      html += `<div class="tl-fork-flag" style="left:${fx}px;" title="分叉点：${escapeHtml(forkNode.title)}"><span>⤶ 分叉</span></div>`;
+    }
+    layer.innerHTML = html;
+    /* 子线还没有自己的节点时，把视图对到继承来的历史（否则一片空白，用户以为没继承） */
+    if (!(timeline()?.nodes ?? []).some(() => true)) {
+      const es = items.map((n) => nodeEpoch(n));
+      const lo = Math.min(...es), hi = Math.max(...es);
+      if (Number.isFinite(lo) && Number.isFinite(hi) && view.panX === 0) {
+        const span = Math.max(1, (hi - lo) / SEC_PER_YEAR);
+        targetView.spacing = Math.min(40, Math.max(0.05, (wrap.clientWidth - 120) / span));
+        targetView.panX = 40 - (lo / SEC_PER_YEAR) * targetView.spacing;
+        kickEase();
+      }
+    }
+  }
+
   /* ══════════ 纪元色带（第一百六十二轮 · P0「超长时间尺度」）══════════
    *  用户要的是：百万年 / 多纪元的世界观能看出"这是第几纪元"，而不用自己数个位数。
    *  做法：时间线 `eras`（只存在 JSON 里，见 `Timeline.eras`）→ 标尺下沿一条 9px 的色带，
@@ -2320,8 +2390,9 @@ export function mountTimeline(
     /* 顶部标尺是按**时间**画刻度的，而这里的 x 是序列序 → 刻度与节点对不上；
        标尺正是这个模式要排除的「时间干扰」，清空（切回线性时 baseRender 会重画）。 */
     clearScale();
-    /* 非线性模式：x 是序列序、不是时间 ⇒ 纪元色带不画（切回线性时 baseRender 会重画） */
+    /* 非线性模式：x 是序列序、不是时间 ⇒ 纪元色带与继承层都不画（切回线性时 baseRender 会重画） */
     wrap.querySelector('#lk-era-band')?.remove();
+    wrap.querySelector('#lk-inherited')?.remove();
     /* 非线性那套 DOM 不能给线性视图复用：清签名，切回线性时强制重建 */
     nodeSig = '';
     nodeEls.clear();
@@ -2383,6 +2454,15 @@ export function mountTimeline(
             const tl = timeline();
             const n = tl?.nodes.find((x) => x.id === nodeId);
             if (n && onSelect) onSelect(n);
+          }],
+          /* 分支（P3）：以这个事件为分叉点 —— 子线继承它**之前**的历史，之后各走各的 */
+          ['从这里分叉…', () => {
+            const tid = activeTimelineId();
+            if (!tid || !nodeId) return;
+            const nid = forkTimeline(store, tid, nodeId);
+            if (!nid) return;
+            store.setActiveTimeline(nid);
+            render();
           }],
           ['复制节点', () => {
             const tid = activeTimelineId();
