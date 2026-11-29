@@ -27,6 +27,7 @@ import { escapeHtml } from './html';
 import { enter } from './motion';
 import { fieldRow } from './fields';
 import { requestEyedrop } from './eyedrop';
+import { openNodePick, describeCause } from './node-pick';
 
 /** 公历平均年宽（365.25 天）。与 `src/ui/timeline.ts:100` 的坐标轴口径一致：
  *  坐标轴是公历 epoch 秒，只有「epoch 秒 → 年」的粗估才用它。 */
@@ -234,11 +235,14 @@ export function renderNodeForm(store: Store, host: HTMLElement, tlId: string, tl
     box.appendChild(head);
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;';
-    const nodes = store.data.worldsets[store.activeWorld]?.timelines[tlId]?.nodes ?? [];
     for (const cid of causes) {
+      /* 本线/跨线/断链三种（与节点面板同一套判断，见 node-pick.describeCause） */
+      const d = describeCause(store, tlId, cid);
       const chip = document.createElement('span');
+      chip.className = 'ed-cause' + (d.kind === 'missing' ? ' is-dangling' : d.kind === 'cross' ? ' is-cross' : '');
+      chip.title = d.title;
       chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px 8px;font-size:var(--text-xs);color:var(--fg);';
-      chip.innerHTML = `<span style="color:var(--accent-ink);">◈</span>${escapeHtml(nodes.find((n) => n.id === cid)?.title ?? cid)}`;
+      chip.innerHTML = `<span style="color:var(--accent-ink);">${d.kind === 'missing' ? '?' : d.kind === 'cross' ? '⇢' : '◈'}</span>${escapeHtml(d.label)}`;
       const del = document.createElement('button');
       del.type = 'button';
       del.textContent = '×';
@@ -266,6 +270,21 @@ export function renderNodeForm(store: Store, host: HTMLElement, tlId: string, tl
       });
     });
     row.appendChild(add);
+    /* 跨世界/跨时间线的目标不在画布上，吸管点不到 —— 按名字挑（P2） */
+    const cross = document.createElement('button');
+    cross.type = 'button';
+    cross.id = 'nf-causes-cross';
+    cross.textContent = '跨线选…';
+    cross.title = '从其他世界/时间线里挑一个事件（跨世界因果）';
+    cross.style.cssText = add.style.cssText;
+    cross.addEventListener('click', () => {
+      openNodePick(store, cross, {
+        excludeTlId: tlId,
+        excludeIds: new Set(causes),
+        onPick: (id) => { if (!causes.includes(id)) causes.push(id); renderCauses(); },
+      });
+    });
+    row.appendChild(cross);
     box.appendChild(row);
   }
 

@@ -2773,3 +2773,7 @@ select.lk-tbx { padding: 0 6px; }
   stroke-dasharray: 5 4;
   opacity: 0.8;
 }
+
+/* 因果 chip 的三种状态（节点面板 / 创建面板共用）：跨线 = 绿边 + ⇢；断链 = 虚线 + 灰 */
+.ed-cause.is-cross { border-color: var(--accent-ink) !important; }
+.ed-cause.is-dangling { border-style: dashed !important; color: var(--fg-2) !important; opacity: .8; }

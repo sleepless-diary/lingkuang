@@ -1,11 +1,11 @@
 ﻿/** 节点详情面板（TS 版）——分区就地编辑：点哪块编辑哪块，点区域外 blur 自动保存 */
 import type { Store } from '../store/store';
-import { currentWorld } from '../store/store';
 import type { TimelineNode, TimePrecision, FormatField } from '../store/types';
 import { PRECISION_ORDER, PRECISION_LABELS } from '../store/types';
 import { parseTimeText } from './node-form';
 import { requestEyedrop } from './eyedrop';
 import { escapeHtml } from './html';
+import { openNodePick, describeCause } from './node-pick';
 import { isImeEnter } from './keys';
 import { removeNode } from '../store/actions';
 import { confirmDialog } from './confirm';
@@ -262,16 +262,20 @@ export function renderNodeDetail(
 
   /* 因果区：本事件由哪些节点导致（可删/添加），画线数据存在 node.causes（目标节点 id） */
   function renderCauses(box: HTMLElement) {
-    const tl = tlId ? currentWorld(store).timelines[tlId] : undefined;
-    const all: TimelineNode[] = (tl?.nodes ?? []) as TimelineNode[];
-    const nameOf = (id: string) => all.find((x: TimelineNode) => x.id === id)?.title ?? id;
+    /* 因果 chip 分三种：本线（普通）/ 跨线（世界·时间线不在这条线上）/ 断链（全库都找不到）。
+       断链**不删** id：用户可能只是暂时删了目标，删掉 id 等于替他把数据改了（设计稿 §11）。 */
+    const causeChip = (id: string): string => {
+      const d = describeCause(store, tlId ?? undefined, id);
+      const cls = d.kind === 'missing' ? ' is-dangling' : d.kind === 'cross' ? ' is-cross' : '';
+      const mark = d.kind === 'missing' ? '?' : d.kind === 'cross' ? '⇢' : '◈';
+      return `<span class="ed-cause${cls}" title="${escapeHtml(d.title)}" style="display:inline-flex;align-items:center;gap:4px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px 8px;font-size:var(--text-xs);color:var(--fg);">
+          <span style="color:var(--accent-ink);">${mark}</span>${escapeHtml(d.label)}
+          <button data-cid="${escapeHtml(id)}" style="border:none;background:none;color:var(--fg-2);cursor:pointer;font-size:12px;line-height:1;">×</button>
+        </span>`;
+    };
     box.innerHTML = `<div style="font-size:11px;font-weight:600;color:var(--fg-2);">因果</div>` +
       `<div style="display:flex;flex-wrap:wrap;gap:4px;">` +
-      ((latest().causes ?? []).map((id) =>
-        `<span style="display:inline-flex;align-items:center;gap:4px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px 8px;font-size:var(--text-xs);color:var(--fg);">
-          <span style="color:var(--accent-ink);">◈</span>${escapeHtml(nameOf(id))}
-          <button data-cid="${escapeHtml(id)}" style="border:none;background:none;color:var(--fg-2);cursor:pointer;font-size:12px;line-height:1;">×</button>
-        </span>`).join('')
+      ((latest().causes ?? []).map(causeChip).join('')
       ) +
       `<button id="d-causes-add" style="border:1px dashed var(--border-strong);background:none;color:var(--fg-2);border-radius:var(--radius-sm);padding:2px 8px;font-size:var(--text-xs);cursor:pointer;">+ 添加导致</button>` +
       /* 跨世界/跨时间线的因果目标不在这条线上，吸管点不到它 ⇒ 给一个按名字挑的入口（P2） */
@@ -285,44 +289,13 @@ export function renderNodeDetail(
       });
     });
     box.querySelector('#d-causes-cross')?.addEventListener('click', (ev) => {
-      const anchor = ev.currentTarget as HTMLElement;
-      /* 候选：**其他时间线**（含其他世界）的所有节点；当前这条线的不列（那些用吸管/＋添加导致） */
-      const cur = new Set((tl?.nodes ?? []).map((n) => n.id));
-      const items: { label: string; id: string }[] = [];
-      for (const [wname, ws] of Object.entries(store.data.worldsets)) {
-        for (const [tid, t] of Object.entries(ws.timelines ?? {})) {
-          if (wname === currentWorld(store).name && tid === tlId) continue;
-          for (const n of t.nodes ?? []) {
-            if (cur.has(n.id)) continue;
-            items.push({ label: `${wname} · ${t.name} · ${n.title}（${n.year}）`, id: n.id });
-          }
-        }
-      }
-      items.sort((a, b) => a.label.localeCompare(b.label, 'zh'));
-      const MAX = 60;
-      const shown = items.slice(0, MAX);
-      const menu = document.createElement('div');
-      menu.className = 'lk-lane-menu';
-      menu.innerHTML = shown.length
-        ? shown.map((it, i) => `<button class="lk-lane-menu__item" data-i="${i}">${escapeHtml(it.label)}</button>`).join('')
-          + (items.length > MAX ? `<div class="lk-lane-menu__empty">只列出前 ${MAX} 条（共 ${items.length} 条）</div>` : '')
-        : '<div class="lk-lane-menu__empty">其他时间线里还没有事件</div>';
-      document.body.appendChild(menu);
-      const r = anchor.getBoundingClientRect();
-      menu.style.left = `${Math.round(r.left)}px`;
-      menu.style.top = `${Math.round(r.bottom + 4)}px`;
-      const close = (): void => { menu.remove(); document.removeEventListener('mousedown', onDoc, true); };
-      const onDoc = (m: MouseEvent): void => { if (!menu.contains(m.target as Node)) close(); };
-      document.addEventListener('mousedown', onDoc, true);
-      menu.querySelectorAll<HTMLElement>('.lk-lane-menu__item').forEach((b) => {
-        b.addEventListener('click', () => {
-          const it = shown[Number(b.dataset.i)];
-          if (it) {
-            patch((n) => { n.causes = [...new Set([...(n.causes ?? []), it.id])]; });
-            renderView();
-          }
-          close();
-        });
+      openNodePick(store, ev.currentTarget as HTMLElement, {
+        excludeTlId: tlId ?? undefined,
+        excludeIds: new Set(latest().causes ?? []),
+        onPick: (id) => {
+          patch((n) => { n.causes = [...new Set([...(n.causes ?? []), id])]; });
+          renderView();
+        },
       });
     });
     box.querySelector('#d-causes-add')?.addEventListener('click', () => {

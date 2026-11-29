@@ -173,6 +173,25 @@ async function main() {
   check('★4 md 里仍然只有 id（没有写世界名/时间线名，跨世界靠全库解析）',
     /^causes:\s*\[n5000000000002\]/m.test(md), md.split('\n').slice(0, 8));
 
+  /* ── ★6 创建节点面板也能挑跨世界因果（与节点面板同一套 node-pick）── */
+  await ev(`document.getElementById('lk-node-new')?.click(); true`);
+  const formOpen = await waitFor(async () => (await ev(`!!document.getElementById('nf-causes-cross')`)) === true);
+  await ev(`(() => { const t = document.getElementById('nf-title'); t.value = '新事件跨线'; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await ev(`document.getElementById('nf-causes-cross')?.click(); true`);
+  await sleep(250);
+  const crossChip = await ev(`(() => {
+    const b = [...document.querySelectorAll('.lk-lane-menu__item')].find((x) => x.textContent.includes('收到沦陷消息'));
+    b?.click(); return true;
+  })()`);
+  await sleep(200);
+  const chipIsCross = await ev(`!!document.querySelector('#nf-causes .ed-cause.is-cross')`);
+  await ev(`document.getElementById('nf-ok')?.click(); true`);
+  const newFile = path.join(VAULT, '星海', '文明年表', '事件', '新事件跨线.md');
+  const wroteCross = await waitFor(() => { try { return /^causes:\s*\[n5000000000002\]/m.test(fs.readFileSync(newFile, 'utf8')); } catch { return false; } }, 8000);
+  check('★6 创建节点面板：跨线选… → chip 标记为跨线 → 建出来带着跨世界 causes',
+    formOpen === true && crossChip === true && chipIsCross === true && wroteCross === true,
+    { formOpen, crossChip, chipIsCross, wroteCross });
+
   const errs = await ev(`window.__errs ?? []`);
   check('★5 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);
 
