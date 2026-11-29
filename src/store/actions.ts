@@ -3,7 +3,7 @@ import type { Store } from './store';
 import { currentWorld } from './store';
 import { uid } from './ids';
 import { ensureEntityTypes } from './entities';
-import type { Timeline, TimelineNode, Entity, Worldset, WorldData, PropValue } from './types';
+import type { Timeline, TimelineNode, Entity, Worldset, WorldData, PropValue, Era } from './types';
 
 export function addTimeline(store: Store, name: string): string {
   const id = uid('tl');
@@ -555,4 +555,13 @@ export function undoWithVault(store: Store): void {
 /** 重做（并把 vault 文件同步到重做后的状态，见上） */
 export function redoWithVault(store: Store): void {
   syncVaultAfterHistory(store, () => store.redo());
+}
+
+/** 整条时间线的纪元列表（色带）。只影响显示，不碰任何节点时间 —— 所以不需要 undo 之外的处理。 */
+export function setEras(store: Store, tlId: string, eras: Era[]): void {
+  store.update((d) => {
+    const tl = d.worldsets[store.activeWorld]?.timelines[tlId];
+    if (!tl) return;
+    tl.eras = eras;
+  });
 }

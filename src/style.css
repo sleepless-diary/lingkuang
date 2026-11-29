@@ -681,6 +681,58 @@ body.lk-split-drag, body.lk-split-drag * { cursor: row-resize !important; }
   color: var(--fg-2);
   white-space: nowrap;
 }
+/* ── 纪元色带（第一百六十二轮）：标尺下沿一条 9px 的带子，每段一个低饱和底色 + 名字 ──
+   位置在标尺的 34px 里（top:25px），所以不占画布高度；颜色三种轮转，全部用现有 token 的 rgba
+   （和循环带同一套做法：不引新色值）。pointer-events 只给色块本身（要 title 提示），
+   其余一律穿透，免得挡住底下节点的点击。 */
+.tl-eras {
+  position: absolute;
+  left: 0; right: 0;
+  top: 34px;          /* 紧贴标尺下沿、在节点带的最上面（节点在 50% 处，不会打架） */
+  height: 10px;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+.tl-era__seg {
+  position: absolute;
+  top: 0;
+  height: 10px;
+  border-radius: 2px;
+  pointer-events: auto;
+  overflow: hidden;
+}
+.tl-era__seg:nth-child(3n + 1) { background: rgba(158, 194, 98, 0.22); border-top: 1px solid rgba(158, 194, 98, 0.55); }
+.tl-era__seg:nth-child(3n + 2) { background: rgba(126, 150, 190, 0.22); border-top: 1px solid rgba(126, 150, 190, 0.55); }
+.tl-era__seg:nth-child(3n)     { background: rgba(190, 156, 126, 0.22); border-top: 1px solid rgba(190, 156, 126, 0.55); }
+.tl-era__name {
+  position: absolute;
+  left: 6px; top: 0;
+  font-size: 9px;
+  line-height: 10px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+/* 纪元面板（右侧工具宿主） */
+.lk-era-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
+.lk-era-panel__title { font-size: 15px; font-weight: 600; color: var(--fg); }
+.lk-era-panel__hint { font-size: var(--text-xs); color: var(--fg-2); line-height: 1.5; }
+.lk-era-panel__list { display: flex; flex-direction: column; gap: 6px; }
+.lk-era-row { display: flex; align-items: center; gap: 5px; }
+.lk-era-in {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  padding: 4px 6px;
+  outline: none;
+}
+.lk-era-in:focus { border-color: var(--accent); }
+.lk-era-num { flex: 0 0 62px; font-family: var(--font-mono); font-size: 11px; }
+.lk-era-dash { color: var(--fg-2); font-size: 11px; }
 /* 幽灵节点（循环重复段，半透明，居中于线） */
 .tl__ghost {
   position: absolute;

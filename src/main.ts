@@ -211,6 +211,8 @@ function vaultToWorldData(
         storylines: Array.isArray(prev?.storylines) ? prev.storylines : [],
         /* 自定义历法只存在 JSON 里，丢了就等于世界观的时间体系被重置 */
         ...(prev?.calendar ? { calendar: prev.calendar } : {}),
+        /* 纪元（时间轴下方的色带）同理：只存在 JSON 里，回扫一次就丢的话等于用户白标了一遍 */
+        ...(Array.isArray(prev?.eras) && prev.eras.length ? { eras: prev.eras } : {}),
       };
     }
     /* **空时间线必须保留**：vault 里「一条时间线 = 一个目录」，而还没放节点的时间线**没有目录**

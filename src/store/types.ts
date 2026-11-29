@@ -65,6 +65,16 @@ export interface Loop {
   color?: string;
 }
 
+/** 纪元（超长时间尺度的一层：第一纪元 / 第二纪元…）。
+ *  ⚠️ 只影响**显示**（时间轴下方的色带、将来的"纪元内年"读法）；节点里存的 `year` 永远是绝对年，
+ *  所以增删纪元、改纪元起点，**不会改写任何节点的时间**（这条是 `docs/SCALE-DESIGN.md` §4 的纪律）。 */
+export interface Era {
+  id: string;
+  name: string;
+  start: number;      // 起始年（含）
+  end?: number;       // 结束年（含）；空 = 一直到无穷
+}
+
 export interface Timeline {
   id: string;
   name: string;
@@ -72,6 +82,7 @@ export interface Timeline {
   nodes: TimelineNode[];
   loops: Loop[];
   storylines: Storyline[];
+  eras?: Era[];       // 纪元色带（可选；空 = 不画）
   calendar?: import('../../src/calendar').Calendar;   // 该线历法；空则默认 360 天制（兼容现有数据）
 }
 

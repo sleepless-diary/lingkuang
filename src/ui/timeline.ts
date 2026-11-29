@@ -3,9 +3,9 @@
  */
 import type { Store } from '../store/store';
 import { currentWorld } from '../store/store';
-import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld } from '../store/actions';
+import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras } from '../store/actions';
 import { uid } from '../store/ids';
-import type { Timeline, TimelineNode, Storyline, Loop } from '../store/types';
+import type { Timeline, TimelineNode, Storyline, Loop, Era } from '../store/types';
 import { renderNodeForm } from './node-form';
 import { isEyedropActive, pick } from './eyedrop';
 import { escapeHtml } from './html';
@@ -874,6 +874,7 @@ export function mountTimeline(
     }
     layoutNodeLabels();
     renderScale();
+    renderEras();          /* 纪元色带与标尺同频：平移/缩放每帧跟着走 */
     updateCursor();
     /* 0 → 1：把视图居中到那唯一一个节点（见 lastNodeCount 的注释）。
        只在"从没有节点变成有节点"这一下做，之后加节点不改视图 —— 否则每建一个就跳一次画布。 */
@@ -1910,6 +1911,97 @@ export function mountTimeline(
     });
   }
 
+  /* ══════════ 纪元色带（第一百六十二轮 · P0「超长时间尺度」）══════════
+   *  用户要的是：百万年 / 多纪元的世界观能看出"这是第几纪元"，而不用自己数个位数。
+   *  做法：时间线 `eras`（只存在 JSON 里，见 `Timeline.eras`）→ 标尺下沿一条 9px 的色带，
+   *  每段一个低饱和底色 + 名字；**只影响显示**，节点 year 仍是绝对年（增删纪元不改写任何时间）。
+   *  ⚠️ 色带的 x 用 `timeToX(yearEpoch(...))`，和节点/标尺同一套坐标 ⇒ 平移缩放自动跟随；
+   *  它在 `render()` 里每帧重画（和标尺同频），非线性模式不画（那里的 x 是序列序、不是时间）。 */
+  function erasOf(): Era[] {
+    const tl = timeline();
+    return (tl && Array.isArray(tl.eras) ? tl.eras : []) as Era[];
+  }
+  function renderEras(): void {
+    let band = wrap.querySelector('#lk-era-band') as HTMLElement | null;
+    const eras = erasOf();
+    if (!eras.length) { band?.remove(); return; }
+    if (!band) {
+      band = document.createElement('div');
+      band.id = 'lk-era-band';
+      band.className = 'tl-eras';
+      wrap.appendChild(band);
+    }
+    const W = wrap.clientWidth;
+    const sorted = eras.slice().sort((a, b) => a.start - b.start);
+    let html = '';
+    for (const e of sorted) {
+      const x0 = timeToX(yearEpoch(e.start));
+      const x1 = e.end === undefined || e.end === null ? W + 4000 : timeToX(yearEpoch(e.end + 1));
+      const w = Math.max(2, x1 - x0);
+      /* 不做水平裁剪：纪元最多几条，留着由容器 overflow:hidden 裁；删掉的话"面板一开画布变窄、
+         后面那条纪元就凭空消失"，看着像数据丢了 */
+      const name = w >= 72 ? `<span class="tl-era__name">${escapeHtml(e.name)}</span>` : '';
+      const range = e.end === undefined || e.end === null ? `${bigYear(e.start)} 起` : `${bigYear(e.start)}–${bigYear(e.end)}`;
+      html += `<div class="tl-era__seg" style="left:${x0}px;width:${w}px;" title="${escapeHtml(e.name)}（${range}）">${name}</div>`;
+    }
+    band.innerHTML = html;
+  }
+  /** 纪元面板（右侧工具宿主）：改名 / 改起止 / 删 / 加。改动即落 store（自动落盘），不写 vault。 */
+  function renderEraPanel(): void {
+    const tl = timeline();
+    const tid = activeTimelineId();
+    const toolHost = document.getElementById('lk-tool-host');
+    if (!toolHost || !tl || !tid) return;
+    const eras = erasOf();
+    const row = (e: Era, i: number): string => `
+      <div class="lk-era-row" data-i="${i}">
+        <input class="lk-era-in" data-k="name" value="${escapeHtml(e.name)}" placeholder="纪元名" />
+        <input class="lk-era-in lk-era-num" data-k="start" type="number" value="${e.start}" title="起始年（含）" />
+        <span class="lk-era-dash">–</span>
+        <input class="lk-era-in lk-era-num" data-k="end" type="number" value="${e.end ?? ''}" placeholder="到" title="结束年（含），留空 = 直到无穷" />
+        <button class="lk-tab-act" data-era-del="${i}" title="删除这个纪元">×</button>
+      </div>`;
+    toolHost.innerHTML = `
+      <div class="lk-era-panel">
+        <div class="lk-era-panel__title">纪元</div>
+        <div class="lk-era-panel__hint">时间轴下方的色带。只影响显示 —— 事件里存的年份仍是绝对年，改纪元不会改写它。</div>
+        <div class="lk-era-panel__list">${eras.map(row).join('')}</div>
+        <button class="lk-tab-act is-text" id="ep-add">＋ 纪元</button>
+      </div>`;
+    const commit = (next: Era[]): void => { setEras(store, tid, next); renderEras(); };
+    toolHost.querySelectorAll<HTMLElement>('.lk-era-row').forEach((el) => {
+      const i = Number(el.dataset.i);
+      el.querySelectorAll<HTMLInputElement>('.lk-era-in').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const next = erasOf().map((e) => ({ ...e }));
+          const cur = next[i];
+          if (!cur) return;
+          const k = inp.dataset.k;
+          if (k === 'name') cur.name = inp.value.trim() || `第 ${i + 1} 纪元`;
+          else {
+            const v = inp.value.trim() === '' ? undefined : Number(inp.value);
+            if (k === 'start') { if (v !== undefined && Number.isFinite(v)) cur.start = v; }
+            else if (v === undefined || !Number.isFinite(v)) delete cur.end;
+            else cur.end = v;
+          }
+          commit(next);
+        });
+      });
+      el.querySelector<HTMLElement>('[data-era-del]')?.addEventListener('click', () => {
+        commit(erasOf().filter((_, j) => j !== i));
+        renderEraPanel();
+      });
+    });
+    toolHost.querySelector('#ep-add')?.addEventListener('click', () => {
+      const cur = erasOf();
+      const last = cur.slice().sort((a, b) => a.start - b.start).pop();
+      const start = last ? (last.end ?? last.start + 500) + 1 : 0;
+      const next: Era[] = [...cur, { id: uid('era'), name: `第 ${cur.length + 1} 纪元`, start }];
+      commit(next);
+      renderEraPanel();
+    });
+  }
+
   /* ══════════ 循环系统（循环框 + 幽灵节点 + 面板）══════════ */
   let loopPanelId: string | null = null;    // 当前打开面板的循环
   let nonlinearMode = false;                // 非线性（序列均匀横排）
@@ -2048,6 +2140,7 @@ export function mountTimeline(
     ext.id = 'lk-extras';
     ext.style.cssText = 'display:flex;gap:4px;align-items:center;flex-shrink:0;';    ext.innerHTML = `
       <button class="lk-tab-act is-text" id="lk-loop-new" title="新建循环（选起终节点）">＋循环</button>
+      <button class="lk-tab-act is-text" id="lk-era-edit" title="纪元：在时间轴下方标色带（超长时间尺度）">纪元</button>
       <button class="lk-tab-act is-text${nonlinearMode ? ' is-active' : ''}" id="lk-nonlinear" title="非线性：按序列顺序均匀排列">非线性</button>`;
 
     /* 把它搬进面板头最左的状态区（顺序：非线性 | 全览下拉）。 */
@@ -2059,6 +2152,7 @@ export function mountTimeline(
     const tools = TL_HEAD.querySelector('#lk-tools');
     if (tools) tools.appendChild(ext); else TL_HEAD.insertBefore(ext, TL_HEAD.querySelector('#lk-node-new') ?? TL_HEAD.lastChild);
     syncLoopBtn();
+    ext.querySelector('#lk-era-edit')?.addEventListener('click', () => { renderEraPanel(); });
     ext.querySelector('#lk-loop-new')?.addEventListener('click', () => {
       const tl = timeline();
       if (!tl) return;
@@ -2142,6 +2236,8 @@ export function mountTimeline(
     /* 顶部标尺是按**时间**画刻度的，而这里的 x 是序列序 → 刻度与节点对不上；
        标尺正是这个模式要排除的「时间干扰」，清空（切回线性时 baseRender 会重画）。 */
     clearScale();
+    /* 非线性模式：x 是序列序、不是时间 ⇒ 纪元色带不画（切回线性时 baseRender 会重画） */
+    wrap.querySelector('#lk-era-band')?.remove();
     /* 非线性那套 DOM 不能给线性视图复用：清签名，切回线性时强制重建 */
     nodeSig = '';
     nodeEls.clear();
@@ -2284,4 +2380,5 @@ export function mountTimeline(
     render();
   }).observe(wrap);
 }
+
 
