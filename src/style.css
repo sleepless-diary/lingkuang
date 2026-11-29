@@ -2606,3 +2606,96 @@ select.lk-tbx { padding: 0 6px; }
   font-family: var(--font-mono);
   word-break: break-all;
 }
+
+/* ══════════ 并列视图（时间并置，第一百六十四轮）══════════
+   四条泳道上下排、共用同一套 x（同一 epoch 秒）。左列 120px 是名字/世界/历法，
+   右边是各自的标尺（20px）+ 节点带。分隔只用 1px 细线，不用底色块 ——
+   底色块会和「剧情线色带」「纪元色带」撞语义。 */
+.lk-parallel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+}
+.lk-parallel__empty {
+  padding: 24px;
+  font-size: var(--text-sm);
+  color: var(--fg-2);
+}
+.lk-lane {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-soft);
+  min-height: 96px;
+  flex: 0 0 auto;
+}
+.lk-lane:last-child { border-bottom: none; }
+.lk-lane__head {
+  flex: 0 0 120px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 8px 10px;
+  border-right: 1px solid var(--border-soft);
+  background: var(--surface);
+  overflow: hidden;
+}
+.lk-lane__name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lk-lane__meta {
+  font-size: 10px;
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lk-lane__body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  cursor: grab;
+}
+.lk-lane__scale {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 20px;
+  border-bottom: 1px solid var(--border-soft);
+  overflow: hidden;
+  pointer-events: none;
+}
+.lk-tick {
+  position: absolute;
+  top: 0;
+  height: 20px;
+  width: 0;
+  border-left: 1px solid var(--border-strong);
+  opacity: 0.55;
+}
+.lk-tick > span {
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.lk-lane__track {
+  position: absolute;
+  top: 20px; left: 0; right: 0; bottom: 0;
+  overflow: hidden;
+}
+/* 节点沿用单轨沙盘的 .tl__n 外观（同一套视觉语言），但泳道矮，只保留圆点 + 名字 */
+.lk-lane__track .tl__n { top: 50%; }

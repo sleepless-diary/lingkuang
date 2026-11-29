@@ -4,6 +4,7 @@ import { listTools, openTool, disposeCurrentTool } from '../tools/registry';
 import type { Tool } from '../tools/registry';
 import { registerAllTools } from '../tools/register';
 import { mountTimeline } from './timeline';
+import { mountParallel } from './parallel';
 import { renderNodeDetail } from './detail';
 import { escapeHtml } from './html';
 import { addTimeline, addWorld, removeTimeline, removeWorld, undoWithVault, redoWithVault, renameWorld, renameTimeline } from '../store/actions';
@@ -65,6 +66,20 @@ export function renderShell(store: Store, host: HTMLElement): void {
       /* 删除/改时间后刷新时间线（store 已变，subscribe 自动 render） */
     });
   });
+  /* ── 并列视图（时间并置，第一百六十四轮）——
+     单独一个容器叠在 .tl-wrap 上面，开关只切 display（DOM 都留着，来回切不丢视图状态）。
+     渲染逻辑在 src/ui/parallel.ts，**不碰 timeline.ts 的标尺**（那套有私有账本）。 */
+  const parHost = document.createElement('div');
+  parHost.id = 'lk-parallel';
+  timelineBody.appendChild(parHost);
+  const parallel = mountParallel(store, parHost);
+  const tlWrap = timelineBody.querySelector<HTMLElement>('.tl-wrap');
+  document.getElementById('lk-parallel')?.addEventListener('click', () => {
+    const now = parallel.toggle();
+    if (tlWrap) tlWrap.style.display = now ? 'none' : '';
+    document.getElementById('lk-parallel')?.classList.toggle('is-active', now);
+  });
+
   /* 地图 pane 实装 */
   const mapBody = document.getElementById('lk-pane-map')?.querySelector('.lk-pane-body') as HTMLElement;
   if (mapBody) {
@@ -75,6 +90,7 @@ export function renderShell(store: Store, host: HTMLElement): void {
   store.subscribe(() => {
     renderWorldTabs(store);
     renderTimelineTabs(store);
+    if (parallel.isOn()) parallel.render();
   });
   /* 首次挂载的入场：等一帧，让页签真的有了盒子（`cascadeIn` 按 `getClientRects()` 排延迟） */
   requestAnimationFrame(() => playEntryMotion());
@@ -418,7 +434,7 @@ function renderTimelineTabs(store: Store): void {
        ⚠️ `#lk-state` 以前只被 timeline.ts **查询**、从没人创建（死分支：非线性永远留在
        #lk-tools 里，和「＋循环」挤在一起）。这里把它建出来，那条搬移逻辑才真的生效。 */
     head.innerHTML =
-      `<button class="lk-tab-act" id="lk-undo" title="撤销 (Ctrl+Z)">↶</button><button class="lk-tab-act" id="lk-redo" title="重做 (Ctrl+Y)">↷</button><span class="lk-tl-sep"></span><span id="lk-state" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span><span class="lk-tl-sep"></span><span class="lk-bar-label">时间线</span><span class="lk-tl-tabs"></span><span class="lk-tl-sep"></span><button class="lk-tab-act is-text" id="lk-node-new" title="新建节点">＋节点</button><span id="lk-tools" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span>`;
+      `<button class="lk-tab-act" id="lk-undo" title="撤销 (Ctrl+Z)">↶</button><button class="lk-tab-act" id="lk-redo" title="重做 (Ctrl+Y)">↷</button><span class="lk-tl-sep"></span><span id="lk-state" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span><span class="lk-tl-sep"></span><span class="lk-bar-label">时间线</span><span class="lk-tl-tabs"></span><span class="lk-tl-sep"></span><button class="lk-tab-act is-text" id="lk-node-new" title="新建节点">＋节点</button><button class="lk-tab-act is-text" id="lk-parallel" title="并列：把多条时间线上下摊开（时间并置）">并列</button><span id="lk-tools" style="display:flex;gap:4px;align-items:center;flex-shrink:0;"></span>`;
     tabs = head.querySelector('.lk-tl-tabs') as HTMLElement;
     undoBtn = head.querySelector('#lk-undo');
     redoBtn = head.querySelector('#lk-redo');
