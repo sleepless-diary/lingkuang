@@ -3,7 +3,7 @@
  */
 import type { Store } from '../store/store';
 import { currentWorld } from '../store/store';
-import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras, forkTimeline } from '../store/actions';
+import { getTimeline, setTimeCursor, saveNodeDoc, addLoop, setLoopCount, removeLoop, copyNode, removeNode, addTimeline, addSampleWorld, setEras, forkTimeline, inheritNode } from '../store/actions';
 import { uid } from '../store/ids';
 import type { Timeline, TimelineNode, Storyline, Loop, Era } from '../store/types';
 import { renderNodeForm } from './node-form';
@@ -2027,11 +2027,48 @@ export function mountTimeline(
     const cutoff = forkNode ? nodeEpoch(forkNode) : Number.POSITIVE_INFINITY;
     return (parent.nodes ?? []).filter((n) => !ownIds.has(n.id) && !ownOrigins.has(n.id) && nodeEpoch(n) <= cutoff);
   }
+  /** 继承节点的小菜单：这是**唯一的写入口** —— 点"改为本线版本"才做节点级 COW。
+   *  为什么不是"点一下就自动复制"：复制会多出一个文件，误点一下也得多清理一次；
+   *  为什么不是直接编辑：那会改到父线（"过去的不要动"）。 */
+  function openInheritMenu(anchor: HTMLElement, parentId: string): void {
+    const tid = activeTimelineId();
+    const child = timeline();
+    const parent = parentTimeline(child);
+    if (!tid || !parent) return;
+    const pn = (parent.nodes ?? []).find((n) => n.id === parentId);
+    const menu = document.createElement('div');
+    menu.className = 'lk-lane-menu';
+    menu.innerHTML = `<div class="lk-lane-menu__empty">「${escapeHtml(pn?.title ?? '')}」继承自「${escapeHtml(parent.name)}」· 只读</div>
+      <button class="lk-lane-menu__item" data-act="own" title="复制成这条线自己的一份（新 id + origin 指回原件），父线文件不动">改为本线版本（复制一份再改）</button>`;
+    document.body.appendChild(menu);
+    const r = anchor.getBoundingClientRect();
+    menu.style.left = `${Math.round(r.left)}px`;
+    menu.style.top = `${Math.round(r.bottom + 4)}px`;
+    const onDoc = (m: MouseEvent): void => { if (!menu.contains(m.target as Node)) close(); };
+    const close = (): void => { menu.remove(); document.removeEventListener('mousedown', onDoc, true); };
+    document.addEventListener('mousedown', onDoc, true);
+    menu.querySelector('[data-act="own"]')?.addEventListener('click', () => {
+      close();
+      const nid = inheritNode(store, tid, parentId);
+      if (nid) render();
+    });
+  }
+
   function renderInherited(): void {
     let layer = wrap.querySelector('#lk-inherited') as HTMLElement | null;
+    const tlNow = timeline();
     const items = inheritedNodes();
-    const parent = parentTimeline(timeline());
-    if (!items.length || !parent) { layer?.remove(); return; }
+    const parent = parentTimeline(tlNow);
+    const forkNode0 = tlNow?.fork?.nodeId ? (parent?.nodes ?? []).find((n) => n.id === tlNow.fork!.nodeId) : undefined;
+    const forkEp0 = forkNode0 ? nodeEpoch(forkNode0) : Number.NEGATIVE_INFINITY;
+    const rewrites0 = (tlNow?.nodes ?? []).filter((n) => nodeEpoch(n) < forkEp0);
+    /* 没有继承节点、也没有改写段 ⇒ 这层不用存在（注意：**改写段**是独立的，不能跟着继承节点一起早退） */
+    if (!parent || (!items.length && !rewrites0.length)) {
+      layer?.remove();
+      wrap.querySelector('#lk-rewrite')?.remove();
+      wrap.querySelector('.tl-rewrite')?.remove();
+      return;
+    }
     if (!layer) {
       layer = document.createElement('div');
       layer.id = 'lk-inherited';
@@ -2041,15 +2078,60 @@ export function mountTimeline(
     let html = items.map((n) => {
       const x = timeToX(nodeEpoch(n));
       const yearTxt = `${bigYear(n.year ?? 0)} 年`;
-      return `<div class="tl__n is-inherited" style="left:${x}px;" title="继承自「${escapeHtml(parent.name)}」· ${escapeHtml(n.title)}（只读）">
+      return `<div class="tl__n is-inherited" data-parent-id="${escapeHtml(n.id)}" style="left:${x}px;" title="继承自「${escapeHtml(parent.name)}」· ${escapeHtml(n.title)}（只读；要改会先复制一份到本线）">
         <div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}<span class="tl__year">${escapeHtml(yearTxt)}</span></div>
       </div>`;
     }).join('');
     /* 分叉点：一条竖虚线 + 小旗（"从这里长出新分支"） */
-    const forkNode = timeline()?.fork?.nodeId ? (parent.nodes ?? []).find((n) => n.id === timeline()!.fork!.nodeId) : undefined;
+    const forkNode = forkNode0;
     if (forkNode) {
       const fx = timeToX(nodeEpoch(forkNode));
       html += `<div class="tl-fork-flag" style="left:${fx}px;" title="分叉点：${escapeHtml(forkNode.title)}"><span>⤶ 分叉</span></div>`;
+    }
+    if (layer.dataset.wired !== '1') {
+      layer.dataset.wired = '1';
+      layer.addEventListener('click', (ev) => {
+        const el = (ev.target as HTMLElement).closest('.tl__n') as HTMLElement | null;
+        const pid = el?.dataset.parentId;
+        if (!pid) return;
+        ev.stopPropagation();
+        openInheritMenu(el!, pid);
+      });
+    }
+    /* ── 改写段 + 回边（P3）：子线在**分叉点之前**写了自己的事件 = 回到过去改写 ──
+       画法：一段淡色带（最早改写点 → 分叉点）+ 一条从分叉点往左的虚线弧（箭头指向最早那个改写点）。
+       父线不受影响；被改写那段里的继承节点仍然在下面画着（淡的），这就是"原本长这样"。 */
+    const forkEp = forkEp0;
+    const rewrites = rewrites0;
+    const arcHost = wrap.querySelector('#lk-rewrite') as HTMLElement | null;
+    if (rewrites.length && forkNode) {
+      const rs = rewrites.map((n) => nodeEpoch(n));
+      const lo = Math.min(...rs);
+      const x0 = timeToX(lo), xf = timeToX(forkEp);
+      /* 色带放在 wrap 上（与继承层同级）：继承节点可能已经全被 COW 掉，但改写段仍然要画 */
+      const band = document.createElement('div');
+      band.className = 'tl-rewrite';
+      band.style.left = `${Math.min(x0, xf)}px`;
+      band.style.width = `${Math.max(2, Math.abs(xf - x0))}px`;
+      band.title = `改写段：从「${rewrites[0].title}」起，到分叉点为止（父线不受影响）`;
+      const old = wrap.querySelector('.tl-rewrite');
+      if (old) old.remove();
+      wrap.appendChild(band);
+      /* 弧：从分叉点左侧往回画，落在最早那个改写节点上方 */
+      let svg = arcHost as unknown as SVGSVGElement | null;
+      if (!svg) {
+        svg = document.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+        svg.id = 'lk-rewrite';
+        svg.setAttribute('class', 'tl-rewrite-arc');
+        wrap.appendChild(svg);
+      }
+      const topY = 46, midY = 20;
+      const d = `M ${xf} ${topY} C ${xf - 30} ${midY}, ${x0 + 30} ${midY}, ${x0} ${topY}`;
+      svg.innerHTML = `<defs><marker id="lk-rew-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0.5 L6,3.5 L0,6.5 z" fill="var(--accent-ink)"/></marker></defs>
+        <path d="${d}" fill="none" stroke="var(--accent-ink)" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#lk-rew-arrow)"><title>回到过去：从分叉点回溯到「${escapeHtml(rewrites[0].title)}」</title></path>`;
+    } else {
+      arcHost?.remove();
+      wrap.querySelector('.tl-rewrite')?.remove();
     }
     layer.innerHTML = html;
     /* 子线还没有自己的节点时，把视图对到继承来的历史（否则一片空白，用户以为没继承） */
@@ -2393,6 +2475,7 @@ export function mountTimeline(
     /* 非线性模式：x 是序列序、不是时间 ⇒ 纪元色带与继承层都不画（切回线性时 baseRender 会重画） */
     wrap.querySelector('#lk-era-band')?.remove();
     wrap.querySelector('#lk-inherited')?.remove();
+    wrap.querySelector('#lk-rewrite')?.remove();
     /* 非线性那套 DOM 不能给线性视图复用：清签名，切回线性时强制重建 */
     nodeSig = '';
     nodeEls.clear();

@@ -1,5 +1,5 @@
 /** 灵框 · 入口（Vite） */
-import createStore, { emptyData } from './store/store';
+import createStore, { emptyData, currentWorld } from './store/store';
 import { renderShell } from './ui/shell';
 import { disposeCurrentTool } from './tools/registry';
 import { undoWithVault, redoWithVault } from './store/actions';
@@ -201,7 +201,12 @@ function vaultToWorldData(
     const order: string[] = [];
     for (const [tlName, nodes] of Object.entries(tls || {})) {
       const id = 'tl-' + tlName;
-      const prev = baseWs?.timelines?.[id];
+      /* ⚠️ 时间线 id 是**按名字派生**的（tl-<名字>），而分叉出来的线在内存里是 uid 型 id
+         （forkTimeline 里 uid('tl')）⇒ 回扫后 id 变了、按 id 找不到 prev，于是 fork/calendar/eras/loops
+         全被当成"新时间线"丢掉（实测：分叉一次、外部改个字，分支就变成独立线、父线历史当场消失）。
+         所以 id 找不到时**再按名字找**：同一份 base 里的那条就是它。 */
+      const prev = baseWs?.timelines?.[id]
+        ?? Object.values(baseWs?.timelines ?? {}).find((t) => String((t as { name?: string })?.name ?? '') === String(tlName));
       timelines[id] = {
         id,
         name: tlName,
@@ -617,6 +622,12 @@ async function main() {
         if (vres && vres.ok && vres.worlds) {
           /* 以当前 store 为 base：外部改 .md 只该覆盖节点，不能顺手清空循环/剧情线/历法 */
           const newData = vaultToWorldData(vres.worlds, vres.entities, store.data);
+        /* 回扫会把时间线 id 按名字重建成 `tl-<名字>` ⇒ 刚分叉出来的线（uid 型 id）在这一刻"消失"，
+           游标就跳到第一条线上（用户只是外部改了个字，视角却被拽回主线）。
+           先记下**名字**，回扫后再按名字找回来。 */
+        const prevWorldTlName = store.activeTimeline
+          ? String(currentWorld(store).timelines?.[store.activeTimeline]?.name ?? '')
+          : '';
           /* 检测外部对节点字段的增删（属性/描述/正文），对比重载前的 store 与扫描结果 */
           const diffs = nodeFieldDiff(store.data, newData);
           suppressWrite = true;
@@ -634,6 +645,11 @@ async function main() {
                的时间线（这个世界连一条时间线都还没有）」，然后**又建了一条同名「主线」**。
                回扫之后立刻把游标落回仍然存在的项上。 */
             store.reseatSelection();
+            if (prevWorldTlName) {
+              const ws = currentWorld(store);
+              const same = Object.values(ws.timelines ?? {}).find((t) => String(t.name ?? '') === prevWorldTlName);
+              if (same && store.activeTimeline !== same.id) store.setActiveTimeline(same.id);
+            }
           } finally {
             /* 必须 finally：store.update 先改数据、后通知，任何订阅者抛异常都会穿出来；
                漏掉这一句 suppressWrite 就永久卡在 true → 此后**整个会话不再自动落盘**（静默丢数据）。 */

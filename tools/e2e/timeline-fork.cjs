@@ -107,7 +107,7 @@ async function main() {
     pointerEvents: (() => { const el = document.querySelector('#lk-inherited .tl__n'); return el ? getComputedStyle(el).pointerEvents : null; })(),
   }))()`);
   check('★2 子线显示父线的历史（只读、虚线圆点），自己没有节点、也不弹"还没有内容"卡片',
-    shape.inherited === 2 && shape.own === 0 && shape.emptyCard === false && shape.pointerEvents === 'none'
+    shape.inherited === 2 && shape.own === 0 && shape.emptyCard === false && shape.pointerEvents === 'auto'
       && shape.inheritedNames.some((n) => n.includes('旧事')) && shape.inheritedNames.some((n) => n.includes('新事')),
     shape);
 
@@ -163,6 +163,68 @@ async function main() {
   check('★6 从某个事件分叉：只继承到那个事件（旧事），并画出分叉小旗',
     opened === true && at.inherited.length === 1 && at.inherited[0].includes('旧事') && at.flag === true && String(at.active).includes('分支'),
     { opened, at });
+
+  /* ── ★7 COW：把继承来的节点"改为本线版本" —— 复制成子线自己的一份，父线不动 ── */
+  const parentBytes = fs.readFileSync(PARENT_FILE, 'utf8');
+  const childFile = path.join(VAULT, '星海', '主线·分支2', '事件', '旧事.md');
+  await ev(`document.querySelector('#lk-inherited .tl__n[data-parent-id="n6000000000001"]')?.click(); true`);
+  await sleep(250);
+  const menuText = await ev(`[...document.querySelectorAll('.lk-lane-menu__item')].map((b) => b.textContent.trim())`);
+  await ev(`(() => { const b = [...document.querySelectorAll('.lk-lane-menu__item')].find((x) => x.textContent.includes('改为本线版本')); b?.click(); return true; })()`);
+  await sleep(800);
+  const cow = await ev(`(() => ({
+    own: document.querySelectorAll('.tl-track .tl__n').length,
+    inherited: document.querySelectorAll('#lk-inherited .tl__n').length,
+    ownId: document.querySelector('.tl-track .tl__n')?.dataset.id ?? '',
+  }))()`);
+  const wroteCopy = await waitFor(() => fs.existsSync(childFile), 8000);
+  const copyMd = wroteCopy ? fs.readFileSync(childFile, 'utf8') : '';
+  check('★7 COW：继承节点「改为本线版本」→ 子线多出自己的一份（新 id），继承层让位',
+    Array.isArray(menuText) && menuText.some((t) => String(t).includes('改为本线版本'))
+      && cow.own === 1 && cow.inherited === 0 && cow.ownId && cow.ownId !== 'n6000000000001',
+    { menuText, cow });
+  check('★7b 副本的 .md 落在**子线**目录、带 origin 指回原件，父线文件依旧逐字节不变',
+    wroteCopy && /^origin:\s*n6000000000001/m.test(copyMd) && fs.readFileSync(PARENT_FILE, 'utf8') === parentBytes,
+    { wroteCopy, hasOrigin: /^origin:\s*n6000000000001/m.test(copyMd) });
+
+  /* ── ★8 回扫之后：origin 要 survive（靠 md 里的 origin 认亲，否则继承版会重新冒出来） ── */
+  if (wroteCopy) {
+    fs.appendFileSync(childFile, '\n<!-- rescan probe -->\n', 'utf8');
+    await sleep(2500);
+    const afterCowScan = await ev(`(() => ({
+      own: document.querySelectorAll('.tl-track .tl__n').length,
+      inherited: document.querySelectorAll('#lk-inherited .tl__n').length,
+    }))()`);
+    check('★8 回扫之后仍然"1 个自有 + 0 个继承"（origin 从 md 读回来了）',
+      afterCowScan.own === 1 && afterCowScan.inherited === 0, afterCowScan);
+  } else {
+    check('★8 回扫之后仍然"1 个自有 + 0 个继承"（origin 从 md 读回来了）  [跳过：副本没写出来]', false, null);
+  }
+
+  /* ── ★9 回到过去：在分叉点**之前**写一个自己的事件 ⇒ 改写段 + 往左的回边 ── */
+  const parentBeforeRewrite = fs.readFileSync(PARENT_FILE, 'utf8');
+  await ev(`document.getElementById('lk-node-new')?.click(); true`);
+  await waitFor(async () => (await ev(`!!document.getElementById('nf-title')`)) === true);
+  await ev(`(() => {
+    const t = document.getElementById('nf-title'); t.value = '回到过去'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    const tm = document.getElementById('nf-time'); tm.value = '-500'; tm.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await ev(`document.getElementById('nf-ok')?.click(); true`);
+  await waitFor(async () => (await ev(`document.querySelectorAll('.tl-track .tl__n').length`)) >= 2, 8000);
+  await sleep(600);
+  const rewrite = await ev(`(() => ({
+    band: !!document.querySelector('.tl-rewrite'),
+    bandWidth: Math.round(parseFloat(document.querySelector('.tl-rewrite')?.style.width || '0')),
+    /* ⚠️ 只挑直接子 path：defs 里那颗箭头 marker 也是个 <path>，选 '#lk-rewrite path' 会抓到它（没有 marker-end） */
+    arc: !!document.querySelector('#lk-rewrite > path'),
+    marker: (() => { const p = document.querySelector('#lk-rewrite > path'); return p ? p.getAttribute('marker-end') : null; })(),
+    own: document.querySelectorAll('.tl-track .tl__n').length,
+  }))()`);
+  check('★9 改写段 + 回边：分叉点之前的事件被画成色带，并有一条从分叉点往左的虚线箭头',
+    rewrite.own === 2 && rewrite.band === true && rewrite.bandWidth > 4 && rewrite.arc === true && String(rewrite.marker).includes('url('),
+    rewrite);
+  check('★9b 回到过去只动子线：父线 .md 依旧逐字节不变', fs.readFileSync(PARENT_FILE, 'utf8') === parentBeforeRewrite, null);
 
   const errs = await ev(`window.__errs ?? []`);
   check('★5 无未捕获异常', Array.isArray(errs) && errs.length === 0, errs);

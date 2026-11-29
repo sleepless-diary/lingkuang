@@ -2806,3 +2806,25 @@ select.lk-tbx { padding: 0 6px; }
   padding: 0 4px;
   border-radius: 2px;
 }
+
+/* 继承节点可点（弹"改为本线版本"小菜单）；hover 给一点反馈，让人知道它不是死的 */
+.tl-inherited .tl__n { pointer-events: auto; cursor: help; }
+.tl-inherited .tl__n:hover { opacity: 0.8; }
+.tl-inherited .tl__n:hover .cap { border-color: var(--accent-ink); }
+
+/* 改写段：子线在分叉点之前写了事件（回到过去改写）时，铺一段淡色带 + 一条往左的虚线回边 */
+.tl-rewrite {
+  position: absolute;
+  top: 0; bottom: 0;
+  border-left: 1px dashed rgba(158, 194, 98, 0.45);
+  border-right: 1px dashed rgba(158, 194, 98, 0.45);
+  background: rgba(158, 194, 98, 0.07);
+  pointer-events: auto;
+}
+.tl-rewrite-arc {
+  position: absolute;
+  left: 0; right: 0; top: 0; bottom: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: visible;
+}
