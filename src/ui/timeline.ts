@@ -2277,12 +2277,19 @@ export function mountTimeline(
     frames.innerHTML = '';
     const tl = timeline();
     if (!tl) return;
+    /* ⭐ 嵌套上限（设计稿 §11）：只展开 2 层。被 2 个及以上循环**严格包含**的那条，
+       只画带子 + 「嵌套」角标，不展开幽灵帧 —— 否则帧数相乘（3×3×3=27 段）把画布糊死。 */
+    const spans = loopsOf().map((L) => ({ L, r: loopRange(L) })).filter((x): x is { L: Loop; r: { lo: number; hi: number; span: number } } => !!x.r);
+    const depthOf = (L: Loop, r: { lo: number; hi: number; span: number }): number =>
+      spans.filter((o) => o.L !== L && o.r.lo <= r.lo && o.r.hi >= r.hi && o.r.span > r.span).length;
+
     loopsOf().forEach((L) => {
       const r = loopRange(L);
       if (!r) return;
-      const n = loopFrames(L);
+      const depth = depthOf(L, r);
+      const n = depth >= 2 ? 1 : loopFrames(L);
       const x0 = timeToX(yearEpoch(r.lo)), x1 = timeToX(yearEpoch(r.hi));
-      const label = L.count === 'inf' ? (L.includesSelf ? '含自身 ⇒ ∞' : '∞') : `${L.count}×`;
+      const label = (L.count === 'inf' ? (L.includesSelf ? '含自身 ⇒ ∞' : '∞') : `${L.count}×`) + (depth >= 2 ? ' · 嵌套' : '');
       frames.innerHTML += `<div class="tl__loop${L.includesSelf ? ' is-self' : ''}" data-loop-id="${escapeHtml(L.id)}" style="left:${x0}px;width:${Math.max(2, x1 - x0)}px;" title="${escapeHtml(L.name)}（${label}）"><span class="tl__loop-badge">${label}</span></div>`;
       /* 幽灵节点：范围内节点复制 n-1 次，偏移 span */
       if (n > 1) {

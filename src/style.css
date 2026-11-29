@@ -2840,3 +2840,19 @@ select.lk-tbx { padding: 0 6px; }
 }
 /* 含自身的循环：闭环虚线（画在循环带上方，不挡节点） */
 .tl-loop-self { z-index: 3; }
+
+/* 并列里的分支泳道：缩进一级 + ├─ 前缀；改写段用与单轨一致的淡带 */
+.lk-lane.is-branch .lk-lane__head { padding-left: 20px; }
+.lk-lane.is-branch { box-shadow: inset 2px 0 0 var(--border-soft); }
+.lk-lane__branch { color: var(--fg-2); font-family: var(--font-mono); font-size: 11px; flex: 0 0 auto; opacity: .8; }
+.lk-lane__rewrite {
+  position: absolute;
+  top: 0; bottom: 0;
+  background: rgba(158, 194, 98, 0.07);
+  border-left: 1px dashed rgba(158, 194, 98, 0.45);
+  border-right: 1px dashed rgba(158, 194, 98, 0.45);
+  pointer-events: auto;
+}
+/* 并列里的继承节点：不挡点击（分支泳道只读展示） */
+.lk-lane__track .tl__n.is-inherited { opacity: .55; }
+.lk-lane__track .tl__n.is-inherited .cap { border-style: dashed; background: transparent; }

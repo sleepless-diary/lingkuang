@@ -137,12 +137,31 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     return { x0: x(Math.min(sy, ey)), x1: x(Math.max(sy, ey)) };
   }
 
+  /** 一条泳道在"分支"语境下要多画的东西：继承来的父线节点 + 改写段（P3 收尾） */
+  function branchInfo(lane: Lane): { parent: Timeline | null; inherited: TimelineNode[]; rewrite: TimelineNode[]; forkEpoch: number } {
+    const parent = parentOf(lane.tl) ?? null;
+    if (!parent) return { parent: null, inherited: [], rewrite: [], forkEpoch: 0 };
+    const cal = calendarOf(lane.tl);
+    const ys = (parent.nodes ?? []).map((n) => n.year ?? 0);
+    const table = ys.length ? buildYearTable(cal, Math.min(...ys) - 50, Math.max(...ys) + 50) : undefined;
+    const forkNode = lane.tl.fork?.nodeId ? (parent.nodes ?? []).find((n) => n.id === lane.tl.fork!.nodeId) : undefined;
+    const forkEpoch = forkNode ? nodeEpoch(cal, forkNode, table) : Number.POSITIVE_INFINITY;
+    const ownOrigins = new Set((lane.tl.nodes ?? []).map((n) => n.origin).filter(Boolean) as string[]);
+    const ownIds = new Set((lane.tl.nodes ?? []).map((n) => n.id));
+    const inherited = (parent.nodes ?? []).filter((n) => !ownIds.has(n.id) && !ownOrigins.has(n.id) && nodeEpoch(cal, n, table) <= forkEpoch);
+    const rewrite = (lane.tl.nodes ?? []).filter((n) => nodeEpoch(cal, n, table) < forkEpoch);
+    return { parent, inherited, rewrite, forkEpoch };
+  }
+
   function laneHtml(lane: Lane): string {
     const cal = calendarOf(lane.tl);
-    return `<div class="lk-lane" data-lane="${escapeHtml(lane.tlId)}" data-world="${escapeHtml(lane.world)}">
+    const bi = branchInfo(lane);
+    const branchCls = bi.parent ? ' is-branch' : '';
+    const prefix = bi.parent ? '<span class="lk-lane__branch" title="分支：继承自「' + escapeHtml(bi.parent.name) + '」">├─</span>' : '';
+    return `<div class="lk-lane${branchCls}" data-lane="${escapeHtml(lane.tlId)}" data-world="${escapeHtml(lane.world)}">
       <div class="lk-lane__head">
         <div class="lk-lane__title">
-          <b class="lk-lane__name" title="${escapeHtml(lane.tl.name)}">${escapeHtml(lane.tl.name)}</b>
+          ${prefix}<b class="lk-lane__name" title="${escapeHtml(lane.tl.name)}">${escapeHtml(lane.tl.name)}</b>
           <button class="lk-lane__x" title="从并置里收掉这条（不删时间线）">×</button>
         </div>
         <span class="lk-lane__meta">${escapeHtml(lane.world)} · ${escapeHtml(cal.name || '默认历法')}</span>
@@ -188,6 +207,15 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
     scale.innerHTML = ticks;
 
     let nodes = '';
+    /* 分支泳道：先铺**继承来的父线历史**（暗色虚线圆点，pointer-events:none 由 CSS 管） */
+    const bi = branchInfo(lane);
+    for (const n of bi.inherited) {
+      const x = (nodeEpoch(cal, n, table) / SEC_PER_YEAR) * view.spacing + view.panX;
+      const yearTxt = `${bigYear(n.year ?? 0)} 年`;
+      nodes += `<div class="tl__n is-inherited" style="left:${x}px;pointer-events:none;" title="继承自「${escapeHtml(bi.parent?.name ?? '')}」· ${escapeHtml(n.title)}（只读）">
+        <div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}<span class="tl__year">${escapeHtml(yearTxt)}</span></div>
+      </div>`;
+    }
     for (const n of lane.tl.nodes ?? []) {
       const e = nodeEpoch(cal, n, table);
       const x = (e / SEC_PER_YEAR) * view.spacing + view.panX;
@@ -198,6 +226,12 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
       nodes += `<div class="tl__n${cls}" data-id="${escapeHtml(n.id)}" style="left:${x}px;" title="${escapeHtml(n.title)} · ${escapeHtml(yearTxt)}">
         <div class="cap"></div><div class="tl__name">${escapeHtml(n.title)}<span class="tl__year">${escapeHtml(yearTxt)}</span></div>
       </div>`;
+    }
+    /* 改写段：自己的事件里比分叉点更早的那些（= 回到过去改写）；色带与单轨沙盘同一套观感 */
+    if (bi.rewrite.length) {
+      const xs = bi.rewrite.map((n) => (nodeEpoch(cal, n, table) / SEC_PER_YEAR) * view.spacing + view.panX);
+      const x0 = Math.min(...xs), xf = (bi.forkEpoch / SEC_PER_YEAR) * view.spacing + view.panX;
+      nodes = `<div class="lk-lane__rewrite" style="left:${Math.min(x0, xf)}px;width:${Math.max(2, Math.abs(xf - x0))}px;" title="改写段：回到过去改写了这一段（父线不受影响）"></div>` + nodes;
     }
     track.innerHTML = nodes;
     /* 父线的循环如果开了 withBranches，子泳道在区间里也画一条淡色带（设计稿 §10.3） */
@@ -333,7 +367,9 @@ export function mountParallel(store: Store, host: HTMLElement): ParallelView {
         const cal = calendarOf(l.tl);
         const ys = l.tl.nodes.map((n) => n.year ?? 0);
         const table = ys.length ? buildYearTable(cal, Math.min(...ys) - 50, Math.max(...ys) + 50) : undefined;
-        return l.tl.nodes.map((n) => nodeEpoch(cal, n, table) / SEC_PER_YEAR);
+        /* 分支泳道还要算上**继承来的**节点：子线可能一个自有节点都没有，只靠继承那段撑画面 */
+        const extra = branchInfo(l).inherited.map((n) => nodeEpoch(cal, n, table) / SEC_PER_YEAR);
+        return [...l.tl.nodes.map((n) => nodeEpoch(cal, n, table) / SEC_PER_YEAR), ...extra];
       });
       if (all.length) {
         const lo = Math.min(...all), hi = Math.max(...all);
