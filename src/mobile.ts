@@ -611,15 +611,24 @@ function listHtml(): string {
   return items.map((it) => (it.dir
     ? folderRow(it.name, it.path, it.meta)
     : `<div class="row" data-id="${escapeHtml(it.e.id)}">
+      ${ICO_FILE}
       <span class="row__name">${escapeHtml(it.e.name)}</span>
       <span class="row__meta">${escapeHtml(entryMeta(it.e))}</span>
     </div>`)).join('');
 }
 
+/* 第一百八十四轮：文件夹和文件用两套图标分清楚 ——
+   文件夹：宽扁 + 左上标签页，**空心**（描边）；
+   文件：竖版，**实心**，里面的横线挖成背景色。
+   这样即便缩到 18px，空心/实心的差别也一眼看得出来。 */
+const ICO_FOLDER = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 7.4A1.8 1.8 0 0 1 4.4 5.6h4.5l1.7 2.2h9A1.8 1.8 0 0 1 21.4 9.6v8.8a1.8 1.8 0 0 1-1.8 1.8H4.4a1.8 1.8 0 0 1-1.8-1.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>`;
+
+const ICO_FILE = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.8" y="2.8" width="12.4" height="18.4" rx="1.7" fill="currentColor"/><g stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"><line x1="8.9" y1="7.8" x2="12.9" y2="7.8"/><line x1="8.9" y1="11.1" x2="15.1" y2="11.1"/><line x1="8.9" y1="14.4" x2="14.5" y2="14.4"/><line x1="8.9" y1="17.7" x2="12.4" y2="17.7"/></g></svg>`;
+
 function folderRow(name: string, path: string, meta: string): string {
   return `
     <div class="folder" data-folder="${escapeHtml(path)}">
-      <span class="folder__ico" aria-hidden="true"></span>
+      ${ICO_FOLDER}
       <span class="folder__name">${escapeHtml(name)}</span>
       ${meta ? `<span class="folder__meta">${escapeHtml(meta)}</span>` : ''}
       <span class="folder__go" aria-hidden="true">›</span>
