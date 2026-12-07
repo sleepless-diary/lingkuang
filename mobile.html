@@ -44,7 +44,11 @@
         --border: #94a0a6; --danger: #8a3f2e;
       }
       * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-      html, body { margin: 0; height: 100%; overflow-x: hidden; max-width: 100vw; }
+      /* body 自己不滚（滚动全部交给内层 .fill / .sheet__body）——
+         否则微信内置浏览器会在右侧画一条页面滚动条，看着像多出来一个东西 */
+      html, body { margin: 0; height: 100%; overflow: hidden; max-width: 100vw; }
+      /* 再顺手把滚动条藏掉：移动端触摸滚动不需要可见条 */
+      ::-webkit-scrollbar { width: 0; height: 0; }
       body {
         background: var(--bg); color: var(--fg);
         transition: background-color .22s ease, color .22s ease;
