@@ -283,7 +283,12 @@
         background: var(--surface-2); border: 1px solid var(--border); color: var(--fg);
       }
       .qchip b { color: var(--muted); font-weight: 400; }
-      .wl { color: var(--accent-ink); border-bottom: 1px dashed currentColor; }      /* 第一百七十八轮：AI 的「改了什么」卡 */
+      .wl { color: var(--accent-ink); border-bottom: 1px dashed currentColor; cursor: pointer; }
+      .wl:active { opacity: .55; }
+      /* 点过的双链：灰掉，返回时一眼看出是从哪条跳过去的 */
+      .wl.is-visited { color: var(--muted); border-bottom-color: transparent; }
+      /* 库里没有这条（多是 [[整理/…/索引]] 这类）：淡色纯文字，不可点、不吵 */
+      .wl.is-dead { color: inherit; border-bottom-color: transparent; opacity: .85; }      /* 第一百七十八轮：AI 的「改了什么」卡 */
       .msg.is-card {
         align-self: stretch; max-width: 100%;
         background: var(--surface); border: 1px solid var(--border); border-radius: 12px;

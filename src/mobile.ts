@@ -229,9 +229,7 @@ function renderShell(): void {
       renderView();
     });
   });
-  (document.getElementById('dback') as HTMLElement).addEventListener('click', () => {
-    (document.getElementById('sheet') as HTMLElement).classList.remove('is-on');
-  });
+  (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => {
     (document.getElementById('chat') as HTMLElement).classList.add('is-on');
     (document.getElementById('say') as HTMLInputElement).focus();
@@ -878,7 +876,30 @@ function renderTimeline(box: HTMLElement): void {
 }
 
 /* ── 阅读 ── */
-function openDoc(e: Entry): void {
+/* ── 文档内的双链跳转（第一百八十九轮）──
+   点正文里的 [[名字]] 直接翻到那条；「返回」按栈一层层退。
+   面包屑不动 —— 它表示的是**列表在哪层**，跟文档之间的跳转是两回事，混一起会乱。
+   退回去时把来源链接标成已访问（.is-visited），一眼看出刚才是从哪条跳过来的。 */
+let docStack: { entry: Entry; link: string }[] = [];
+let curDoc: Entry | null = null;
+const docVisited = new Set<string>();   /* 本会话内点过的链接名 */
+
+/** 在当前世界里按名字找条目（同名取第一条，跟桌面双链的取向一致）。
+ *  双链常带路径（`[[整理/第一世界/角色|角色索引]]`），全名找不到就退一步按最后一段找。 */
+function findByName(name: string): Entry | null {
+  const n = name.trim();
+  if (!n) return null;
+  const w = state?.worlds.find((x) => x.name === codexWorld()) ?? state?.worlds[activeWorld];
+  const list = w?.entries ?? [];
+  const hit = list.find((e) => e.name === n);
+  if (hit) return hit;
+  const seg = n.split('/').pop() || '';
+  if (seg && seg !== n) return list.find((e) => e.name === seg) ?? null;
+  return null;
+}
+
+function showDoc(e: Entry): void {
+  curDoc = e;
   (document.getElementById('dt') as HTMLElement).textContent = e.name;
   (document.getElementById('dm') as HTMLElement).textContent = entryMeta(e);
   const db = document.getElementById('db') as HTMLElement;
@@ -888,11 +909,48 @@ function openDoc(e: Entry): void {
   } else {
     /* 第一百八十六轮：按 Markdown 渲染（原来 textContent 直接倒出来，# / - / ** 全是原文）。
        html:false ⇒ 正文里的 HTML 不会被当标签执行，安全；breaks:true ⇒ 单个换行也当换行，
-       中文笔记大多是「一行一条」，不这样会挤成一坨。 */
+       中文笔记大多是「一行一条」，不这样会挤成一坨。
+       第一百八十九轮：能匹配到条目的双链才做成可点的 <a>，匹配不到的保持淡色纯文字
+       （库里大量 [[整理/…/索引]] 指向没导入的索引文件，全标红会很吵）。 */
     db.innerHTML = md.render(src).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
-      (_m, a, b) => `<span class="wl">${b || a}</span>`);
+      (_m, a: string, b?: string) => {
+        const nm = a.trim();
+        const label = escapeHtml(b || a);
+        if (!findByName(nm)) return `<span class="wl is-dead">${label}</span>`;
+        const cls = 'wl' + (docVisited.has(nm) ? ' is-visited' : '');
+        return `<a class="${cls}" data-nm="${escapeHtml(nm)}">${label}</a>`;
+      });
+    db.querySelectorAll<HTMLElement>('.wl[data-nm]').forEach((a) => {
+      a.addEventListener('click', () => {
+        const nm = a.dataset.nm || '';
+        const target = findByName(nm);
+        if (!target) return;
+        if (curDoc) docStack.push({ entry: curDoc, link: nm });
+        docVisited.add(nm);
+        showDoc(target);
+        (document.querySelector('#sheet .sheet__body') as HTMLElement | null)?.scrollTo(0, 0);
+      });
+    });
   }
   (document.getElementById('sheet') as HTMLElement).classList.add('is-on');
+}
+
+/** 从列表点进来：栈清空 */
+function openDoc(e: Entry): void {
+  docStack = [];
+  showDoc(e);
+}
+
+/** 返回：有栈就退一层，没栈就关掉 */
+function docUp(): void {
+  const prev = docStack.pop();
+  if (prev) {
+    showDoc(prev.entry);
+    (document.querySelector('#sheet .sheet__body') as HTMLElement | null)?.scrollTo(0, 0);
+    return;
+  }
+  curDoc = null;
+  (document.getElementById('sheet') as HTMLElement).classList.remove('is-on');
 }
 
 /* ── 加载 ── */
