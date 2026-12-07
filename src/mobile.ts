@@ -241,6 +241,8 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 /* 守卫用：把解析器挂出来，方便在真浏览器里拿真 vault 跑一遍（`tools/e2e/vault-parse.cjs`）。
    ⚠️ 只在 window 上，不参与任何业务路径。 */
 (window as unknown as { __lkParseVault?: typeof parseVault }).__lkParseVault = parseVault;
+/** 同上，给「AI 回复渲染」的守卫用 */
+(window as unknown as { __lkRenderAi?: (t: string) => string }).__lkRenderAi = (t: string) => renderAi(t);
 
 /* ── 未配对 ── */
 function renderLogin(): void {
@@ -1353,9 +1355,12 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     }
     const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const out = (j.choices?.[0]?.message?.content || '').trim() || '（模型没返回内容）';
-    const html = escapeHtml(out).replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) =>
-      `<span class="wl" data-n="${escapeHtml(name)}">${escapeHtml(name)}</span>`);
-    if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
+    const el = ai || pushMsg('is-ai', '');
+    if (el) {
+      el.classList.add('doc');
+      el.innerHTML = renderAi(out);
+      bindAiLinks(el);
+    }
     msHistPush(sid, 'assistant', out);
   } catch (e) {
     ai?.remove();
@@ -1603,6 +1608,36 @@ function openSessDrawer(): void {
   if (mask) mask.onclick = () => closeSessDrawer();
 }
 
+/** AI 的一段回复 → HTML（第二百零六轮：原来只做了 escape + 双链，`**`/`##`/列表全是原文）。
+ *  先 escape 再交给 markdown：正文里的 HTML 不会被当标签执行；
+ *  渲染完再处理 `[[双链]]`，命中的做可点跳转，不命中的留成淡色文字。 */
+function renderAi(text: string): string {
+  const normalized = String(text || '').replace(/^(#{1,6})([^\s#])/gm, '$1 $2');
+  /* 不要在这里再套 escapeHtml：html:false 的 markdown-it 自己就会把 HTML 标签转义，
+     手动转义反而会把 `>` `&` 变成实体，引用块和表格全废。 */
+  const html = md.render(normalized).replace(/\*\*([^*<>\n]+?)\*\*/g, '<strong>$1</strong>');
+  return html.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => {
+    const nm = a.trim();
+    const label = escapeHtml(b || a);
+    if (!findByName(nm)) return `<span class="wl is-dead">${label}</span>`;
+    return `<a class="wl" data-nm="${escapeHtml(nm)}">${label}</a>`;
+  });
+}
+
+/** 把 AI 气泡里的双链接上点击（回复里也能直接翻过去） */
+function bindAiLinks(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>('.wl[data-nm]').forEach((a) => {
+    if (a.dataset.bound) return;
+    a.dataset.bound = '1';
+    a.addEventListener('click', () => {
+      const target = findByName(a.dataset.nm || '');
+      if (!target) return;
+      closeChat();
+      openDoc(target);
+    });
+  });
+}
+
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
   const box = document.getElementById('msgs');
   if (!box) return;
@@ -1648,8 +1683,13 @@ function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
     return;
   }
   if (ev === 'msg') {
-    const html = escapeHtml(payload.text || '').replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) => `<span class="wl" data-n="${name}">${name}</span>`);
-    if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
+    const html = renderAi(payload.text || '');
+    const el = ai || pushMsg('is-ai', '');
+    if (el) {
+      el.classList.add('doc');       /* 借用正文那套排版（标题/列表/引用/代码） */
+      el.innerHTML = html;
+      bindAiLinks(el);
+    }
     return;
   }
   if (ev === 'changes') { renderChanges(payload); return; }

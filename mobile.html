@@ -278,7 +278,19 @@
       .msg { max-width: 86%; padding: 9px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
       .msg.is-user { align-self: flex-end; background: var(--accent); color: var(--accent-on); }
       /* AI 的回复不要边框：带一圈浅色边会让人误以为是可输入的框（第二百轮） */
-      .msg.is-ai { align-self: flex-start; background: var(--bg); border: none; }
+      .msg.is-ai {
+        align-self: flex-start; background: var(--bg); border: none;
+        /* 已经渲染成 HTML 了，别再按原文保留换行（否则每个块之间多出一大段空隙） */
+        white-space: normal; line-height: 1.65; padding: 10px 12px;
+      }
+      .msg.is-ai .doc, .msg.is-ai.doc { line-height: 1.65; }
+      .msg.is-ai p { margin: .4em 0; }
+      .msg.is-ai ul, .msg.is-ai ol { margin: .35em 0; padding-left: 1.2em; }
+      .msg.is-ai li { margin: .1em 0; }
+      .msg.is-ai h1, .msg.is-ai h2, .msg.is-ai h3 { margin: .6em 0 .3em; font-size: 15.5px; }
+      .msg.is-ai blockquote { margin: .45em 0; }
+      .msg.is-ai > :first-child { margin-top: 0; }
+      .msg.is-ai > :last-child { margin-bottom: 0; }
       .msg.is-note { align-self: flex-start; background: transparent; color: var(--muted); font-size: 12.5px; padding: 2px 4px; }
       .msg.is-err { align-self: flex-start; color: var(--danger); font-size: 13px; }
       .say { display: flex; gap: 8px; padding: 10px 12px calc(10px + var(--safe-b)); border-top: 1px solid var(--border); }
