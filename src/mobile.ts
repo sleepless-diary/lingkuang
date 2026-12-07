@@ -817,6 +817,37 @@ function bindCrumbs(root: HTMLElement): void {
   });
 }
 
+/** 一条搜索结果（第二百一十轮）：上面带路径的文件名，下面一行原文摘要，命中的字反色强调。
+ *  搜索结果全是文件，不用再放文件夹/文件图标 —— 那是给浏览用的。 */
+function hitRow(e: Entry): string {
+  const q = query.trim();
+  const text = String(e.text || '').replace(/\s+/g, ' ');
+  const low = text.toLowerCase();
+  const ql = q.toLowerCase();
+  const i = ql ? low.indexOf(ql) : -1;
+  let snip: string;
+  if (i >= 0) {
+    const start = Math.max(0, i - 16);
+    const end = Math.min(text.length, i + q.length + 34);
+    snip = (start > 0 ? '…' : '')
+      + escapeHtml(text.slice(start, i))
+      + '<mark>' + escapeHtml(text.slice(i, i + q.length)) + '</mark>'
+      + escapeHtml(text.slice(i + q.length, end))
+      + (end < text.length ? '…' : '');
+  } else {
+    snip = escapeHtml(text.slice(0, 56)) || '（这条没有正文）';
+  }
+  /* 路径：搜索是跨世界的，所以世界名也要带上 */
+  const world = (state?.worlds ?? []).find((w) => w.entries.some((x) => x.id === e.id))?.name || '';
+  const dir = dirOf(e);
+  const path = [world, dir].filter(Boolean).join(' / ');
+  return `
+    <div class="hit" data-id="${escapeHtml(e.id)}">
+      <div class="hit__path">${path ? escapeHtml(path) + ' / ' : ''}${escapeHtml(e.name)}</div>
+      <div class="hit__snip">${snip}</div>
+    </div>`;
+}
+
 function listHtml(): string {
   const q = query.trim();
 
@@ -862,7 +893,7 @@ function listHtml(): string {
 
   return upRow + items.map((it) => (it.dir
     ? folderRow(it.name, it.path, it.meta)
-    : `<div class="row" data-id="${escapeHtml(it.e.id)}">
+    : q ? hitRow(it.e) : `<div class="row" data-id="${escapeHtml(it.e.id)}">
       ${ICO_FILE}
       <span class="row__name">${escapeHtml(it.e.name)}</span>
       <span class="row__meta">${escapeHtml(entryMeta(it.e))}</span>
@@ -889,11 +920,15 @@ function folderRow(name: string, path: string, meta: string, kind = ''): string 
 
 function bindRows(root: HTMLElement): void {
   const list = filtered();
+  const open = (id: string | undefined) => {
+    const e = list.find((x) => x.id === id);
+    if (e) openDoc(e);
+  };
   root.querySelectorAll<HTMLElement>('.row').forEach((row) => {
-    row.addEventListener('click', () => {
-      const e = list.find((x) => x.id === row.dataset.id);
-      if (e) openDoc(e);
-    });
+    row.addEventListener('click', () => open(row.dataset.id));
+  });
+  root.querySelectorAll<HTMLElement>('.hit').forEach((hit) => {
+    hit.addEventListener('click', () => open(hit.dataset.id));
   });
   root.querySelectorAll<HTMLElement>('.folder').forEach((f) => {
     f.addEventListener('click', () => {
