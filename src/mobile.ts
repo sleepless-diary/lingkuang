@@ -204,7 +204,7 @@ function renderShell(): void {
       <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
       <div class="say">
-        <input id="say" placeholder="比如：把艾拉的正文补两句" autocomplete="off" />
+        <input id="say" autocomplete="off" />
         <button id="send">发</button>
       </div>
     </div>
