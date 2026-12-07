@@ -108,6 +108,10 @@
       .folder__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
       .folder__meta { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
       .folder__go { flex: 0 0 auto; color: var(--muted); font-size: 17px; line-height: 1; }
+      /* 返回上一级的「…」行：弱化一点，一眼看出是导航不是内容 */
+      .folder--up .folder__name { color: var(--muted); letter-spacing: .16em; }
+      .folder--up .ico { opacity: .6; }
+      .folder--up .folder__go { transform: rotate(180deg); }
 
       .sheet {
         position: fixed; inset: 0; z-index: 20; display: none;

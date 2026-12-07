@@ -599,6 +599,12 @@ function listHtml(): string {
     return `<div class="empty">${q ? '没搜到' : '这里还没有条目'}</div>`;
   }
 
+  /* 第一百八十七轮：列表最上面固定一个「…」返回上一级（只在非根层出现，搜索时不出现）。
+     它是文件夹图标但名字就是三个点，位置固定不参与排序 —— 一眼就是「往上走」。 */
+  const upRow = (!q && folder)
+    ? folderRow('...', folder.split('/').slice(0, -1).join('/'), '', 'up')
+    : '';
+
   /* 文件夹和文件混在一起，按名字统一排（就像打开一个文件夹看到的样子） */
   type Item = { dir: true; name: string; path: string; meta: string } | { dir: false; e: Entry };
   const items: Item[] = [
@@ -616,7 +622,7 @@ function listHtml(): string {
     return an.localeCompare(bn, 'zh');
   });
 
-  return items.map((it) => (it.dir
+  return upRow + items.map((it) => (it.dir
     ? folderRow(it.name, it.path, it.meta)
     : `<div class="row" data-id="${escapeHtml(it.e.id)}">
       ${ICO_FILE}
@@ -633,9 +639,9 @@ const ICO_FOLDER = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><pat
 
 const ICO_FILE = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.8" y="2.8" width="12.4" height="18.4" rx="1.7" fill="currentColor"/><g stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"><line x1="8.9" y1="7.8" x2="12.9" y2="7.8"/><line x1="8.9" y1="11.1" x2="15.1" y2="11.1"/><line x1="8.9" y1="14.4" x2="14.5" y2="14.4"/><line x1="8.9" y1="17.7" x2="12.4" y2="17.7"/></g></svg>`;
 
-function folderRow(name: string, path: string, meta: string): string {
+function folderRow(name: string, path: string, meta: string, kind = ''): string {
   return `
-    <div class="folder" data-folder="${escapeHtml(path)}">
+    <div class="folder${kind ? ' folder--' + kind : ''}" data-folder="${escapeHtml(path)}">
       ${ICO_FOLDER}
       <span class="folder__name">${escapeHtml(name)}</span>
       ${meta ? `<span class="folder__meta">${escapeHtml(meta)}</span>` : ''}
