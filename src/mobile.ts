@@ -13,9 +13,25 @@
  */
 
 import MarkdownIt from 'markdown-it';
+import { parseVault, type LocalFile } from './mobile/vault-parse';
 
 /** 正文渲染器。复用灵框桌面那份依赖（package.json 里已有 markdown-it），不另引库。 */
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+
+/* ── 数据来源（离线版第一块，2026-12-07）──
+   默认还是 http（读桌面那份索引）。带 `?src=local` 或上次选过 → 走本地：
+   用户在浏览器里选一次 vault 文件夹，这边把 md 文本收进来，用 parseVault 现算 State。
+   ⚠️ 只是**先让解析路径能跑通**；真到 Capacitor 里会换成 Filesystem API，
+      拿到的东西还是同一种 {path, text}，上层一行不改。 */
+const SRC_KEY = 'lk-src';
+let localFiles: LocalFile[] | null = null;
+
+function wantLocal(): boolean {
+  try {
+    if (new URLSearchParams(location.search).get('src') === 'local') { localStorage.setItem(SRC_KEY, 'local'); return true; }
+    return localStorage.getItem(SRC_KEY) === 'local';
+  } catch (e) { return false; }
+}
 
 interface Entry {
   id: string;
@@ -58,6 +74,10 @@ function api(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(path, { ...init, headers: { ...(init.headers || {}), 'x-lk-token': t } });
 }
 
+/* 守卫用：把解析器挂出来，方便在真浏览器里拿真 vault 跑一遍（`tools/e2e/vault-parse.cjs`）。
+   ⚠️ 只在 window 上，不参与任何业务路径。 */
+(window as unknown as { __lkParseVault?: typeof parseVault }).__lkParseVault = parseVault;
+
 /* ── 未配对 ── */
 function renderLogin(): void {
   app.innerHTML = `<div class="login">
@@ -66,6 +86,9 @@ function renderLogin(): void {
     <input id="tk" placeholder="配对码" autocapitalize="off" autocomplete="off" />
     <button class="plain" id="go">进去</button>
     <p id="err" style="color:var(--danger)"></p>
+    <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
+    <p>或者不进电脑，直接离线打开一份 vault：</p>
+    <button class="plain" id="offline">选择 vault 文件夹</button>
   </div>`;
   const go = () => {
     const v = (document.getElementById('tk') as HTMLInputElement).value.trim();
@@ -75,6 +98,37 @@ function renderLogin(): void {
   };
   document.getElementById('go')?.addEventListener('click', go);
   document.getElementById('tk')?.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') go(); });
+  document.getElementById('offline')?.addEventListener('click', () => { void pickVault(); });
+}
+
+/* ── 本地 vault（离线模式）── */
+function pickVault(): Promise<void> {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    /* webkitdirectory 是 Chromium 的非标准属性，桌面浏览器能用；
+       进了 Capacitor 之后这一段会换成 Filesystem API 递归读，返回的还是同一种文件列表 */
+    inp.setAttribute('webkitdirectory', '');
+    inp.setAttribute('directory', '');
+    inp.multiple = true;
+    inp.addEventListener('change', async () => {
+      const list = Array.from(inp.files || []);
+      if (!list.length) { resolve(); return; }
+      const files: LocalFile[] = [];
+      for (const f of list) {
+        const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+        /* 去掉用户选的那层文件夹名，只留 vault 内相对路径 */
+        const path = rel.split('/').slice(1).join('/') || f.name;
+        if (!path.toLowerCase().endsWith('.md')) continue;
+        try { files.push({ path, text: await f.text() }); } catch (e) { /* 读不了就跳过 */ }
+      }
+      localFiles = files;
+      try { localStorage.setItem(SRC_KEY, 'local'); } catch (e) { /* 算了 */ }
+      await load(true);
+      resolve();
+    });
+    inp.click();
+  });
 }
 
 /* ── 状态 ── */
@@ -962,6 +1016,21 @@ function docUp(): void {
 /* ── 加载 ── */
 async function load(force = false): Promise<void> {
   if (!force && state) return;
+
+  /* 离线模式：直接用本地那份 md 现算，不发请求 */
+  if (wantLocal()) {
+    if (!localFiles) { renderLogin(); return; }
+    const local = parseVault(localFiles) as unknown as State;
+    state = local;
+    graphCache = null;
+    applyTheme(local.theme);
+    if (!document.getElementById('view')) renderShell();
+    renderWorlds();
+    renderView();
+    paintSessionName();
+    return;
+  }
+
   const res = await api('/api/state');
   if (res.status === 401) { renderLogin(); return; }
   const data = (await res.json()) as State;
