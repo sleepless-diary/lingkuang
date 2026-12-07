@@ -1573,9 +1573,8 @@ function renderSessDrawer(): void {
       const data = await res.json();
       const theirs: MsSession[] = ((data && data.sessions) || []).map((x: any) => ({ id: String(x.id), name: String(x.name), count: Number(x.count) || 0 }));
       if (!theirs.length) return;
-      pane.insertAdjacentHTML('beforeend',
-        '<div class="sess-sep">电脑上的会话（同一局域网 / Tailscale 才看得到）</div>'
-        + theirs.map((x) => row(x, false)).join(''));
+      /* 不插分隔行 —— 每行那个「电脑」标签已经说明来历了（第二百零八轮） */
+      pane.insertAdjacentHTML('beforeend', theirs.map((x) => row(x, false)).join(''));
       bindSessRows(pane);
     } catch (e) { /* 读不到就算了 */ }
   })();
