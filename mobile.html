@@ -124,19 +124,28 @@
         flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 9px;
         background: var(--bg); color: var(--fg); padding: 9px 12px; font: inherit;
       }
-      .fill { flex: 1 1 auto; min-height: 0; overflow-y: auto; position: relative; -webkit-overflow-scrolling: touch; }
+      .fill { flex: 1 1 auto; min-height: 0; overflow-y: auto; position: relative; padding-bottom: 76px; -webkit-overflow-scrolling: touch; }
 
+      /* 底栏 = 一颗浮在底部的胶囊（不占布局高度：内容从它底下滚过去，所以给列表留了 76px 尾巴） */
       .tabs {
-        display: flex; flex: 0 0 auto;
-        border-top: 1px solid var(--border); background: var(--surface);
-        padding-bottom: var(--safe-b);
+        position: fixed; left: 50%; transform: translateX(-50%);
+        bottom: calc(10px + var(--safe-b)); z-index: 25;
+        display: flex; gap: 2px; padding: 4px;
+        border-radius: 999px;
+        background: rgba(228, 225, 217, .86);
+        border: 1px solid var(--border);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, .13);
       }
       .tabs button {
-        flex: 1 1 0; border: none; background: transparent; color: var(--muted);
-        font: inherit; padding: 11px 0 12px; cursor: pointer;
+        border: none; background: transparent; color: var(--muted);
+        font: inherit; font-size: 13px; line-height: 1;
+        padding: 9px 18px; border-radius: 999px; cursor: pointer;
+        transition: background .16s ease, color .16s ease;
       }
-      .tabs button.is-on { color: var(--accent); font-weight: 600; }
-      /* 球要浮在底栏上面，别压住「时间线」那格 */
+      .tabs button.is-on { background: var(--accent); color: #f2f3ec; font-weight: 600; }
+      /* 球浮在胶囊上面，别压住它 */
       .ball { bottom: calc(74px + var(--safe-b)); }
 
       /* 关系图 */
@@ -159,7 +168,7 @@
         color: var(--muted); font: inherit; font-size: 12.5px; padding: 8px 6px; text-align: right;
       }
       .tl__tick.is-on { color: var(--accent); font-weight: 600; }
-      .tl__flow { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 4px 12px 24px; -webkit-overflow-scrolling: touch; }
+      .tl__flow { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 4px 12px 96px; -webkit-overflow-scrolling: touch; }
       .tl__grp { padding-top: 10px; }
       .tl__year {
         font-size: 12.5px; color: var(--muted); font-weight: 500;

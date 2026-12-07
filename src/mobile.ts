@@ -280,9 +280,9 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
     g = ((data && data.graph) || { nodes: [], edges: [] }) as Graph;
     graphCache = { world: w, g };
   }
-  const rect = pane.getBoundingClientRect();
-  const W = Math.max(200, rect.width);
-  const H = Math.max(240, rect.height);
+  /* 画布高度要扣掉 .fill 给胶囊留的 76px 尾巴，否则图会多出一条能滚动的高度 */
+  const W = Math.max(200, pane.clientWidth);
+  const H = Math.max(240, pane.clientHeight - 76);
   layout(g, W, H);
 
   const cv = document.createElement('canvas');
