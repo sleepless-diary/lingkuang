@@ -1251,6 +1251,7 @@ async function load(force = false): Promise<void> {
   renderWorlds();
   renderView();
   paintSessionName();
+  renderMsgs();          /* 刷新后把这段对话画回来 */
 }
 
 /* ── 对话（SSE）── */
@@ -1432,8 +1433,13 @@ async function say(): Promise<void> {
 /** 「改了什么」卡：逐条列出来，底下给一个"撤回这一轮"。
  *  这不是装饰 —— 手机上看不见改动就不敢让它动手，所以这张卡是信任的凭据。 */
 function paintSessionName(): void {
+  /* 手机会话的名字以本地那份为准（刷新后 sessionName 变量是空的，但列表里有） */
+  if (isMsId(sessionId)) {
+    const hit = msList().find((x) => x.id === sessionId);
+    if (hit) sessionName = hit.name;
+  }
   const el = document.getElementById('sname');
-  if (el) el.textContent = sessionName || '主会话';
+  if (el) el.textContent = sessionName || '手机会话';
 }
 
 /* ── 会话抽屉（第二百零二轮）──
@@ -1529,8 +1535,7 @@ function bindSessRows(pane: HTMLElement): void {
       try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
       paintSessionName();
       closeSessDrawer();
-      const msgs = document.getElementById('msgs');
-      if (msgs) msgs.innerHTML = '';    /* 切了会话就清干净，别把上一格的话带过来 */
+      renderMsgs();    /* 切了会话就把那一段画出来（历史各在各的，不会串） */
     });
   });
   pane.querySelectorAll<HTMLElement>('.srow__dots').forEach((b) => {
@@ -1636,6 +1641,21 @@ function bindAiLinks(root: HTMLElement): void {
       openDoc(target);
     });
   });
+}
+
+/** 把当前手机会话的历史画回气泡区（第二百零七轮：刷新后原来是一片空白）。
+ *  只吃 localStorage 里那份，电脑那边的历史不往这边拉 —— 两边本来就是分开的。 */
+function renderMsgs(): void {
+  const box = document.getElementById('msgs');
+  if (!box) return;
+  box.innerHTML = '';
+  const arr = (msHist()[sessionId] || []);
+  for (const m of arr) {
+    if (m.role === 'user') { pushMsg('is-user', m.content); continue; }
+    const el = pushMsg('is-ai', '');
+    if (el) { el.classList.add('doc'); el.innerHTML = renderAi(m.content); bindAiLinks(el); }
+  }
+  box.scrollTop = box.scrollHeight;
 }
 
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
