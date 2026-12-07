@@ -224,6 +224,13 @@
         transition: transform .2s ease, visibility .2s;
       }
       .sdrawer.is-on { transform: translateX(0); visibility: visible; }
+      /* AI 抽屉打开时，左边的主界面压暗当遮罩（点它收起抽屉） —— 第二百零五轮 */
+      .cmask {
+        position: fixed; inset: 0; z-index: 39;
+        background: rgba(0,0,0,.45);
+        opacity: 0; visibility: hidden; transition: opacity .22s ease, visibility .22s;
+      }
+      .cmask.is-on { opacity: 1; visibility: visible; }
       /* 会话抽屉打开时，下面那层 AI 右栏压暗当遮罩（点遮罩就关） */
       .smask {
         position: absolute; inset: 0; z-index: 4;

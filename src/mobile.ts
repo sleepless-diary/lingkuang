@@ -423,6 +423,7 @@ function renderShell(): void {
       <button data-tab="lab">实验室</button>
     </nav>
     <button class="ball" id="ball">AI</button>
+    <div class="cmask" id="cmask"></div>
     <div class="chat" id="chat">
       <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
@@ -463,13 +464,9 @@ function renderShell(): void {
   });
   (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
   (document.getElementById('gear') as HTMLElement).addEventListener('click', () => { openCfg(); });
-  (document.getElementById('ball') as HTMLElement).addEventListener('click', () => {
-    (document.getElementById('chat') as HTMLElement).classList.add('is-on');
-    (document.getElementById('say') as HTMLInputElement).focus();
-  });
-  (document.getElementById('cx') as HTMLElement).addEventListener('click', () => {
-    (document.getElementById('chat') as HTMLElement).classList.remove('is-on');
-  });
+  (document.getElementById('ball') as HTMLElement).addEventListener('click', () => { openChat(); });
+  (document.getElementById('cx') as HTMLElement).addEventListener('click', () => { closeChat(); });
+  (document.getElementById('cmask') as HTMLElement).addEventListener('click', () => { closeChat(); });
   /* 引用按钮已去掉（第一百九十四轮）：发消息时自动带「我在看什么」，不用手动挑 */
   (document.getElementById('sname') as HTMLElement).addEventListener('click', () => { openSessDrawer(); });
   document.getElementById('msgs')?.addEventListener('click', (ev) => {
@@ -1195,6 +1192,18 @@ function docUp(): void {
   }
   curDoc = null;
   (document.getElementById('sheet') as HTMLElement).classList.remove('is-on');
+}
+
+/* ── AI 抽屉开关（第一百九十五／二百零五轮）── */
+function openChat(): void {
+  document.getElementById('chat')?.classList.add('is-on');
+  document.getElementById('cmask')?.classList.add('is-on');
+  (document.getElementById('say') as HTMLInputElement | null)?.focus();
+}
+function closeChat(): void {
+  closeSessDrawer();
+  document.getElementById('chat')?.classList.remove('is-on');
+  document.getElementById('cmask')?.classList.remove('is-on');
 }
 
 /* ── 加载 ── */
