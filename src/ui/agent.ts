@@ -22,7 +22,7 @@ import { liveBubble, liveThink, thinkBlockHtml, type LiveBubble, type LiveThink 
 import { mdToHtml } from './md';
 import { buildContext, getAgentFocus, isAgentFocusLive } from './agent-context';
 import { agentActing, loadActivity, recentActivity } from './agent-activity';
-import { HIST_MAX, adoptSessions, ensureSessionsLoaded, mainSession, persistSessions, pushMsg } from './ai-sessions';
+import { HIST_MAX, adoptSessions, ensureSessionsLoaded, mainSession, persistSessions, pushMsg , listSessions } from './ai-sessions';
 import {
   addMemory, adoptFromDisk, getMemory, memoryPrompt, removeMemory,
   setMemorySink, summarizePrefs, updateMemory,
@@ -111,8 +111,25 @@ let history: ChatMsg[] = [];
  *  `adoptSessions()`（重读磁盘）整体重建 ⇒ 数组换了新对象，缓存的那份就成了"另一个世界"。
  *  2C 实测踩到：AI 页在主会话里写了 2 条（磁盘/界面都 8 条），助手浮层重开却只画得出 6 条
  *  —— 因为浮层手里还攥着重读之前那个数组。 */
+/* 手机（第一百八十轮）：这一问跑在**哪一格会话**上。
+   空 = 主会话（桌面那份历史）；设了 id = 就跑那一格。
+   ⚠️ 只能改这两个口子（hist / pushHistory）——它们是这段代码里**唯一**读写历史的地方，
+   多改一处就会出现"两边的历史互相覆盖"。 */
+let sessionOverride: string | null = null;
+
+/** 手机点「切到某个会话」时调它；传 null = 回主会话 */
+export function setAgentSession(id: string | null): void { sessionOverride = id; }
+
+function targetSession() {
+  if (sessionOverride) {
+    const s = listSessions().find((x) => x.id === sessionOverride);
+    if (s) return s;
+  }
+  return mainSession();
+}
+
 function hist(): ChatMsg[] {
-  const m = mainSession();
+  const m = targetSession();
   if (m && m.history !== history) history = m.history;
   return history;
 }
@@ -294,7 +311,7 @@ let lastActionAt = 0;
 /** 往**主会话**的历史里塞一条并落盘（助手与 AI 页共用这一份历史，所以一律走它）。
  *  ⚠️ 不能直接 `history.push`：只有 `pushMsg` 会裁剪 HIST_MAX、并触发 `ai-sessions` 的落盘。 */
 function pushHistory(m: ChatMsg): void {
-  const s = mainSession();
+  const s = targetSession();
   if (!s) return;
   pushMsg(s.id, m);
   history = s.history;

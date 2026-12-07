@@ -80,6 +80,9 @@ let codexView: 'list' | 'graph' = 'list';
 let graphCache: { world: string; g: Graph } | null = null;
 /** 这一问引用的原文（点「引用」挑一条，原文整段带过去） */
 let quotes: { name: string; text: string }[] = [];
+/** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
+let sessionId = (() => { try { return localStorage.getItem('lk-session') || ''; } catch (e) { return ''; } })();
+let sessionName = sessionId ? '会话' : '主会话';
 
 function escapeHtml(s: string): string {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -123,7 +126,7 @@ function renderShell(): void {
     </nav>
     <button class="ball" id="ball">AI</button>
     <div class="chat" id="chat">
-      <div class="chat__head"><strong>跟灵框说</strong><button class="plain" id="cx">收起</button></div>
+      <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
       <div class="quotes" id="quotes"></div>
       <div class="say">
@@ -160,6 +163,7 @@ function renderShell(): void {
     (document.getElementById('chat') as HTMLElement).classList.remove('is-on');
   });
   (document.getElementById('quote') as HTMLElement).addEventListener('click', () => openQuoter());
+  (document.getElementById('sname') as HTMLElement).addEventListener('click', () => { void openSessions(); });
   document.getElementById('msgs')?.addEventListener('click', (ev) => {
     const w = (ev.target as HTMLElement).closest<HTMLElement>('.wl');
     if (!w) return;
@@ -734,6 +738,7 @@ async function load(force = false): Promise<void> {
   if (!document.getElementById('view')) renderShell();
   renderWorlds();
   renderView();
+  paintSessionName();
 }
 
 /* ── 对话（SSE）── */
@@ -769,7 +774,7 @@ async function say(): Promise<void> {
     const res = await api('/api/say', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, session: sessionId }),
     });
     if (!res.ok || !res.body) { pushMsg('is-err', '连不上：' + res.status); ai?.remove(); return; }
     const reader = res.body.getReader();
@@ -804,6 +809,65 @@ async function say(): Promise<void> {
 
 /** 「改了什么」卡：逐条列出来，底下给一个"撤回这一轮"。
  *  这不是装饰 —— 手机上看不见改动就不敢让它动手，所以这张卡是信任的凭据。 */
+function paintSessionName(): void {
+  const el = document.getElementById('sname');
+  if (el) el.textContent = sessionName || '主会话';
+}
+
+async function openSessions(): Promise<void> {
+  const body = openPanel('会话');
+  const render = (list: { id: string; name: string; count: number }[]): void => {
+    body.innerHTML = `<div class="row" data-new="1"><span class="row__name">＋ 新会话</span><span class="row__meta">空的一格</span></div>`
+      + list.map((x) => `<div class="row" data-id="${escapeHtml(x.id)}">
+          <span class="row__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
+          <span class="row__meta">${x.count} 条</span>
+          <button class="plain" data-rename="${escapeHtml(x.id)}" data-name="${escapeHtml(x.name)}">改名</button>
+        </div>`).join('');
+    body.querySelectorAll<HTMLElement>('[data-id]').forEach((row) => {
+      row.addEventListener('click', (ev) => {
+        if ((ev.target as HTMLElement).closest('[data-rename]')) return;
+        sessionId = row.dataset.id || '';
+        sessionName = row.querySelector('.row__name')?.textContent?.replace(/ ·$/, '') || '会话';
+        try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+        paintSessionName();
+        (row.closest('.panel') as HTMLElement)?.remove();
+      });
+    });
+    body.querySelector('[data-new]')?.addEventListener('click', () => { void createSessionUI(); });
+    body.querySelectorAll<HTMLElement>('[data-rename]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const name = window.prompt('改个名字', b.dataset.name || '');
+        if (!name) return;
+        void renameSessionUI(String(b.dataset.rename), name);
+      });
+    });
+  };
+  const load = async (): Promise<void> => {
+    body.innerHTML = '<div class="empty">正在读……</div>';
+    try {
+      const res = await api('/api/sessions');
+      const data = await res.json();
+      const list = (data && data.sessions) || [];
+      if (!sessionId) sessionName = (list.find((x: any) => x.role === 'main') || {}).name || '主会话';
+      paintSessionName();
+      render(list);
+    } catch (e) { body.innerHTML = '<div class="empty">读不出来</div>'; }
+  };
+  const createSessionUI = async (): Promise<void> => {
+    const name = window.prompt('新会话叫什么', '新会话');
+    if (!name) return;
+    await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'new', name } }) });
+    await load();
+  };
+  const renameSessionUI = async (id2: string, name: string): Promise<void> => {
+    await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id: id2, name } }) });
+    if (id2 === sessionId) { sessionName = name; paintSessionName(); }
+    await load();
+  };
+  await load();
+}
+
 function renderQuotes(): void {
   const box = document.getElementById('quotes');
   if (!box) return;

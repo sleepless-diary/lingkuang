@@ -62,7 +62,7 @@ function readBody(req, limit = 200 * 1024) {
  * @returns {{ server: import('http').Server, close: () => void }}
  */
 function createRemoteServer(opts) {
-  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo } = opts;
+  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo, onSessions } = opts;
 
   const authed = (req, url) => {
     const h = String(req.headers['x-lk-token'] || '');
@@ -121,6 +121,18 @@ function createRemoteServer(opts) {
         return;
       }
 
+      if (url.pathname === '/api/sessions') {
+        let op = null;
+        if (req.method === 'POST') {
+          const raw = await readBody(req);
+          try { op = JSON.parse(raw || '{}').op || null; } catch (e) { op = null; }
+        }
+        const r = onSessions ? await onSessions(op) : { ok: false, error: '没接' };
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(r));
+        return;
+      }
+
       if (url.pathname === '/api/undo' && req.method === 'POST') {
         const raw = await readBody(req);
         let body = {};
@@ -151,7 +163,7 @@ function createRemoteServer(opts) {
           try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch (e) { /* 手机断了就算了 */ }
         };
         emit('start', { at: Date.now() });
-        try { await onSay(text, emit); } catch (e) {
+        try { await onSay(text, emit, String(body.session || '')); } catch (e) {
           emit('error', { message: e && e.message ? e.message : String(e) });
         }
         emit('done', { at: Date.now() });

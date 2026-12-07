@@ -1237,7 +1237,7 @@ function remoteState() {
 }
 
 /** 把手机那一问交给渲染进程，等它把过程与回复 emit 回来（10 分钟兜底，别让手机转圈转到天荒地老） */
-function remoteSay(text, emit) {
+function remoteSay(text, emit, session) {
   const win = mainWin;
   if (!win || win.isDestroyed()) {
     emit('error', { message: '桌面窗口没开着 —— 手机上只能等人回来' });
@@ -1251,7 +1251,7 @@ function remoteSay(text, emit) {
       resolve();
     }, 10 * 60 * 1000);
     remotePending.set(id, { emit, timer, resolve });
-    win.webContents.send('remote:say', { id, text });
+    win.webContents.send('remote:say', { id, text, session });
   });
 }
 
@@ -1266,6 +1266,12 @@ ipcMain.on('remote:event', (e, msg) => {
   }
   const p = msg && remotePending.get(msg.id);
   if (!p) return;   /* 已经超时/关掉了：迟到的事件直接丢 */
+  if (msg.event === 'sessions') {
+    clearTimeout(p.timer);
+    remotePending.delete(msg.id);
+    p.resolve(msg.data || { ok: false });
+    return;
+  }
   if (msg.event === 'done') {
     clearTimeout(p.timer);
     remotePending.delete(msg.id);
@@ -1336,6 +1342,21 @@ function remoteUndo(id) {
   });
 }
 
+/** 会话管理（列表 / 新建 / 改名）：渲染进程拥有会话，这里只转发 */
+function remoteSessions(op) {
+  const win = mainWin;
+  if (!win || win.isDestroyed()) return Promise.resolve({ ok: false, error: '桌面窗口没开着' });
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => {
+      remotePending.delete(id);
+      resolve({ ok: false, error: '桌面没响应' });
+    }, 10000);
+    remotePending.set(id, { emit: () => {}, timer, resolve });
+    win.webContents.send('remote:sessions', { id, op });
+  });
+}
+
 function startRemote() {
   if (remote) return remote;
   const cfg = remoteConfig();
@@ -1350,6 +1371,7 @@ function startRemote() {
     getGraph: (world) => ({ ok: true, graph: indexBuild.graphOf(ensureIndex(false), world) }),
     getExtra: remoteExtra,
     onUndo: remoteUndo,
+    onSessions: remoteSessions,
     onSay: remoteSay,
   });
   return remote;

@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
      `remoteInfo` 用来在桌面显示"手机地址 + 配对码" */
   onRemoteSay: (cb) => { ipcRenderer.on('remote:say', (_e, msg) => cb(msg)); },
   onRemoteUndo: (cb) => { ipcRenderer.on('remote:undo', (_e, msg) => cb(msg)); },
+  onRemoteSessions: (cb) => { ipcRenderer.on('remote:sessions', (_e, msg) => cb(msg)); },
   remoteEmit: (payload) => ipcRenderer.send('remote:event', payload),
   remoteInfo: () => ipcRenderer.invoke('remote:info'),
   setRemoteTheme: (id) => ipcRenderer.send('remote:theme', id),

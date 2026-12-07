@@ -12,14 +12,16 @@
  *  ⚠️ 不做的事：不打开面板、不抢焦点、不改当前选中条目 —— 手机说话不该打断电脑前正在干活的人。
  */
 
-import { ensureAgentStore, isAgentRunning, pushAgentMessage, runTurn, type AgentRunHost } from './agent';
+import { ensureAgentStore, isAgentRunning, pushAgentMessage, runTurn, setAgentSession, type AgentRunHost } from './agent';
+import { listSessions, createSession, renameSession } from './ai-sessions';
 import { diffWorldsets, changeLabel } from './agent-diff';
 import { removeEntity, removeNode } from '../store/actions';
 import type { Store } from '../store/store';
 import type { ChatMsg } from './ai';
 
 interface RemoteApi {
-  onRemoteSay?: (cb: (msg: { id: string; text: string }) => void) => void;
+  onRemoteSessions?: (cb: (msg: { id: string; op?: { kind: string; name?: string; id?: string } }) => void) => void;
+  onRemoteSay?: (cb: (msg: { id: string; text: string; session?: string }) => void) => void;
   onRemoteUndo?: (cb: (msg: { id: string }) => void) => void;
   remoteEmit?: (payload: { id: string; event: string; data?: unknown }) => void;
 }
@@ -33,7 +35,7 @@ export function mountRemoteBridge(store: Store): void {
   if (!api?.onRemoteSay || !api.remoteEmit) return;
   const emit = api.remoteEmit;
 
-  api.onRemoteSay(async ({ id, text }) => {
+  api.onRemoteSay(async ({ id, text, session }) => {
     const say = (event: string, data?: unknown) => emit({ id, event, data });
     if (isAgentRunning()) {
       say('error', { message: '桌面上正好有一轮在跑 —— 等它说完再试' });
@@ -41,6 +43,8 @@ export function mountRemoteBridge(store: Store): void {
       return;
     }
     ensureAgentStore(store);
+    /* 这一问跑在哪一格：手机选了就切过去，没选就回主会话 */
+    try { setAgentSession(session || null); } catch (e) { /* 切不过去就跑主会话 */ }
     let before: unknown = null;
     try { before = JSON.parse(JSON.stringify(store.data.worldsets)); } catch { before = null; }
     const host: AgentRunHost = {
@@ -72,6 +76,23 @@ export function mountRemoteBridge(store: Store): void {
         }
       } catch (e) { /* 清单算不出来不影响这一轮已经干完的活 */ }
       say('done', {});
+    }
+  });
+
+  api.onRemoteSessions?.(({ id, op }) => {
+    const emit2 = (data: unknown) => emit({ id, event: 'sessions', data });
+    try {
+      if (op && op.kind === 'new') {
+        createSession(String(op.name || '新会话'), 'character');
+        emit2({ ok: true, sessions: listSessions().map((x) => ({ id: x.id, name: x.name, count: (x.history || []).length, role: x.role })) });
+        return;
+      }
+      if (op && op.kind === 'rename') {
+        renameSession(String(op.id || ''), String(op.name || '').trim() || '未命名');
+      }
+      emit2({ ok: true, sessions: listSessions().map((x) => ({ id: x.id, name: x.name, count: (x.history || []).length, role: x.role })) });
+    } catch (e) {
+      emit2({ ok: false, error: e instanceof Error ? e.message : String(e), sessions: [] });
     }
   });
 
