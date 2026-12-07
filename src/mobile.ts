@@ -783,11 +783,50 @@ async function say(): Promise<void> {
   }
 }
 
+/** 「改了什么」卡：逐条列出来，底下给一个"撤回这一轮"。
+ *  这不是装饰 —— 手机上看不见改动就不敢让它动手，所以这张卡是信任的凭据。 */
+function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
+  const box = document.getElementById('msgs');
+  if (!box) return;
+  const el = document.createElement('div');
+  el.className = 'msg is-card';
+  const list = (payload.list || []).slice(0, 12);
+  el.innerHTML = `<div class="card__t">改了 ${list.length} 处</div>`
+    + list.map((x) => `<div class="card__row"><span class="dot dot--${escapeHtml(x.action)}"></span>${escapeHtml(x.text)}</div>`).join('')
+    + '<button class="plain card__undo">撤回这一轮</button>';
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+  const btn = el.querySelector('.card__undo') as HTMLButtonElement;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = '撤回中…';
+    try {
+      const res = await api('/api/undo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: payload.id }),
+      });
+      const r = await res.json();
+      if (r && r.ok) {
+        btn.textContent = '已撤回';
+        el.classList.add('is-done');
+      } else {
+        btn.textContent = '撤不回';
+        pushMsg('is-err', (r && r.error) || '撤回失败');
+      }
+    } catch (e) {
+      btn.textContent = '撤不回';
+      pushMsg('is-err', e instanceof Error ? e.message : String(e));
+    }
+  });
+}
+
 function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
   let payload: any = {};
   try { payload = JSON.parse(data || '{}'); } catch (e) { return; }
   if (ev === 'note') { if (payload.text) pushMsg('is-note', payload.text); return; }
   if (ev === 'msg') { if (ai) ai.textContent = payload.text || ''; else pushMsg('is-ai', payload.text || ''); return; }
+  if (ev === 'changes') { renderChanges(payload); return; }
   if (ev === 'error') { ai?.remove(); pushMsg('is-err', payload.message || '出错了'); return; }
   if (ev === 'done') { if (ai && !ai.textContent?.trim()) ai.remove(); }
 }

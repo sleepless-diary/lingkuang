@@ -1204,6 +1204,7 @@ const remoteSrv = require('./remote-server.js');
 let remote = null;
 let remoteTheme = '';            /* 桌面当前主题（渲染进程上报）—— 手机跟着用同一套 */
 const remotePending = new Map();
+const undoPending = new Map();
 
 ipcMain.on('remote:theme', (e, id) => { remoteTheme = String(id || ''); });
 
@@ -1255,6 +1256,14 @@ function remoteSay(text, emit) {
 }
 
 ipcMain.on('remote:event', (e, msg) => {
+  /* 撤回的回执走另一张表（它挂在 /api/undo 那次请求上，不挂在某一问上） */
+  const u = msg && undoPending.get(msg.id);
+  if (u && (msg.event === 'undone' || msg.event === 'undo-fail')) {
+    clearTimeout(u.timer);
+    undoPending.delete(msg.id);
+    u.resolve(msg.event === 'undone' ? { ok: true } : { ok: false, error: (msg.data || {}).message || '撤回失败' });
+    return;
+  }
   const p = msg && remotePending.get(msg.id);
   if (!p) return;   /* 已经超时/关掉了：迟到的事件直接丢 */
   if (msg.event === 'done') {
@@ -1312,6 +1321,21 @@ function remoteExtra(kind, arg) {
   return { ok: false, error: '没有这个接口' };
 }
 
+/** 手机点「撤回这一轮」：交给渲染进程按 diff 反向操作，5 分钟兜底 */
+function remoteUndo(id) {
+  const win = mainWin;
+  if (!win || win.isDestroyed()) return Promise.resolve({ ok: false, error: '桌面窗口没开着' });
+  if (!id) return Promise.resolve({ ok: false, error: '没带 id' });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      undoPending.delete(id);
+      resolve({ ok: false, error: '桌面没响应' });
+    }, 5 * 60 * 1000);
+    undoPending.set(id, { resolve, timer });
+    win.webContents.send('remote:undo', { id });
+  });
+}
+
 function startRemote() {
   if (remote) return remote;
   const cfg = remoteConfig();
@@ -1325,6 +1349,7 @@ function startRemote() {
     getState: remoteState,
     getGraph: (world) => ({ ok: true, graph: indexBuild.graphOf(ensureIndex(false), world) }),
     getExtra: remoteExtra,
+    onUndo: remoteUndo,
     onSay: remoteSay,
   });
   return remote;

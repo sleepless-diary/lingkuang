@@ -206,7 +206,19 @@
         background: var(--surface); border: 1px solid var(--border);
       }
       .tl__card:active { background: var(--surface-2); }
-      .tl__title { font-size: 14.5px; }
+      /* 第一百七十八轮：AI 的「改了什么」卡 */
+      .msg.is-card {
+        align-self: stretch; max-width: 100%;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+        padding: 10px 12px; font-size: 13px;
+      }
+      .card__t { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+      .card__row { display: flex; align-items: baseline; gap: 7px; padding: 3px 0; color: var(--fg); }
+      .dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-top: 6px; }
+      .dot--added { background: var(--accent); }
+      .dot--removed { background: var(--danger); }
+      .card__undo { margin-top: 8px; width: 100%; }
+      .msg.is-card.is-done { opacity: .6; }      .tl__title { font-size: 14.5px; }
       .tl__meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
 
       /* ── 第一百七十七轮：地图 + 实验室 ── */

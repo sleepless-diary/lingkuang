@@ -158,6 +158,42 @@ async function readSse(res) {
     const msg2 = events2.find((e) => e.ev === 'msg');
     const n = Number(String((msg2 && msg2.data.text) || '').replace(/\D+/g, ''));
     check('④ 第二问带着上一轮（同一格会话）', n >= 4, msg2 && msg2.data);
+
+    /* ⑤ 改了什么 + 撤回（第一百七十八轮）：让假模型走一次真实写动作。
+       ⚠️ 测试实例的 settings 是全新的 = 默认「每次确认」⇒ 写动作会变成一张提议卡片、不落盘。
+       先把它改成「直接执行」再刷新一次，否则这条永远测不到真实写入。 */
+    await ev(`(() => {
+      const s = JSON.parse(localStorage.getItem('lingkuang-settings') || '{}');
+      s.agentScope = 'workspace'; s.agentAsk = 'never';
+      localStorage.setItem('lingkuang-settings', JSON.stringify(s));
+      return 'ok';
+    })()`);
+    await ev('location.reload()');
+    await sleep(2500);
+    for (let i = 0; i < 40; i++) { if (await ev('!!document.querySelector(".tabs")')) break; await sleep(250); }
+    await ev('window.__lkAgentMock = JSON.stringify({ tool: "create_entity", args: { name: "手机建的条目", type: "角色" } })');
+    const say3 = await fetch(`http://127.0.0.1:${REMOTE}/api/say`, {
+      method: 'POST',
+      headers: { 'x-lk-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '建一个叫「手机建的条目」的角色' }),
+    });
+    const events3 = await readSse(say3);
+    const card = events3.find((e) => e.ev === 'changes');
+    check('⑤ 回了「改了什么」', !!(card && card.data.list && card.data.list.length >= 1), card && card.data.list);
+    await sleep(1200);   /* 等落盘：写 .md 走的是异步 IPC，SSE 的 done 只代表这一轮跑完了 */
+    const st2 = await (await fetch(`http://127.0.0.1:${REMOTE}/api/state`, { headers: { 'x-lk-token': token } })).json();
+    const w2 = (st2.worlds || []).find((w) => w.name === world.name) || st2.worlds[0];
+    check('⑤ 条目真的建出来了', !!w2 && w2.entries.some((e) => e.name === '手机建的条目'));
+
+    const undo = await (await fetch(`http://127.0.0.1:${REMOTE}/api/undo`, {
+      method: 'POST',
+      headers: { 'x-lk-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: card && card.data.id }),
+    })).json();
+    check('⑤ 撤回成功', !!(undo && undo.ok), undo);
+    const st3 = await (await fetch(`http://127.0.0.1:${REMOTE}/api/state`, { headers: { 'x-lk-token': token } })).json();
+    const w3 = (st3.worlds || []).find((w) => w.name === world.name) || st3.worlds[0];
+    check('⑤ 撤回后条目没了', !!w3 && !w3.entries.some((e) => e.name === '手机建的条目'), w3 && w3.entries.length);
   } finally {
     ws.close();
   }

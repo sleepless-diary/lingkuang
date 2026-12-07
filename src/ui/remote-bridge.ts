@@ -1,25 +1,33 @@
-/** 灵框 · 手机远端桥（渲染进程这一侧，第一百七十四轮，2026-12-07）
+/** 灵框 · 手机远端桥（渲染进程这一侧，第一百七十四／一百七十八轮）
  *
  *  手机在 `/api/say` 里说了一句 → 主进程转成 `remote:say` → **这里** 用桌面那份助手去跑
  *  （`runTurn` + 现成的工具表 + 现成的供应商配置 + 现成的写盘路径），跑的过程再流回手机上。
  *
- *  为什么绕这一圈而不是在服务端重写一套工具：`agent-tools.ts` 里那 20 多个动作全都长在
- *  `store` 上（读设定、查事件、改节点、写文件…），而 `store` 只活在渲染进程里。
- *  另写一套 = 第二套行为，迟早在"手机上删了、桌面却没删"这种地方分叉。
+ *  第一百七十八轮加两件事：
+ *   · **改了什么**：开跑前拍一份 `worldsets` 快照，跑完 diff 出增删改的清单发给手机；
+ *   · **撤回这一轮**：按 diff 反向操作 —— 这一轮新建的走 `removeEntity` / `removeNode`
+ *     （文件一起进回收站，不会下次回扫又冒出来），改过的把旧值填回去。
+ *     这一轮里**有删除**就拒绝撤回：那些文件已经在 `.trash` 里，手机上没有"恢复"这条路。
  *
  *  ⚠️ 不做的事：不打开面板、不抢焦点、不改当前选中条目 —— 手机说话不该打断电脑前正在干活的人。
  */
 
 import { ensureAgentStore, isAgentRunning, pushAgentMessage, runTurn, type AgentRunHost } from './agent';
+import { diffWorldsets, changeLabel } from './agent-diff';
+import { removeEntity, removeNode } from '../store/actions';
 import type { Store } from '../store/store';
 import type { ChatMsg } from './ai';
 
 interface RemoteApi {
   onRemoteSay?: (cb: (msg: { id: string; text: string }) => void) => void;
+  onRemoteUndo?: (cb: (msg: { id: string }) => void) => void;
   remoteEmit?: (payload: { id: string; event: string; data?: unknown }) => void;
 }
 
-/** 挂上桥。`store` 是桌面这份 store（和界面用的是同一个实例）。 */
+/** 最近几轮的"改之前"（手机能点的撤回就这几轮） */
+const SNAP_MAX = 5;
+const snapshots = new Map<string, unknown>();
+
 export function mountRemoteBridge(store: Store): void {
   const api = (window as unknown as { lingkuangAPI?: RemoteApi }).lingkuangAPI;
   if (!api?.onRemoteSay || !api.remoteEmit) return;
@@ -33,6 +41,8 @@ export function mountRemoteBridge(store: Store): void {
       return;
     }
     ensureAgentStore(store);
+    let before: unknown = null;
+    try { before = JSON.parse(JSON.stringify(store.data.worldsets)); } catch { before = null; }
     const host: AgentRunHost = {
       box: null,
       note: (t, isErr) => say('note', { text: t, error: !!isErr }),
@@ -48,7 +58,45 @@ export function mountRemoteBridge(store: Store): void {
     } catch (e) {
       say('error', { message: e instanceof Error ? e.message : String(e) });
     } finally {
+      /* 改了什么：这一轮真动过数据才发 —— 纯聊天不该弹一张空卡 */
+      try {
+        const changes = diffWorldsets(before as never, store.data.worldsets as never);
+        if (changes.length) {
+          snapshots.set(id, before);
+          while (snapshots.size > SNAP_MAX) {
+            const oldest = snapshots.keys().next().value;
+            if (oldest === undefined) break;
+            snapshots.delete(oldest);
+          }
+          say('changes', { id, list: changes.map((c) => ({ text: changeLabel(c), action: c.action })) });
+        }
+      } catch (e) { /* 清单算不出来不影响这一轮已经干完的活 */ }
       say('done', {});
+    }
+  });
+
+  api.onRemoteUndo?.(({ id }) => {
+    const snap = snapshots.get(id);
+    if (!snap) {
+      emit({ id, event: 'undo-fail', data: { message: '这一轮没有可撤回的改动（或者已经太久了）' } });
+      return;
+    }
+    const changes = diffWorldsets(snap as never, store.data.worldsets as never);
+    if (changes.some((c) => c.action === 'removed')) {
+      emit({ id, event: 'undo-fail', data: { message: '这一轮里有删除 —— 文件已经进了回收站，手机上撤不回来；去桌面回收站捞' } });
+      return;
+    }
+    try {
+      for (const c of changes) {
+        if (c.action !== 'added' || !c.id) continue;
+        if (c.kind === 'entity') removeEntity(store, c.id);
+        else if (c.kind === 'node' && c.tlId) removeNode(store, c.tlId, c.id);
+      }
+      store.update((d) => { d.worldsets = JSON.parse(JSON.stringify(snap)); }, { undo: false, keepRedo: true });
+      snapshots.delete(id);
+      emit({ id, event: 'undone', data: {} });
+    } catch (e) {
+      emit({ id, event: 'undo-fail', data: { message: e instanceof Error ? e.message : String(e) } });
     }
   });
 }

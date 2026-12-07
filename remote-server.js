@@ -62,7 +62,7 @@ function readBody(req, limit = 200 * 1024) {
  * @returns {{ server: import('http').Server, close: () => void }}
  */
 function createRemoteServer(opts) {
-  const { root, token, port, getState, getGraph, getExtra, onSay } = opts;
+  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo } = opts;
 
   const authed = (req, url) => {
     const h = String(req.headers['x-lk-token'] || '');
@@ -118,6 +118,16 @@ function createRemoteServer(opts) {
         const graph = getGraph(url.searchParams.get('world') || '');
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
         res.end(JSON.stringify(graph));
+        return;
+      }
+
+      if (url.pathname === '/api/undo' && req.method === 'POST') {
+        const raw = await readBody(req);
+        let body = {};
+        try { body = JSON.parse(raw || '{}'); } catch (e) { body = {}; }
+        const r = onUndo ? await onUndo(String(body.id || '')) : { ok: false, error: '没接' };
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(r));
         return;
       }
 
