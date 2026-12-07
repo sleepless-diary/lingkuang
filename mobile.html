@@ -44,7 +44,7 @@
         --border: #94a0a6; --danger: #8a3f2e;
       }
       * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-      html, body { margin: 0; height: 100%; }
+      html, body { margin: 0; height: 100%; overflow-x: hidden; max-width: 100vw; }
       body {
         background: var(--bg); color: var(--fg);
         transition: background-color .22s ease, color .22s ease;
@@ -54,13 +54,17 @@
       #app { height: 100%; display: flex; flex-direction: column; }
 
       .bar {
-        display: flex; align-items: center; gap: 8px;
+        display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
         padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
         border-bottom: 1px solid var(--border);
         background: var(--surface);
         position: sticky; top: 0; z-index: 5;
+        min-width: 0;
       }
       .bar h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 0 0 auto; letter-spacing: .02em; }
+      /* 顶栏里的按钮不许被搜索框挤出去（微信内置浏览器宽度算得比预期窄，会溢出） */
+      .bar button.plain { flex: 0 0 auto; }
+      .bar .searchbox { flex: 1 1 auto; min-width: 0; width: auto; }
       .bar select {
         flex: 1 1 auto; min-width: 0; background: transparent; color: var(--fg);
         border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font: inherit;
