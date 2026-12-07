@@ -105,10 +105,25 @@ function entryMeta(e: Entry): string {
 function worldEntries(): Entry[] { return state?.worlds[activeWorld]?.entries ?? []; }
 function worldName(): string { return state?.worlds[activeWorld]?.name ?? ''; }
 
+/* ── 设定库的层级（第一百八十三轮：世界 = 面包屑第一级，不再用下拉框）──
+   folder 形如 `第一世界` 或 `第一世界/角色`；'' = 世界列表层（还没进任何一个世界）。 */
+function codexWorld(): string { return folder.split('/')[0] || ''; }
+/** folder 里「世界之后」的那段 */
+function subPath(): string { const p = folder.split('/'); p.shift(); return p.join('/'); }
+function codexEntries(): Entry[] {
+  const n = codexWorld();
+  if (!n) return [];
+  return state?.worlds.find((w) => w.name === n)?.entries ?? [];
+}
+function worldNames(): string[] { return (state?.worlds ?? []).map((w) => w.name); }
+function countWorld(name: string): number {
+  return state?.worlds.find((w) => w.name === name)?.entries.length ?? 0;
+}
+
 /** 条目所在文件夹（相对世界根）。
  *  path 长这样：`<世界>/_设定/<分类>/<文件名>.md` —— 去掉世界名和文件名，
  *  再去掉 `_设定` 这层容器（它只是「设定库」的标记，不是真分类），剩下就是给人看的层级。
- *  例：`维斯莱特/_设定/角色/星言.md` → `角色`；`维斯莱特/主线/事件/x.md` → `主线/事件`。 */
+ *  例：`第一世界/_设定/角色/星言.md` → `角色`；`第一世界/主线/事件/x.md` → `主线/事件`。 */
 function dirOf(e: Entry): string {
   const parts = String(e.path || '').split('/');
   if (parts.length < 2) return '';
@@ -118,40 +133,42 @@ function dirOf(e: Entry): string {
   return parts.join('/');
 }
 
-/** 当前层的直接子文件夹名（去重、按拼音排） */
+/** 当前层的直接子文件夹名（去重；排序交给 listHtml 混排时统一做） */
 function subFolders(): string[] {
-  const pre = folder ? folder + '/' : '';
+  const cur = subPath();
+  const pre = cur ? cur + '/' : '';
   const set = new Set<string>();
-  for (const e of worldEntries()) {
+  for (const e of codexEntries()) {
     const d = dirOf(e);
-    if (d === folder) continue;
-    if (folder && !d.startsWith(pre)) continue;
-    const rest = folder ? d.slice(pre.length) : d;
+    if (d === cur) continue;
+    if (cur && !d.startsWith(pre)) continue;
+    const rest = cur ? d.slice(pre.length) : d;
     if (!rest) continue;
     set.add(rest.split('/')[0]);
   }
-  return [...set].sort((a, b) => a.localeCompare(b, 'zh'));
+  return [...set];
 }
 
 /** 当前层的直接条目 */
 function entriesHere(): Entry[] {
-  return worldEntries().filter((e) => dirOf(e) === folder);
+  const cur = subPath();
+  return codexEntries().filter((e) => dirOf(e) === cur);
 }
 
 function filtered(): Entry[] {
   const q = query.toLowerCase();
   /* 搜的时候按整个世界搜（跨文件夹），不搜就只看当前层 */
   const list = q
-    ? worldEntries().filter((e) => String(e.name).toLowerCase().includes(q) || String(e.text || '').toLowerCase().includes(q))
+    ? codexEntries().filter((e) => String(e.name).toLowerCase().includes(q) || String(e.text || '').toLowerCase().includes(q))
     : entriesHere();
   return list.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 }
 
-/** 面包屑：世界名 > 一级 > 二级（点哪层回哪层） */
+/** 面包屑：灵框 > 世界 > 子目录…（点哪层回哪层；「灵框」= 世界列表） */
 function crumbsHtml(): string {
   if (query) return `<div class="crumbs"><span class="crumb is-cur">搜索「${escapeHtml(query)}」</span></div>`;
   const parts = folder ? folder.split('/') : [];
-  const items = [`<button class="crumb${parts.length ? '' : ' is-cur'}" data-folder="">${escapeHtml(worldName() || '根')}</button>`];
+  const items = [`<button class="crumb${parts.length ? '' : ' is-cur'}" data-folder="">灵框</button>`];
   parts.forEach((p, i) => {
     const path = parts.slice(0, i + 1).join('/');
     const cur = i === parts.length - 1 ? ' is-cur' : '';
@@ -165,7 +182,7 @@ function renderShell(): void {
   app.innerHTML = `
     <div class="bar">
       <h1>灵框</h1>
-      <select id="w"></select>
+      ${tab === 'codex' ? '' : '<select id="w"></select>'}
       <button class="plain" id="re">刷新</button>
     </div>
     <div id="view" class="view"></div>
@@ -190,7 +207,8 @@ function renderShell(): void {
       <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dback">返回</button></div>
       <div class="sheet__body"><div class="doc__meta" id="dm"></div><div class="doc" id="db"></div></div>
     </div>`;
-  (document.getElementById('w') as HTMLSelectElement).addEventListener('change', (e) => {
+  /* 设定库页没有下拉框（世界走面包屑）；其余三格才要选世界 */
+  document.getElementById('w')?.addEventListener('change', (e) => {
     activeWorld = Number((e.target as HTMLSelectElement).value) || 0;
     graphCache = null;
     folder = '';          /* 换世界回根，别停在上一个世界的同名文件夹里 */
@@ -559,26 +577,53 @@ function bindCrumbs(root: HTMLElement): void {
 
 function listHtml(): string {
   const q = query.trim();
-  const subs = q ? [] : subFolders();
-  const list = filtered();
-  if (!subs.length && !list.length) {
-    return `<div class="empty">${q ? '没搜到' : '这个世界还没有条目'}</div>`;
+
+  /* 根层（还没进世界）：把每个世界当文件夹列出来 */
+  if (!q && !codexWorld()) {
+    const names = worldNames();
+    if (!names.length) return '<div class="empty">还没导入任何世界</div>';
+    return names.map((n) => folderRow(n, n, `${countWorld(n)} 条`)).join('');
   }
-  const folderRows = subs.map((name) => {
-    const path = folder ? `${folder}/${name}` : name;
-    return `
+
+  const list = filtered();
+  const subs = q ? [] : subFolders();
+  if (!subs.length && !list.length) {
+    return `<div class="empty">${q ? '没搜到' : '这里还没有条目'}</div>`;
+  }
+
+  /* 文件夹和文件混在一起，按名字统一排（就像打开一个文件夹看到的样子） */
+  type Item = { dir: true; name: string; path: string; meta: string } | { dir: false; e: Entry };
+  const items: Item[] = [
+    ...subs.map((name) => ({
+      dir: true as const,
+      name,
+      path: folder ? `${folder}/${name}` : name,
+      meta: '',
+    })),
+    ...list.map((e) => ({ dir: false as const, e })),
+  ];
+  items.sort((a, b) => {
+    const an = a.dir ? a.name : a.e.name;
+    const bn = b.dir ? b.name : b.e.name;
+    return an.localeCompare(bn, 'zh');
+  });
+
+  return items.map((it) => (it.dir
+    ? folderRow(it.name, it.path, it.meta)
+    : `<div class="row" data-id="${escapeHtml(it.e.id)}">
+      <span class="row__name">${escapeHtml(it.e.name)}</span>
+      <span class="row__meta">${escapeHtml(entryMeta(it.e))}</span>
+    </div>`)).join('');
+}
+
+function folderRow(name: string, path: string, meta: string): string {
+  return `
     <div class="folder" data-folder="${escapeHtml(path)}">
       <span class="folder__ico" aria-hidden="true"></span>
       <span class="folder__name">${escapeHtml(name)}</span>
+      ${meta ? `<span class="folder__meta">${escapeHtml(meta)}</span>` : ''}
       <span class="folder__go" aria-hidden="true">›</span>
     </div>`;
-  }).join('');
-  const entryRows = list.map((e) => `
-    <div class="row" data-id="${escapeHtml(e.id)}">
-      <span class="row__name">${escapeHtml(e.name)}</span>
-      <span class="row__meta">${escapeHtml(entryMeta(e))}</span>
-    </div>`).join('');
-  return folderRows + entryRows;
 }
 
 function bindRows(root: HTMLElement): void {
@@ -593,6 +638,13 @@ function bindRows(root: HTMLElement): void {
     f.addEventListener('click', () => {
       folder = f.dataset.folder || '';
       query = '';
+      /* 进了某个世界 ⇒ 同步 activeWorld（时间线/地图/实验室跟着走） */
+      const n = codexWorld();
+      if (n) {
+        const i = state?.worlds.findIndex((w) => w.name === n) ?? -1;
+        if (i >= 0) activeWorld = i;
+      }
+      graphCache = null;
       renderView();
     });
   });
