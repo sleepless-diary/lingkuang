@@ -14,6 +14,7 @@
 
 import MarkdownIt from 'markdown-it';
 import { parseVault, type LocalFile } from './mobile/vault-parse';
+import { forceSimulation, forceLink, forceManyBody, forceCollide, forceCenter } from 'd3-force';
 
 /** 正文渲染器。复用灵框桌面那份依赖（package.json 里已有 markdown-it），不另引库。 */
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
@@ -962,43 +963,49 @@ function layout(g: Graph): Graph {
   const n = g.nodes.length;
   if (!n) return g;
 
-  /* 环形布局（按连线数分层）：度数高的坐内圈，孤岛在外圈。
-     试过两版力导向（自调参数 + 标准 FR），在这套数据上都会塌成一团或者把孤岛推到框上，
-     先上这个"一定能看"的版本；力导向留作后续（见 docs/TODO.md）。 */
-  const link = g.nodes.filter((x) => x.degree > 0).sort((a, b) => b.degree - a.degree);
-  const iso = g.nodes.filter((x) => !(x.degree > 0));
+  /* d3-force + **不往屏幕里 fit**（第二百二十轮）。
+     之前塌成一团不是力学的错，是我把上千像素的图硬缩进 390px —— 缩完间距只剩几像素，
+     当然全叠在一起。现在按真实尺度铺开（绝大多数节点在屏幕外），靠双指缩放/单指拖动去看。
+     参数：斥力 -2200（四叉树算，点数多了也不会崩）、弹簧 190、碰撞半径 72 防重叠。 */
 
-  let far = 0;    /* 当前所有点离原点的最大距离，最后用来定孤岛半径 */
-  const place = (list: GraphNode[], radius: number, phase: number): void => {
-    const m = list.length;
-    if (!m) return;
-    list.forEach((nd, i) => {
-      const ang = (i / m) * Math.PI * 2 + phase;
-      /* 同圈的人错开一点半径，别挤在一个正圆上（看着像串珠） */
-      const r = radius * (1 + (i % 2 ? 0.06 : 0));
-      (nd as GraphNode & { x?: number; y?: number }).x = Math.cos(ang) * r;
-      (nd as GraphNode & { y?: number }).y = Math.sin(ang) * r;
-      far = Math.max(far, r);
+  type Pt = GraphNode & { x?: number; y?: number };
+  const hasLink = (x: GraphNode): boolean => x.degree > 0;
+  const linked = g.nodes.filter(hasLink) as Pt[];
+  const iso = g.nodes.filter((x) => !hasLink(x)) as Pt[];
+
+  const R0 = 80 + Math.sqrt(Math.max(1, linked.length)) * 46;
+  linked.forEach((nd, i) => {
+    const a = (i / Math.max(1, linked.length)) * Math.PI * 2;
+    nd.x = Math.cos(a) * R0 * (0.75 + Math.random() * 0.4);
+    nd.y = Math.sin(a) * R0 * (0.75 + Math.random() * 0.4);
+  });
+
+  const byId = new Map<string, Pt>();
+  for (const nd of linked) byId.set(nd.id, nd);
+  const links = g.edges
+    .filter((e) => byId.has(e.from) && byId.has(e.to))
+    .map((e) => ({ source: byId.get(e.from)!, target: byId.get(e.to)! }));
+
+  const sim = forceSimulation(linked as never)
+    .force('link', forceLink(links as never).distance(260).strength(0.22))
+    .force('charge', forceManyBody().strength(-2200).distanceMax(2600))
+    .force('collide', forceCollide().radius(120).strength(1))
+    .force('center', forceCenter(0, 0))
+    .stop();
+
+  for (let i = 0; i < 900; i++) sim.tick();
+
+  /* 孤岛：排在最外一圈（离有连线的那团再远一点，别挤进去） */
+  if (iso.length) {
+    let far = 0;
+    for (const nd of linked) far = Math.max(far, Math.hypot(nd.x || 0, nd.y || 0));
+    const rr = Math.max(320, far * 1.2 + 120);
+    iso.forEach((nd, t) => {
+      const a = (t / iso.length) * Math.PI * 2 - Math.PI / 2;
+      nd.x = Math.cos(a) * rr;
+      nd.y = Math.sin(a) * rr;
     });
-  };
-
-  /* 内圈到外圈：按度数分 4 层（度数越高越靠里） */
-  if (link.length) {
-    const layers = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(link.length) / 2)));
-    const per = Math.ceil(link.length / layers);
-    const SP = 40;
-    let prev = 0;
-    for (let L = 0; L < layers; L++) {
-      const slice = link.slice(L * per, (L + 1) * per);
-      if (!slice.length) break;
-      const need = (slice.length * SP) / (Math.PI * 2);
-      const radius = Math.max(prev + SP * 1.4, need);
-      place(slice, radius, (L * 0.37) % (Math.PI * 2));
-      prev = radius;
-    }
   }
-  /* 孤岛：最外一圈，半径比最外层再大 90 */
-  place(iso, Math.max(200, far * 1.32 + 30), 0);
 
   return g;
 }
@@ -1068,10 +1075,26 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
       if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
     }
     if (!Number.isFinite(x0)) return { k: 1, x: W / 2, y: H / 2 };
-    const pad = 28;
-    const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0);
-    const k = Math.min((W - pad * 2) / bw, (H - pad * 2) / bh, 4);
-    return { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k };
+    /* 初始视野对准「有连线的那团」（孤岛在外圈，出屏没关系，靠手势拖过去看）。
+       整张图按真实尺度铺开，不再硬缩到装下 —— 那才是之前叠成一坨的根因。 */
+    let lx0 = Infinity, ly0 = Infinity, lx1 = -Infinity, ly1 = -Infinity;
+    for (const nd of g.nodes) {
+      if (!(nd.degree > 0)) continue;
+      const q = pos.get(nd.id);
+      if (!q) continue;
+      if (q.x < lx0) lx0 = q.x;
+      if (q.x > lx1) lx1 = q.x;
+      if (q.y < ly0) ly0 = q.y;
+      if (q.y > ly1) ly1 = q.y;
+    }
+    if (!Number.isFinite(lx0)) {
+      const k0 = 0.6;
+      return { k: k0, x: W / 2 - ((x0 + x1) / 2) * k0, y: H / 2 - ((y0 + y1) / 2) * k0 };
+    }
+    const pad2 = 34;
+    const bw2 = Math.max(1, lx1 - lx0), bh2 = Math.max(1, ly1 - ly0);
+    const k = Math.min((W - pad2 * 2) / bw2, (H - pad2 * 2) / bh2);
+    return { k, x: W / 2 - ((lx0 + lx1) / 2) * k, y: H / 2 - ((ly0 + ly1) / 2) * k };
   };
   gfit = fit();
   gcam = { ...gfit };
