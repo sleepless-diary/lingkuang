@@ -1257,7 +1257,6 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     const html = escapeHtml(out).replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) =>
       `<span class="wl" data-n="${escapeHtml(name)}">${escapeHtml(name)}</span>`);
     if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
-    pushMsg('is-note', '（直连模式 · 只说不能改，改库要电脑在）');
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
