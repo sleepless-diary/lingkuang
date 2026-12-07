@@ -253,6 +253,8 @@ let codexView: 'list' | 'graph' = 'list';
 /** 设定库当前所在文件夹（相对世界根，'' = 根）。第一百八十二轮：列表不再是全平铺 */
 let folder = '';
 let graphCache: { world: string; g: Graph } | null = null;
+/** 这一轮是不是没连上电脑（界面要提示「只在问答，没有数据」） */
+let disconnectNote = false;
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
 let sessionId = (() => { try { return localStorage.getItem('lk-session') || ''; } catch (e) { return ''; } })();
 let sessionName = sessionId ? '会话' : '主会话';
@@ -757,7 +759,11 @@ function listHtml(): string {
   /* 根层（还没进世界）：把每个世界当文件夹列出来 */
   if (!q && !codexWorld()) {
     const names = worldNames();
-    if (!names.length) return '<div class="empty">还没导入任何世界</div>';
+    if (!names.length) {
+      return disconnectNote
+        ? '<div class="empty">连不上电脑，读不到设定<br />—— AI 还能问答，只是不能浏览和改库。<br />要离线看库：登录页的「选择 vault 文件夹」。</div>'
+        : '<div class="empty">还没导入任何世界</div>';
+    }
     return names.map((n) => folderRow(n, n, `${countWorld(n)} 条`)).join('');
   }
 
@@ -1148,13 +1154,27 @@ async function load(force = false): Promise<void> {
     return;
   }
 
-  const res = await api('/api/state');
-  if (res.status === 401) { renderLogin(); return; }
-  const data = (await res.json()) as State;
-  if (!data || !data.ok) { renderLogin(); return; }
-  state = data;
+  try {
+    const res = await api('/api/state');
+    const data = (res.ok ? await res.json() : null) as State | null;
+    if (!data || !data.ok) {
+      /* 连不上 ≠ 没配对（第一百九十九轮）：电脑关了就只是没数据，
+         别把人赶回登录页 —— 给一份空 state 让界面开起来，AI 直连照样能用。
+         token 本身还留着，电脑一开刷新就恢复。 */
+      if (!token()) { renderLogin(); return; }
+      state = { ok: true, generatedAt: Date.now(), worlds: [] } as State;
+      disconnectNote = true;
+    } else {
+      state = data;
+      disconnectNote = false;
+    }
+  } catch (e) {
+    if (!token()) { renderLogin(); return; }
+    state = { ok: true, generatedAt: Date.now(), worlds: [] } as State;
+    disconnectNote = true;
+  }
   graphCache = null;
-  applyTheme(data.theme);
+  applyTheme(state.theme);
   if (!document.getElementById('view')) renderShell();
   renderWorlds();
   renderView();
