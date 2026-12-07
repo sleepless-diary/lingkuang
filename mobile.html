@@ -126,6 +126,8 @@
         background: var(--bg);
       }
       .sheet.is-on { display: flex; flex-direction: column; }
+      /* 引用选择器要盖在 AI 抽屉（z-index 40）上面 */
+      #pick { z-index: 60; }
       .sheet__head {
         display: flex; align-items: center; gap: 10px; padding: 12px 14px;
         padding-top: calc(12px + env(safe-area-inset-top, 0px));
@@ -187,13 +189,17 @@
       }
       .ball:active { transform: scale(.95); }
 
+      /* AI 对话：从右侧滑入的抽屉（第一百九十三轮，原来是从底部升起的 68% 面板） */
       .chat {
-        position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-        height: 68%; display: none; flex-direction: column;
-        background: var(--surface); border-top-left-radius: 14px; border-top-right-radius: 14px;
-        box-shadow: 0 -10px 30px rgba(0,0,0,.2);
+        position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
+        width: min(88vw, 430px); display: flex; flex-direction: column;
+        background: var(--surface);
+        border-left: 1px solid var(--border);
+        box-shadow: -12px 0 30px rgba(0,0,0,.22);
+        transform: translateX(100%); visibility: hidden;
+        transition: transform .22s ease, visibility .22s;
       }
-      .chat.is-on { display: flex; }
+      .chat.is-on { transform: translateX(0); visibility: visible; }
       .chat__head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
       .chat__head strong { font-size: 14px; flex: 1 1 auto; }
       .sname { cursor: pointer; }
