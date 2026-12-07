@@ -162,10 +162,13 @@ function entriesHere(): Entry[] {
 
 function filtered(): Entry[] {
   const q = query.toLowerCase();
-  /* 搜的时候按整个世界搜（跨文件夹），不搜就只看当前层 */
-  const list = q
-    ? codexEntries().filter((e) => String(e.name).toLowerCase().includes(q) || String(e.text || '').toLowerCase().includes(q))
+  /* 搜的时候跨文件搜；在根层（还没进世界）就跨**所有世界**搜，否则根层搜索永远是空的 */
+  const pool = q
+    ? (codexWorld() ? codexEntries() : (state?.worlds ?? []).flatMap((w) => w.entries))
     : entriesHere();
+  const list = q
+    ? pool.filter((e) => String(e.name).toLowerCase().includes(q) || String(e.text || '').toLowerCase().includes(q))
+    : pool;
   return list.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 }
 
@@ -911,8 +914,15 @@ function showDoc(e: Entry): void {
        html:false ⇒ 正文里的 HTML 不会被当标签执行，安全；breaks:true ⇒ 单个换行也当换行，
        中文笔记大多是「一行一条」，不这样会挤成一坨。
        第一百八十九轮：能匹配到条目的双链才做成可点的 <a>，匹配不到的保持淡色纯文字
-       （库里大量 [[整理/…/索引]] 指向没导入的索引文件，全标红会很吵）。 */
-    db.innerHTML = md.render(src).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
+       （库里大量 [[整理/…/索引]] 指向没导入的索引文件，全标红会很吵）。
+       第一百九十轮：源文件里有一批 `#正文：` 这种「# 后面没空格」的写法，标准 Markdown 不认，
+       渲染前统一补空格（只补行首 1–6 个 # 后面紧跟非空白的情况，不影响 #标签 之类）。 */
+    const normalized = src.replace(/^(#{1,6})([^\s#])/gm, '$1 $2');
+    /* 兜底：`**常态（蚀兽）**是日常` 这种「** 紧贴全角括号」的写法，CommonMark 的
+       left/right-flanking 判定会失败，渲染完还留着星号。这时内容已经 escape 过，
+       把残留的 **…** 直接换成 <strong> 是安全的（只匹配不含尖括号的片段）。 */
+    const rendered = md.render(normalized).replace(/\*\*([^*<>\n]+?)\*\*/g, '<strong>$1</strong>');
+    db.innerHTML = rendered.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
       (_m, a: string, b?: string) => {
         const nm = a.trim();
         const label = escapeHtml(b || a);
