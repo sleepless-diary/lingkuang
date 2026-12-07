@@ -1029,7 +1029,8 @@ function neighborhood(g: Graph, id: string): Set<string> {
 }
 
 async function renderGraph(pane: HTMLElement): Promise<void> {
-  const w = worldName();
+  /* 根层（没进任何世界）= 画整个库；进了某个世界才只画它（第二百一十九轮） */
+  const w = codexWorld();
   pane.innerHTML = `<div class="empty">正在摆……</div>`;
   let g: Graph;
   if (graphCache && graphCache.world === w) {
