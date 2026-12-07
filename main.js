@@ -1357,16 +1357,22 @@ function remoteSessions(op) {
   });
 }
 
+/* 对外那一层已经挪到独立进程（remote-service.js）：桌面应用只监听回环，
+   手机连的是 node 那个进程 —— Windows 防火墙里放行的是 node.exe，不是 electron.exe。 */
+const APP_REMOTE_PORT = 8788;
+const PUBLIC_REMOTE_PORT = 8787;
+
 function startRemote() {
   if (remote) return remote;
   const cfg = remoteConfig();
-  const port = Number(cfg.port) || 8787;
+  const port = APP_REMOTE_PORT;
   const token = remoteToken();
-  remote = { token, port, urls: remoteSrv.lanUrls(port) };
+  remote = { token, port: PUBLIC_REMOTE_PORT, urls: remoteSrv.lanUrls(PUBLIC_REMOTE_PORT) };
   remoteSrv.createRemoteServer({
     root: path.join(__dirname, 'app-dist'),
     token,
     port,
+    bind: '127.0.0.1',
     getState: remoteState,
     getGraph: (world) => ({ ok: true, graph: indexBuild.graphOf(ensureIndex(false), world) }),
     getExtra: remoteExtra,

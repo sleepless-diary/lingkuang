@@ -63,6 +63,7 @@ function readBody(req, limit = 200 * 1024) {
  */
 function createRemoteServer(opts) {
   const { root, token, port, getState, getGraph, getExtra, onSay, onUndo, onSessions } = opts;
+  const bind = String(opts.bind || '0.0.0.0');   /* 桌面应用只给回环；对外那一层交给 remote-service.js */
 
   const authed = (req, url) => {
     const h = String(req.headers['x-lk-token'] || '');
@@ -182,7 +183,7 @@ function createRemoteServer(opts) {
   });
 
   server.on('error', () => { /* 端口被占：起不来就起不来，不许影响灵框 */ });
-  server.listen(port, '0.0.0.0');
+  server.listen(port, bind);
   return { server, close: () => { try { server.close(); } catch (e) { /* 已经关了 */ } } };
 }
 

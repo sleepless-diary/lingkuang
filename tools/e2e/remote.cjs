@@ -12,7 +12,7 @@
 'use strict';
 
 const PORT = process.env.LK_CDP_PORT || '9348';
-const REMOTE = Number(process.env.LK_REMOTE_PORT || 8787);
+const REMOTE = Number(process.env.LK_REMOTE_PORT || 8788);   /* 桌面应用自己的口（对外那层是 remote-service 的 8787） */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 function check(name, ok, extra) {

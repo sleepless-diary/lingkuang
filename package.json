@@ -19,7 +19,8 @@
     "guard:split": "node tools/roundtrip/split.cjs",
     "guard:importplan": "node tools/roundtrip/import-plan.cjs",
     "guard:importwrite": "node tools/roundtrip/import-write.cjs",
-    "guard:index": "node tools/roundtrip/index.cjs"
+    "guard:index": "node tools/roundtrip/index.cjs",
+    "remote": "node remote-service.js"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
