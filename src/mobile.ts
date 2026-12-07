@@ -946,58 +946,121 @@ function bindRows(root: HTMLElement): void {
   });
 }
 
-/* ── 关系图（双链连出来的那张网）── */
-function layout(g: Graph, w: number, h: number): Graph {
+/* ── 关系图（双链连出来的那张网）──
+   第二百一十四轮重写：
+    · **布局在虚拟大画布上跑，不往视口里夹** —— 原来 `Math.min(w-24, …)` 会把跑出去的节点压回边缘，
+      一整片挤在框上，看着像"被吸住了"；
+    · 布局完按实际包围盒 **fit 一次**（默认看到全图，含孤岛）；
+    · 相机（缩放/平移）：单指拖空白平移、双指缩放、双指也能平移；
+    · 点节点：第一下**只留它 + 邻居 + 子孙**，其余压暗；第二下进那一条。
+   力学部分沿用以前的排斥 + 弹簧 + 向心，只是加了"跑远就减速"和更大的画布。 */
+let gcam = { k: 1, x: 0, y: 0 };      /* 世界 → 屏幕：sx = wx*k + x */
+let gsel = '';                        /* 当前选中的节点 id（空 = 没选，全亮） */
+let gfit: { k: number; x: number; y: number } | null = null;
+
+function layout(g: Graph): Graph {
   const n = g.nodes.length;
   if (!n) return g;
   const idx = new Map<string, number>();
   g.nodes.forEach((x, i) => idx.set(x.id, i));
+
+  /* 经典 Fruchterman–Reingold：k = sqrt(面积/点数)，斥力 k²/d，引力 d²/k，温度线性冷却。
+     自己瞎调参数（上一版）会挤成一团或者飞散，这套是标准解，先按它来。 */
+  const S = Math.max(600, Math.sqrt(n) * 150);        /* 虚拟画布边长 */
+  const k = 0.75 * Math.sqrt((S * S) / n);            /* 理想边长 */
   const pos = g.nodes.map((_, i) => ({
-    x: w / 2 + Math.cos((i / n) * Math.PI * 2) * Math.min(w, h) * 0.32 + (Math.random() - 0.5) * 8,
-    y: h / 2 + Math.sin((i / n) * Math.PI * 2) * Math.min(w, h) * 0.32 + (Math.random() - 0.5) * 8,
-    vx: 0,
-    vy: 0,
+    x: S / 2 + Math.cos((i / n) * Math.PI * 2) * k * 2 + (Math.random() - 0.5) * 4,
+    y: S / 2 + Math.sin((i / n) * Math.PI * 2) * k * 2 + (Math.random() - 0.5) * 4,
   }));
-  const edges = g.edges.map((e) => [idx.get(e.from), idx.get(e.to)]).filter(([a, b]) => a !== undefined && b !== undefined) as [number, number][];
-  const rep = 2400;
-  for (let step = 0; step < 260; step++) {
-    /* 排斥（两两） */
+  const edges = g.edges
+    .map((e) => [idx.get(e.from), idx.get(e.to)] as [number | undefined, number | undefined])
+    .filter(([a, b]) => a !== undefined && b !== undefined) as [number, number][];
+
+  const ITER = 320;
+  let temp = S * 0.12;                                 /* 初始温度 = 一步最多能走多远 */
+  const dxs = new Array<number>(n).fill(0);
+  const dys = new Array<number>(n).fill(0);
+
+  for (let it = 0; it < ITER; it++) {
+    dxs.fill(0); dys.fill(0);
+
+    /* 斥力：所有点互相推开 */
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         let dx = pos[i].x - pos[j].x;
         let dy = pos[i].y - pos[j].y;
         let d2 = dx * dx + dy * dy;
-        if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 1; }
-        const f = rep / d2;
+        if (d2 < 0.01) { dx = (Math.random() - 0.5) * 0.5; dy = (Math.random() - 0.5) * 0.5; d2 = 0.25; }
         const d = Math.sqrt(d2);
+        const f = (k * k) / d;
         const fx = (dx / d) * f;
         const fy = (dy / d) * f;
-        pos[i].vx += fx; pos[i].vy += fy;
-        pos[j].vx -= fx; pos[j].vy -= fy;
+        dxs[i] += fx; dys[i] += fy;
+        dxs[j] -= fx; dys[j] -= fy;
       }
     }
-    /* 边上的弹簧 */
+
+    /* 引力：有边的互相靠近 */
     for (const [a, b] of edges) {
-      const dx = pos[b].x - pos[a].x;
-      const dy = pos[b].y - pos[a].y;
-      const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-      const f = (d - Math.min(140, Math.min(w, h) * 0.3)) * 0.012;
+      let dx = pos[b].x - pos[a].x;
+      let dy = pos[b].y - pos[a].y;
+      let d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 0.01) { dx = (Math.random() - 0.5) * 0.5; dy = (Math.random() - 0.5) * 0.5; d = Math.max(0.01, Math.hypot(dx, dy)); }
+      const f = (d * d) / k;
       const fx = (dx / d) * f;
       const fy = (dy / d) * f;
-      pos[a].vx += fx; pos[a].vy += fy;
-      pos[b].vx -= fx; pos[b].vy -= fy;
+      dxs[a] += fx; dys[a] += fy;      /* a 朝 b 收 */
+      dxs[b] -= fx; dys[b] -= fy;      /* b 朝 a 收 */
     }
-    /* 向心 + 阻尼 */
-    for (const p of pos) {
-      p.vx += (w / 2 - p.x) * 0.0016;
-      p.vy += (h / 2 - p.y) * 0.0016;
-      p.vx *= 0.82; p.vy *= 0.82;
-      p.x = Math.max(24, Math.min(w - 24, p.x + p.vx));
-      p.y = Math.max(24, Math.min(h - 24, p.y + p.vy));
+
+    /* 位移按温度限幅，然后冷却 */
+    for (let i = 0; i < n; i++) {
+      const len = Math.hypot(dxs[i], dys[i]);
+      if (len > 0) {
+        const step = Math.min(len, temp);
+        pos[i].x += (dxs[i] / len) * step;
+        pos[i].y += (dys[i] / len) * step;
+      }
+      /* 软边界：跑太远就轻轻拉回（不是硬夹，硬夹会把节点全压到边上） */
+      const pad = S * 0.02;
+      if (pos[i].x < pad) pos[i].x += (pad - pos[i].x) * 0.08;
+      if (pos[i].x > S - pad) pos[i].x -= (pos[i].x - (S - pad)) * 0.08;
+      if (pos[i].y < pad) pos[i].y += (pad - pos[i].y) * 0.08;
+      if (pos[i].y > S - pad) pos[i].y -= (pos[i].y - (S - pad)) * 0.08;
     }
+    temp *= 0.985;
   }
-  g.nodes.forEach((nd, i) => { (nd as GraphNode & { x?: number; y?: number }).x = pos[i].x; (nd as GraphNode & { x?: number; y?: number }).y = pos[i].y; });
+
+  g.nodes.forEach((nd, i) => {
+    (nd as GraphNode & { x?: number; y?: number }).x = pos[i].x;
+    (nd as GraphNode & { x?: number; y?: number }).y = pos[i].y;
+  });
   return g;
+}
+
+/** 一次好点选：该点 + 直接邻居 + 出边方向的子孙（两跳），其余压暗 */
+function neighborhood(g: Graph, id: string): Set<string> {
+  const out = new Map<string, string[]>();
+  const adj = new Map<string, string[]>();
+  for (const e of g.edges) {
+    (out.get(e.from) || out.set(e.from, []).get(e.from)!).push(e.to);
+    (adj.get(e.from) || adj.set(e.from, []).get(e.from)!).push(e.to);
+    (adj.get(e.to) || adj.set(e.to, []).get(e.to)!).push(e.from);
+  }
+  const keep = new Set<string>([id]);
+  for (const x of adj.get(id) || []) keep.add(x);          /* 直接相连，一起亮 */
+  let frontier = [id];
+  for (let hop = 0; hop < 2; hop++) {                       /* 再沿出边往下两跳 */
+    const next: string[] = [];
+    for (const f of frontier) {
+      for (const t of out.get(f) || []) {
+        if (keep.has(t)) continue;
+        keep.add(t); next.push(t);
+      }
+    }
+    frontier = next;
+  }
+  return keep;
 }
 
 async function renderGraph(pane: HTMLElement): Promise<void> {
@@ -1010,12 +1073,11 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
     const res = await api(`/api/graph?world=${encodeURIComponent(w)}`);
     const data = await res.json();
     g = ((data && data.graph) || { nodes: [], edges: [] }) as Graph;
+    layout(g);
     graphCache = { world: w, g };
   }
-  /* 画布高度要扣掉 .fill 给胶囊留的 76px 尾巴，否则图会多出一条能滚动的高度 */
   const W = Math.max(200, pane.clientWidth);
   const H = Math.max(240, pane.clientHeight - 76);
-  layout(g, W, H);
 
   const cv = document.createElement('canvas');
   cv.className = 'graph';
@@ -1024,39 +1086,152 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
   cv.height = Math.round(H * dpr);
   cv.style.width = W + 'px';
   cv.style.height = H + 'px';
+  cv.style.touchAction = 'none';      /* 手势自己管，别让浏览器抢去滚页面 */
   pane.innerHTML = '';
   pane.appendChild(cv);
-
   const ctx = cv.getContext('2d') as CanvasRenderingContext2D;
-  ctx.scale(dpr, dpr);
+
   const pos = new Map<string, { x: number; y: number }>();
   for (const n of g.nodes) pos.set(n.id, { x: (n as any).x, y: (n as any).y });
 
-  ctx.strokeStyle = 'rgba(64,96,28,.35)';
-  ctx.lineWidth = 1;
-  for (const e of g.edges) {
-    const a = pos.get(e.from); const b = pos.get(e.to);
-    if (!a || !b) continue;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-  }
-  for (const n of g.nodes) {
-    const p = pos.get(n.id)!;
-    const r = n.kind === 'node' ? 4.5 : 5.5;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = n.kind === 'node' ? '#6f6f66' : '#40601c';
-    ctx.fill();
-    if (n.degree > 0) { ctx.strokeStyle = '#e4e1d9'; ctx.lineWidth = 1; ctx.stroke(); }
-  }
-  /* 标签只给有连线的点（孤岛几百个时全标会糊成一团） */
-  ctx.font = '11px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#3a3a34';
-  for (const n of g.nodes) {
-    if (!n.degree) continue;
-    const p = pos.get(n.id)!;
-    ctx.fillText(n.name.length > 8 ? n.name.slice(0, 8) + '…' : n.name, p.x, p.y - 9);
-  }
+  /** 默认视野：把全部节点（含孤岛）塞进屏幕，四周留 28px */
+  const fit = (): { k: number; x: number; y: number } => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pos.values()) {
+      if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x;
+      if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+    }
+    if (!Number.isFinite(x0)) return { k: 1, x: W / 2, y: H / 2 };
+    const pad = 28;
+    const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0);
+    const k = Math.min((W - pad * 2) / bw, (H - pad * 2) / bh, 4);
+    return { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k };
+  };
+  gfit = fit();
+  gcam = { ...gfit };
+
+  const draw = (): void => {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const { k, x: tx, y: ty } = gcam;
+    const keep = gsel ? neighborhood(g, gsel) : null;
+    ctx.lineWidth = Math.max(0.6, 1 / k);
+    for (const e of g.edges) {
+      const a = pos.get(e.from); const b = pos.get(e.to);
+      if (!a || !b) continue;
+      const on = !keep || (keep.has(e.from) && keep.has(e.to));
+      ctx.strokeStyle = on ? 'rgba(64,96,28,.38)' : 'rgba(64,96,28,.08)';
+      ctx.beginPath();
+      ctx.moveTo(a.x * k + tx, a.y * k + ty);
+      ctx.lineTo(b.x * k + tx, b.y * k + ty);
+      ctx.stroke();
+    }
+    for (const n of g.nodes) {
+      const p = pos.get(n.id);
+      if (!p) continue;
+      const sx = p.x * k + tx, sy = p.y * k + ty;
+      if (sx < -40 || sy < -40 || sx > W + 40 || sy > H + 40) continue;
+      const on = !keep || keep.has(n.id);
+      const r = (n.kind === 'node' ? 4.5 : 5.5) * Math.max(0.85, Math.min(1.6, k));
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.globalAlpha = on ? 1 : 0.16;
+      ctx.fillStyle = n.id === gsel ? '#9ec262' : (n.kind === 'node' ? '#6f6f66' : '#40601c');
+      ctx.fill();
+      if (n.degree > 0) { ctx.strokeStyle = '#e4e1d9'; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      if (!on || !n.degree) continue;
+      ctx.font = `${Math.max(9, Math.min(14, 11 * k))}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#3a3a34';
+      const nm = n.name.length > 9 ? n.name.slice(0, 9) + '…' : n.name;
+      ctx.fillText(nm, sx, sy - r - 4);
+    }
+  };
+  draw();
+
+  /* ── 手势：单指拖 = 平移；双指 = 缩放 + 平移；单指轻点 = 选中 / 进入 ── */
+  const pts = new Map<number, { x: number; y: number }>();
+  let start: { x: number; y: number; t: number } | null = null;
+  let pinch: { d: number; k: number; cx: number; cy: number; tx: number; ty: number } | null = null;
+  let moved = false;
+
+  const local = (ev: PointerEvent) => {
+    const r = cv.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  };
+
+  cv.addEventListener('pointerdown', (ev) => {
+    cv.setPointerCapture(ev.pointerId);
+    const p = local(ev);
+    pts.set(ev.pointerId, p);
+    if (pts.size === 1) { start = { ...p, t: Date.now() }; moved = false; pinch = null; }
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = {
+        d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        k: gcam.k, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2,
+        tx: gcam.x, ty: gcam.y,
+      };
+    }
+  });
+
+  cv.addEventListener('pointermove', (ev) => {
+    if (!pts.has(ev.pointerId)) return;
+    const prev = pts.get(ev.pointerId)!;
+    const p = local(ev);
+    pts.set(ev.pointerId, p);
+
+    if (pts.size >= 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const k = Math.max(0.15, Math.min(4, pinch.k * (d / pinch.d)));
+      /* 以双指中心为锚点缩放 */
+      const wx = (pinch.cx - pinch.tx) / pinch.k;
+      const wy = (pinch.cy - pinch.ty) / pinch.k;
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      gcam = { k, x: cx - wx * k, y: cy - wy * k };
+      moved = true;
+      draw();
+      return;
+    }
+
+    if (pts.size === 1) {
+      const dx = p.x - prev.x, dy = p.y - prev.y;
+      if (Math.abs(dx) + Math.abs(dy) > 0.5) moved = true;
+      gcam = { ...gcam, x: gcam.x + dx, y: gcam.y + dy };
+      draw();
+    }
+  });
+
+  const up = (ev: PointerEvent) => {
+    const p = pts.get(ev.pointerId);
+    pts.delete(ev.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (!p || !start) return;
+    const isTap = !moved && Date.now() - start.t < 400
+      && Math.hypot(p.x - start.x, p.y - start.y) < 12;
+    if (!isTap) return;
+    /* 命中哪颗：屏幕距离 24px 内算点到 */
+    let best: GraphNode | null = null;
+    let bestD = 24 * 24;
+    for (const n of g.nodes) {
+      const q = pos.get(n.id);
+      if (!q) continue;
+      const sx = q.x * gcam.k + gcam.x, sy = q.y * gcam.k + gcam.y;
+      const d = (sx - p.x) ** 2 + (sy - p.y) ** 2;
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    if (!best) { gsel = ''; draw(); return; }          /* 点空白 = 取消选中 */
+    if (gsel !== best.id) { gsel = best.id; draw(); return; }   /* 第一下：只高亮它这一片 */
+    const e = worldEntries().find((x2) => x2.id === best!.id);
+    if (e) openDoc(e);                                  /* 第二下：进去 */
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+
+  /* 双击空白 = 复位到全图 */
+  cv.addEventListener('dblclick', () => { gsel = ''; gfit = fit(); gcam = { ...gfit }; draw(); });
 
   if (!g.edges.length) {
     const tip = document.createElement('div');
@@ -1064,22 +1239,6 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
     tip.textContent = `这个世界还没有双链（${g.nodes.length} 个孤岛）—— 在电脑的正文里打 [[ 连起来，这里就会长成一张网`;
     pane.appendChild(tip);
   }
-
-  cv.addEventListener('click', (ev) => {
-    const r = cv.getBoundingClientRect();
-    const x = ev.clientX - r.left;
-    const y = ev.clientY - r.top;
-    let best: GraphNode | null = null;
-    let bestD = 26 * 26;
-    for (const n of g.nodes) {
-      const p = pos.get(n.id)!;
-      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
-      if (d < bestD) { bestD = d; best = n; }
-    }
-    if (!best) return;
-    const e = worldEntries().find((x2) => x2.id === best!.id);
-    if (e) openDoc(e);
-  });
 }
 
 /* ── 时间线（竖着读，年份尺跟着滚）── */
