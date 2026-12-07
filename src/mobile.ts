@@ -1187,6 +1187,63 @@ function contextLine(): string {
   return `【我在看：${parts.join(' / ')}】`;
 }
 
+/** 桌面那份服务在不在（1.5 秒就放弃，别让手机干等） */
+async function deskAlive(): Promise<boolean> {
+  try {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), 1500);
+    const r = await api('/api/state', { signal: c.signal });
+    clearTimeout(t);
+    return r.ok || r.status === 401;
+  } catch (e) { return false; }
+}
+
+/** 直连模式：手机自己调 API，不经过电脑（第一百九十八轮）。
+ *  ⚠️ 这条路上**没有工具** —— 只能问答和解释，改不了库。
+ *     要改库还是得让电脑那一轮跑（工具全在桌面渲染进程里）。 */
+async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Promise<void> {
+  const cfg = loadCfg();
+  if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
+    ai?.remove();
+    pushMsg('is-err', '没配 AI：点右上角齿轮填 API Key（离线时只能问答，改库要电脑在）');
+    return;
+  }
+  /* 上下文：正在看的那条正文塞进去（截断，别把整库倒进去） */
+  const cur = curDoc as Entry | null;
+  const body = cur ? String(cur.text || '').slice(0, 4000) : '';
+  const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文，简洁，不要客套。'
+    + (body ? `\n\n【当前这条设定】${cur?.name}\n${body}` : '');
+  try {
+    const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
+        ],
+        stream: false,
+      }),
+    });
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      ai?.remove();
+      pushMsg('is-err', `AI 接口 HTTP ${res.status}${t ? '：' + t.slice(0, 120) : ''}`);
+      return;
+    }
+    const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const out = (j.choices?.[0]?.message?.content || '').trim() || '（模型没返回内容）';
+    const html = escapeHtml(out).replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) =>
+      `<span class="wl" data-n="${escapeHtml(name)}">${escapeHtml(name)}</span>`);
+    if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
+    pushMsg('is-note', '（直连模式 · 只说不能改，改库要电脑在）');
+  } catch (e) {
+    ai?.remove();
+    pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
+  }
+}
+
 async function say(): Promise<void> {
   const input = document.getElementById('say') as HTMLInputElement | null;
   const btn = document.getElementById('send') as HTMLButtonElement | null;
@@ -1200,6 +1257,11 @@ async function say(): Promise<void> {
   if (btn) btn.disabled = true;
   const ai = pushMsg('is-ai', '…');
   try {
+    /* 先看电脑在不在：在就走电脑（有工具、能改库），不在就降级直连 */
+    if (!(await deskAlive())) {
+      await sayDirect(raw, ctx, ai);
+      return;
+    }
     const res = await api('/api/say', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
