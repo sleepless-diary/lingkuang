@@ -114,6 +114,12 @@ async function readSse(res) {
     const ell = world && world.entries.find((e) => e.name === '艾拉');
     check('② 带正文（手机上要能读）', !!(ell && String(ell.text || '').trim()), ell && (ell.text || '').slice(0, 20));
 
+    /* ②b 关系图：双链连出来的边（种子夹具里 艾拉 → 维斯莱特） */
+    const gr = await fetch(`http://127.0.0.1:${REMOTE}/api/graph?world=${encodeURIComponent(world.name)}`, { headers: { 'x-lk-token': token } });
+    const gj = await gr.json();
+    const g = (gj && gj.graph) || { nodes: [], edges: [] };
+    check('②b 图有边（双链连上了）', g.nodes.length >= 2 && g.edges.length >= 1, { nodes: g.nodes.length, edges: g.edges.length });
+
     /* ③ 说一句 → 助手（假模型）→ SSE 流回来 */
     await ev('window.__lkAgentMock = "手机说的这句收到了"');
     const say = await fetch(`http://127.0.0.1:${REMOTE}/api/say`, {

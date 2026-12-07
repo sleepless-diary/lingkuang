@@ -25,7 +25,7 @@
 | `index-build.js` | **派生索引**（2026-12-07，第一百七十二轮）：vault → `userData/index-v1.json`，供双链 / 反链 / 全文搜索 / 关系图。纯函数、不 require electron（主进程 `require('./index-build.js')`，守卫 `tools/roundtrip/index.cjs` 吃同一份）。⚠️ **它只是缓存**：建索引只读文件、一个字节都不写回，删掉 / 改坏下次重建；不进 vault、不进备份、不参与「谁是真相」。增量靠 `files[rel] = [mtimeMs, size, id]`，**认不得的文件也要缓存**（否则每次查询都重读那几份索引笔记，增量就是假的）。入口：`buildIndex({ root, prev, force })` / `searchIndex(idx, q, limit)` / `graphOf(idx, world)` |
 | `remote-server.js` | **手机远端服务**（第一百七十四轮，2026-12-07）：手机不是第二份灵框，是这台电脑的遥控器。`/api/state`（索引快照，只读）/ `/api/say`（转给渲染进程里的助手，SSE 流回）/ 静态页（`app-dist/mobile.html`）。⚠️ 三条边界：所有 `/api/*` 要 token（`userData/remote.json`，首启生成）；**这里不写任何用户数据**（写盘只有 store → actions → IPC 一条路）；起不来（端口被占 / 防火墙）不影响灵框。监听 `0.0.0.0:8787` |
 | `src/ui/remote-bridge.ts` | 手机那一侧的问话接到**桌面这份助手**（第一百七十四轮）：`mountRemoteBridge(store)` 挂 `remote:say` → `ensureAgentStore()` → `runTurn()`，用 `box:null` 的宿主跑，过程走 `note`、回复走 `push`。⚠️ 不打开面板、不抢焦点、不改选中条目 —— 手机说话不该打断电脑前正在干活的人 |
-| `src/mobile.ts` + `mobile.html` | **手机页**（第一百七十四轮）：列表 / 阅读 / 悬浮球对话三块，**不复用** 146KB 的 `src/style.css`（那里面全是三栏与拖拽），自己一套 15px 起。Vite 第二个入口，产物 `app-dist/mobile.html` |
+| `src/mobile.ts` + `mobile.html` | **手机页**（第一百七十四／一百七十五轮）：底栏两格 —— **设定库**（列表 / 关系图）与**时间线**（按年份竖排的卡片流 + 左边年份尺），加上阅读页与 AI 悬浮球。关系图是 canvas 上一个 260 步的力导向摆位（孤岛不标名字，免得几百个字挤成一团）。**不复用** 146KB 的 `src/style.css`（那里面全是三栏与拖拽），自己一套 15px 起。Vite 第二个入口，产物 `app-dist/mobile.html` |
 | `mcp-server.js` | MCP 服务器（`query_timeline` / `query_node` / `search_world` / `query_loop`） |
 | `src/main.ts` | 渲染进程入口，创建 store → 渲染 shell。**2026-10-17（第八十九轮）**：vault 回扫那一段（`store.update((d) => { d.worldsets = newData.worldsets; }, { undo: false, keepRedo: true })`，`vaultToWorldData()` 重建的结果是**整份替换**）之后补一句 `store.reseatSelection()` —— 刚建好、还没有目录的空时间线在重建里可能落不到，游标于是悬空（真机：助手 `create_node` 报「当前没有打开的时间线（这个世界连一条时间线都还没有）」，然后**又建了一条同名「主线」**） |
 | `src/calendar.ts` | **历法系统**：可编辑历法模型（`Calendar`/`TimePoint`/`toEpoch`/`fromEpoch`），默认公历 |
@@ -4152,3 +4152,19 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
 
 守卫：`tools/e2e/remote.cjs` **11/11**（401 / 手机页 / 状态 / SSE 回话 / 记忆）；
 前置 `node tools/e2e/seed-wikilink.cjs`。
+
+## 2026-12-07 · 手机：底栏两格 + 关系图（第一百七十五轮）
+
+第一百七十四轮只有一条列表；这一轮把它变成能真正读的东西。
+
+- **底栏两格**：设定库 / 时间线（地图与实验室要新的只读接口，下一轮）。
+- **设定库**：列表 ⇄ 关系图一键切。图 = 双链长出来的那张网（`/api/graph` → `index-build.js` 的 `graphOf`），
+  canvas 力导向 260 步，**只给有连线的点标名字**（孤岛几百个时全标会糊成一团）。
+  一条边都没有时给一句话："这个世界还没有双链（N 个孤岛）—— 在电脑的正文里打 `[[` 连起来"。
+- **时间线**：左边一列年份尺、右边按年分组的卡片流；滚到哪年哪年亮，点尺子上的年份直接滚过去。
+  ⚠️ 高亮规则是"当前可见的组里**最靠上**的那一个"，不是"最后进入视野的那个"——
+  一屏里往往同时有几个组可见，后者会亮到屏幕外那年（这一轮踩过）。
+- **没有做的事**（写清楚，免得下一轮又猜）：地图、实验室（灵感 / 结构体 / 回收站 / 备份）、
+  手机上的编辑、逐字流式。
+
+守卫：`tools/e2e/remote.cjs` **12/12**（新增 ②b：图里真有边）、`wikilink.cjs` **13/13**。

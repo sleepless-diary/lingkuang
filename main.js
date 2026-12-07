@@ -1274,6 +1274,7 @@ function startRemote() {
     token,
     port,
     getState: remoteState,
+    getGraph: (world) => ({ ok: true, graph: indexBuild.graphOf(ensureIndex(false), world) }),
     onSay: remoteSay,
   });
   return remote;

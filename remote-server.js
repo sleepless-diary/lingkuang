@@ -56,12 +56,13 @@ function readBody(req, limit = 200 * 1024) {
  * @param {string} opts.token       鉴权 token
  * @param {number} opts.port
  * @param {() => object} opts.getState         状态快照（同步；由 main.js 组装）
+ * @param {(world: string) => object} opts.getGraph     关系图（点 + 双链边）
  * @param {(text: string, emit: (ev: string, data: object) => void) => Promise<void>} opts.onSay
  *        「帮我改/查」—— 转发给渲染进程里的助手，边跑边 emit
  * @returns {{ server: import('http').Server, close: () => void }}
  */
 function createRemoteServer(opts) {
-  const { root, token, port, getState, onSay } = opts;
+  const { root, token, port, getState, getGraph, onSay } = opts;
 
   const authed = (req, url) => {
     const h = String(req.headers['x-lk-token'] || '');
@@ -102,6 +103,13 @@ function createRemoteServer(opts) {
         const state = getState();
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
         res.end(JSON.stringify(state));
+        return;
+      }
+
+      if (url.pathname === '/api/graph') {
+        const graph = getGraph(url.searchParams.get('world') || '');
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(graph));
         return;
       }
 
