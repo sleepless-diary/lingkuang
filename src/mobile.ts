@@ -186,6 +186,58 @@ function openCfg(): void {
   };
 }
 
+/* ── 手机会话（第二百零一轮）──
+   手机有一份**自己的**会话列表和历史，存在本机，跟电脑那套完全分开。
+   电脑的会话只在这台手机能连上电脑时才列出来，并且带「电脑」标注 —— 那是别人的东西，别混。
+   发给电脑跑的时候，把手机这份最近几轮拼进正文（`【之前聊过】`），
+   这样电脑那边不用维护一份"手机的历史"，也不会把两边串起来。 */
+interface MsSession { id: string; name: string; count: number }
+const MS_KEY = 'lk-m-sessions';
+const MS_HIST = 'lk-m-hist';
+const MS_KEEP = 8;          /* 每格会话留最近几条，别把 localStorage 塞爆 */
+
+function msList(): MsSession[] {
+  try {
+    const a = JSON.parse(localStorage.getItem(MS_KEY) || '[]');
+    return Array.isArray(a) ? a : [];
+  } catch (e) { return []; }
+}
+function msSaveList(list: MsSession[]): void {
+  try { localStorage.setItem(MS_KEY, JSON.stringify(list)); } catch (e) { /* 无痕 */ }
+}
+function msHist(): Record<string, { role: string; content: string }[]> {
+  try {
+    const o = JSON.parse(localStorage.getItem(MS_HIST) || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch (e) { return {}; }
+}
+function msHistPush(id: string, role: 'user' | 'assistant', content: string): void {
+  if (!id) return;
+  const all = msHist();
+  const arr = all[id] || [];
+  arr.push({ role, content: content.slice(0, 4000) });
+  all[id] = arr.slice(-MS_KEEP * 2);
+  try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满了就算了 */ }
+  const list = msList();
+  const hit = list.find((x) => x.id === id);
+  if (hit) { hit.count = (all[id] || []).length; msSaveList(list); }
+}
+function msNew(name: string): MsSession {
+  const s: MsSession = { id: 'm-' + Date.now().toString(36), name, count: 0 };
+  const list = msList();
+  list.unshift(s);
+  msSaveList(list);
+  return s;
+}
+function msRename(id: string, name: string): void {
+  const list = msList();
+  const hit = list.find((x) => x.id === id);
+  if (hit) { hit.name = name; msSaveList(list); }
+}
+
+/** 这是不是手机自己的会话（电脑那边的 id 不长这样） */
+function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
+
 /* 守卫用：把解析器挂出来，方便在真浏览器里拿真 vault 跑一遍（`tools/e2e/vault-parse.cjs`）。
    ⚠️ 只在 window 上，不参与任何业务路径。 */
 (window as unknown as { __lkParseVault?: typeof parseVault }).__lkParseVault = parseVault;
@@ -1218,6 +1270,31 @@ async function deskAlive(): Promise<boolean> {
   } catch (e) { return false; }
 }
 
+/** 保证有一个手机自己的会话（第一次进来自动建一个） */
+function ensureMsSession(): string {
+  if (isMsId(sessionId)) return sessionId;
+  const list = msList();
+  if (list.length) {
+    sessionId = list[0].id;
+    sessionName = list[0].name;
+  } else {
+    const s = msNew('手机会话');
+    sessionId = s.id;
+    sessionName = s.name;
+  }
+  try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+  paintSessionName();
+  return sessionId;
+}
+
+/** 把手机这份最近几轮拼成一段，带给电脑那边跑（电脑不维护手机的历史） */
+function msHistoryBlock(id: string): string {
+  const arr = (msHist()[id] || []).slice(-6);
+  if (!arr.length) return '';
+  const lines = arr.map((m) => `${m.role === 'user' ? '我' : '你'}：${String(m.content).replace(/\s+/g, ' ').slice(0, 260)}`);
+  return `【之前聊过（这段只是给你接上话，不用复述）】\n${lines.join('\n')}`;
+}
+
 /** 直连模式：手机自己调 API，不经过电脑（第一百九十八轮）。
  *  ⚠️ 这条路上**没有工具** —— 只能问答和解释，改不了库。
  *     要改库还是得让电脑那一轮跑（工具全在桌面渲染进程里）。 */
@@ -1234,6 +1311,8 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文，简洁，不要客套。'
     + '用户正在看哪条设定会附在下面，**只给你自己参考，不要在回答里复述**（别说"你现在正在看…"）。'
     + (body ? `\n\n【当前这条设定】${cur?.name}\n${body}` : '');
+  const sid = ensureMsSession();
+  const past = (msHist()[sid] || []).slice(0, -1);   /* 最后一条就是刚 push 的这句 */
   try {
     const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
@@ -1242,6 +1321,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         model: cfg.model,
         messages: [
           { role: 'system', content: sys },
+          ...past.map((m) => ({ role: m.role, content: m.content })),
           { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
         ],
         stream: false,
@@ -1258,6 +1338,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     const html = escapeHtml(out).replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) =>
       `<span class="wl" data-n="${escapeHtml(name)}">${escapeHtml(name)}</span>`);
     if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
+    msHistPush(sid, 'assistant', out);
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
@@ -1269,8 +1350,11 @@ async function say(): Promise<void> {
   const btn = document.getElementById('send') as HTMLButtonElement | null;
   const raw = (input?.value || '').trim();
   if (!raw || busy) return;
+  const sid = ensureMsSession();
   const ctx = contextLine();
-  const text = ctx ? `${ctx}\n${raw}` : raw;
+  const histBlock = msHistoryBlock(sid);
+  const text = [histBlock, ctx, raw].filter(Boolean).join('\n');
+  msHistPush(sid, 'user', raw);
   if (input) input.value = '';
   pushMsg('is-user', raw);
   busy = true;
@@ -1285,7 +1369,8 @@ async function say(): Promise<void> {
     const res = await api('/api/say', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, session: sessionId }),
+      /* 历史已经在正文里带过去了，这边**不传 session** —— 免得电脑把它当自己的会话串进主会话 */
+      body: JSON.stringify({ text, session: '' }),
     });
     if (!res.ok || !res.body) { pushMsg('is-err', '连不上：' + res.status); ai?.remove(); return; }
     const reader = res.body.getReader();
@@ -1313,6 +1398,9 @@ async function say(): Promise<void> {
     pushMsg('is-err', '出错：' + (err instanceof Error ? err.message : String(err)));
     ai?.remove();
   } finally {
+    /* 电脑那一轮回来的正文也记进手机会话（不然下次拼历史就断了） */
+    const reply = (ai?.textContent || '').trim();
+    if (reply && reply !== '…') msHistPush(sid, 'assistant', reply);
     busy = false;
     if (btn) btn.disabled = false;
   }
@@ -1327,56 +1415,74 @@ function paintSessionName(): void {
 
 async function openSessions(): Promise<void> {
   const body = openPanel('会话');
-  const render = (list: { id: string; name: string; count: number }[]): void => {
-    body.innerHTML = `<div class="row" data-new="1"><span class="row__name">＋ 新会话</span><span class="row__meta">空的一格</span></div>`
-      + list.map((x) => `<div class="row" data-id="${escapeHtml(x.id)}">
-          <span class="row__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
-          <span class="row__meta">${x.count} 条</span>
-          <button class="plain" data-rename="${escapeHtml(x.id)}" data-name="${escapeHtml(x.name)}">改名</button>
-        </div>`).join('');
-    body.querySelectorAll<HTMLElement>('[data-id]').forEach((row) => {
-      row.addEventListener('click', (ev) => {
-        if ((ev.target as HTMLElement).closest('[data-rename]')) return;
-        sessionId = row.dataset.id || '';
-        sessionName = row.querySelector('.row__name')?.textContent?.replace(/ ·$/, '') || '会话';
-        try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
-        paintSessionName();
-        (row.closest('.panel') as HTMLElement)?.remove();
-      });
-    });
-    body.querySelector('[data-new]')?.addEventListener('click', () => { void createSessionUI(); });
-    body.querySelectorAll<HTMLElement>('[data-rename]').forEach((b) => {
-      b.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const name = window.prompt('改个名字', b.dataset.name || '');
-        if (!name) return;
-        void renameSessionUI(String(b.dataset.rename), name);
-      });
-    });
-  };
+
+  const row = (x: MsSession, tag: string): string => `
+    <div class="row" data-id="${escapeHtml(x.id)}">
+      <span class="row__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
+      ${tag ? `<span class="sess-tag">${tag}</span>` : ''}
+      <span class="row__meta">${x.count} 条</span>
+      <button class="plain" data-rename="${escapeHtml(x.id)}" data-name="${escapeHtml(x.name)}">改名</button>
+    </div>`;
+
   const load = async (): Promise<void> => {
     body.innerHTML = '<div class="empty">正在读……</div>';
-    try {
-      const res = await api('/api/sessions');
-      const data = await res.json();
-      const list = (data && data.sessions) || [];
-      if (!sessionId) sessionName = (list.find((x: any) => x.role === 'main') || {}).name || '主会话';
+    const mine = msList();
+    /* 电脑那份只有连得上时才看得到 —— 而且明确标「电脑」，别让人以为是自己的 */
+    let theirs: MsSession[] = [];
+    if (await deskAlive()) {
+      try {
+        const res = await api('/api/sessions');
+        const data = await res.json();
+        theirs = ((data && data.sessions) || []).map((x: any) => ({ id: String(x.id), name: String(x.name), count: Number(x.count) || 0 }));
+      } catch (e) { /* 读不到就当没有 */ }
+    }
+
+    body.innerHTML = '<div class="row" data-new="1"><span class="row__name">＋ 新会话</span><span class="row__meta">空的一格</span></div>'
+      + (mine.length ? mine.map((x) => row(x, '')).join('') : '<div class="empty">还没有手机会话</div>')
+      + (theirs.length
+        ? `<div class="sess-sep">电脑上的会话（同一局域网 / Tailscale 才看得到）</div>` + theirs.map((x) => row(x, '电脑')).join('')
+        : '');
+
+    body.querySelectorAll<HTMLElement>('[data-id]').forEach((r) => {
+      r.addEventListener('click', (ev) => {
+        if ((ev.target as HTMLElement).closest('[data-rename]')) return;
+        sessionId = r.dataset.id || '';
+        sessionName = r.querySelector('.row__name')?.textContent?.replace(/ ·$/, '') || '会话';
+        try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+        paintSessionName();
+        (r.closest('.panel') as HTMLElement)?.remove();
+      });
+    });
+    body.querySelector('[data-new]')?.addEventListener('click', () => {
+      const name = window.prompt('新会话叫什么', '新会话');
+      if (!name) return;
+      const s = msNew(name);
+      sessionId = s.id;
+      sessionName = s.name;
+      try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
       paintSessionName();
-      render(list);
-    } catch (e) { body.innerHTML = '<div class="empty">读不出来</div>'; }
+      void load();
+    });
+    body.querySelectorAll<HTMLElement>('[data-rename]').forEach((b) => {
+      b.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const id2 = String(b.dataset.rename || '');
+        const name = window.prompt('改个名字', b.dataset.name || '');
+        if (!name) return;
+        if (isMsId(id2)) {
+          msRename(id2, name);
+          if (id2 === sessionId) { sessionName = name; paintSessionName(); }
+          void load();
+          return;
+        }
+        /* 电脑那边的会话：改名要回到电脑去做 */
+        await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id: id2, name } }) });
+        if (id2 === sessionId) { sessionName = name; paintSessionName(); }
+        void load();
+      });
+    });
   };
-  const createSessionUI = async (): Promise<void> => {
-    const name = window.prompt('新会话叫什么', '新会话');
-    if (!name) return;
-    await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'new', name } }) });
-    await load();
-  };
-  const renameSessionUI = async (id2: string, name: string): Promise<void> => {
-    await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id: id2, name } }) });
-    if (id2 === sessionId) { sessionName = name; paintSessionName(); }
-    await load();
-  };
-  await load();
+  void load();
 }
 
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
