@@ -209,6 +209,8 @@
         box-shadow: -12px 0 30px rgba(0,0,0,.22);
         transform: translateX(100%); visibility: hidden;
         transition: transform .22s ease, visibility .22s;
+        /* 会话抽屉滑入/滑出时不许露到右栏外面去（第二百零四轮） */
+        overflow: hidden;
       }
       .chat.is-on { transform: translateX(0); visibility: visible; }
       /* 会话抽屉：从 AI 抽屉的左边再滑一层出来（第二百零二轮）。
