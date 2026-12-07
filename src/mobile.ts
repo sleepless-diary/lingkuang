@@ -87,8 +87,6 @@ let codexView: 'list' | 'graph' = 'list';
 /** 设定库当前所在文件夹（相对世界根，'' = 根）。第一百八十二轮：列表不再是全平铺 */
 let folder = '';
 let graphCache: { world: string; g: Graph } | null = null;
-/** 这一问引用的原文（点「引用」挑一条，原文整段带过去） */
-let quotes: { name: string; text: string }[] = [];
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
 let sessionId = (() => { try { return localStorage.getItem('lk-session') || ''; } catch (e) { return ''; } })();
 let sessionName = sessionId ? '会话' : '主会话';
@@ -205,9 +203,7 @@ function renderShell(): void {
     <div class="chat" id="chat">
       <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
-      <div class="quotes" id="quotes"></div>
       <div class="say">
-        <button class="plain" id="quote">引用</button>
         <input id="say" placeholder="比如：把艾拉的正文补两句" autocomplete="off" />
         <button id="send">发</button>
       </div>
@@ -215,11 +211,6 @@ function renderShell(): void {
     <div class="sheet" id="sheet">
       <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dback">返回</button></div>
       <div class="sheet__body"><div class="doc__meta" id="dm"></div><div class="doc" id="db"></div></div>
-    </div>
-    <div class="sheet" id="pick">
-      <div class="sheet__head"><h2>选一条引用</h2><button class="plain" id="pkclose">关闭</button></div>
-      <div id="pkcrumbs"></div>
-      <div class="fill" id="pkpane"></div>
     </div>`;
   /* 设定库页没有下拉框（世界走面包屑）；其余三格才要选世界 */
   document.getElementById('w')?.addEventListener('change', (e) => {
@@ -238,7 +229,6 @@ function renderShell(): void {
     });
   });
   (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
-  (document.getElementById('pkclose') as HTMLElement).addEventListener('click', () => { closePick(); });
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => {
     (document.getElementById('chat') as HTMLElement).classList.add('is-on');
     (document.getElementById('say') as HTMLInputElement).focus();
@@ -246,7 +236,7 @@ function renderShell(): void {
   (document.getElementById('cx') as HTMLElement).addEventListener('click', () => {
     (document.getElementById('chat') as HTMLElement).classList.remove('is-on');
   });
-  (document.getElementById('quote') as HTMLElement).addEventListener('click', () => openQuoter());
+  /* 引用按钮已去掉（第一百九十四轮）：发消息时自动带「我在看什么」，不用手动挑 */
   (document.getElementById('sname') as HTMLElement).addEventListener('click', () => { void openSessions(); });
   document.getElementById('msgs')?.addEventListener('click', (ev) => {
     const w = (ev.target as HTMLElement).closest<HTMLElement>('.wl');
@@ -661,21 +651,13 @@ function bindRows(root: HTMLElement): void {
   root.querySelectorAll<HTMLElement>('.row').forEach((row) => {
     row.addEventListener('click', () => {
       const e = list.find((x) => x.id === row.dataset.id);
-      if (!e) return;
-      if (pickMode) {                      /* 选引用模式：点一条就选中，然后关面板 */
-        addQuote(e);
-        closePick();
-        (document.getElementById('say') as HTMLInputElement)?.focus();
-        return;
-      }
-      openDoc(e);
+      if (e) openDoc(e);
     });
   });
   root.querySelectorAll<HTMLElement>('.folder').forEach((f) => {
     f.addEventListener('click', () => {
       folder = f.dataset.folder || '';
       query = '';
-      if (pickMode) { renderPick(); return; }   /* 面板内的导航只重画面板 */
       /* 进了某个世界 ⇒ 同步 activeWorld（时间线/地图/实验室跟着走） */
       const n = codexWorld();
       if (n) {
@@ -1007,18 +989,27 @@ function pushMsg(cls: string, text: string): HTMLElement | null {
   return el;
 }
 
+/** 手机此刻在看什么 —— 拼在每条消息前面，省得每次手动引用（第一百九十四轮）。
+ *  在看某条文档 ⇒ 报它的路径；只在文件夹里 ⇒ 报文件夹路径。 */
+function contextLine(): string {
+  if (!codexWorld()) return '';
+  const parts = folder.split('/');
+  if (curDoc) {
+    const p = String(curDoc.path || '');
+    return p ? `【我在看：${p}】` : `【我在看：${curDoc.name}】`;
+  }
+  return `【我在看：${parts.join(' / ')}】`;
+}
+
 async function say(): Promise<void> {
   const input = document.getElementById('say') as HTMLInputElement | null;
   const btn = document.getElementById('send') as HTMLButtonElement | null;
   const raw = (input?.value || '').trim();
-  const text = quotes.length
-    ? quotes.map((q) => `【引用「${q.name}」原文】\n${q.text || '（这条没有正文）'}`).join('\n\n') + '\n\n' + raw
-    : raw;
-  if (!text.trim() || busy) return;
+  if (!raw || busy) return;
+  const ctx = contextLine();
+  const text = ctx ? `${ctx}\n${raw}` : raw;
   if (input) input.value = '';
-  pushMsg('is-user', raw || '（见上面引用的原文）');
-  quotes = [];
-  renderQuotes();
+  pushMsg('is-user', raw);
   busy = true;
   if (btn) btn.disabled = true;
   const ai = pushMsg('is-ai', '…');
@@ -1118,60 +1109,6 @@ async function openSessions(): Promise<void> {
     await load();
   };
   await load();
-}
-
-function renderQuotes(): void {
-  const box = document.getElementById('quotes');
-  if (!box) return;
-  box.innerHTML = quotes.map((q, i) => `<span class="qchip" data-i="${i}">${escapeHtml(q.name)} <b>×</b></span>`).join('');
-  box.querySelectorAll<HTMLElement>('.qchip').forEach((c) => {
-    c.addEventListener('click', () => { quotes.splice(Number(c.dataset.i), 1); renderQuotes(); });
-  });
-  box.style.display = quotes.length ? 'flex' : 'none';
-}
-
-/** 引用一条（同名不重复加） */
-function addQuote(e: Entry): void {
-  if (!quotes.some((q) => q.name === e.name)) quotes.push({ name: e.name, text: (e.text || '').trim() });
-  renderQuotes();
-}
-
-/* ── 引用选择（第一百九十三轮）──
-   点「引用」时：正在看某条文档 ⇒ 直接引用它；没在看 ⇒ 打开选条面板（带文件夹导航）。
-   面板复用的是同一份列表渲染和同一个 folder 状态，关掉时把 folder 还原，不会打乱主列表位置。 */
-let pickMode = false;
-let pickSavedFolder = '';
-
-function openQuoter(): void {
-  if (curDoc) { addQuote(curDoc); return; }
-  openPick();
-}
-
-function openPick(): void {
-  pickSavedFolder = folder;
-  pickMode = true;
-  folder = pickSavedFolder;
-  document.getElementById('pick')?.classList.add('is-on');
-  renderPick();
-}
-
-function closePick(): void {
-  pickMode = false;
-  folder = pickSavedFolder;
-  document.getElementById('pick')?.classList.remove('is-on');
-  renderView();
-}
-
-function renderPick(): void {
-  const c = document.getElementById('pkcrumbs');
-  const pane = document.getElementById('pkpane');
-  if (!c || !pane) return;
-  c.innerHTML = crumbsHtml();
-  c.querySelectorAll<HTMLElement>('.crumb[data-folder]').forEach((b) => {
-    b.addEventListener('click', () => { folder = b.dataset.folder || ''; query = ''; renderPick(); });
-  });
-  pane.innerHTML = listHtml();
-  bindRows(pane);
 }
 
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
