@@ -986,12 +986,11 @@ function layout(g: Graph): Graph {
   if (link.length) {
     const layers = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(link.length) / 2)));
     const per = Math.ceil(link.length / layers);
-    const SP = 40;              /* 相邻两个点想要的弧长（像素），半径太小就会叠 */
+    const SP = 40;
     let prev = 0;
     for (let L = 0; L < layers; L++) {
       const slice = link.slice(L * per, (L + 1) * per);
       if (!slice.length) break;
-      /* 半径 = max(上一圈半径 + SP*1.4, 让这一圈周长放得下 slice.length 个点) */
       const need = (slice.length * SP) / (Math.PI * 2);
       const radius = Math.max(prev + SP * 1.4, need);
       place(slice, radius, (L * 0.37) % (Math.PI * 2));
