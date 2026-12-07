@@ -72,6 +72,7 @@ const READ_TOOLS: ToolSpec[] = [
   { name: 'read_entity', title: '看一条设定', desc: '读出某条设定的类型、全部字段与正文', args: '{ name: 名字 }' },
   { name: 'list_nodes', title: '列出事件', desc: '列出当前时间线上的事件（年份 + 标题 + 种类）', args: '{}' },
   { name: 'search', title: '搜一搜', desc: '在世界里按关键词搜设定与事件，给名字和年份', args: '{ q: 关键词 }' },
+  { name: 'open_entity', title: '带创作者去看', desc: '把创作者当前的界面直接跳到某条设定（手机端会翻到那一条；桌面端不抢焦点）。创作者问「打开/看看/带我去 X」时用它，比只报名字好', args: '{ name: 名字 }' },
   /* ⭐ 片 1（2026-09-28）：灵框**外**的文件 —— 只读三件，白名单由主进程把关（`src/ui/agent-fs.ts`） */
   { name: 'list_files', title: '列文件夹', desc: '列出某个文件夹里有什么（目录 / 名字 / 大小 / 改动时间）', args: '{ path: 文件夹绝对路径 }', needsFs: true },
   { name: 'read_file', title: '读文件', desc: '读一个文本文件的内容（2 MB 以内）', args: '{ path: 文件绝对路径 }', needsFs: true },
@@ -942,6 +943,15 @@ async function runWebTool(call: ToolCall): Promise<string> {
   return `【网页】${d.title || '(无标题)'}\n${d.url}\n（正文 ${d.chars} 字${d.truncated ? '，只给了前面一段' : ''}）\n${d.text}`;
 }
 
+/** 「带创作者去看」的接收端（第一百九十五轮）
+ *  工具本身跑在渲染进程，但界面跳转要各个宿主自己接：
+ *   · 手机端 —— remote-bridge 注册后 emit 一个 navigate 事件，手机翻到那一条；
+ *   · 桌面端 —— 暂不接（按既定边界：手机说话不抢电脑前那个人的焦点）。 */
+let navigateHandler: ((target: { name: string }) => void) | null = null;
+export function setNavigateHandler(fn: ((target: { name: string }) => void) | null): void {
+  navigateHandler = fn;
+}
+
 /** 返回给模型看的文本结果（人话，别太长）。
  *  ⭐ 是 **async** 的：灵框外的文件读要走主进程 IPC（`fs:*` 通道）。唯一调用点 = `src/ui/agent.ts`
  *  `runTurn()` 里那句 `const out = await runReadTool(call, host.store)`。 */
@@ -949,6 +959,14 @@ export async function runReadTool(call: ToolCall, store: Store): Promise<string>
   const ws = currentWorld(store);
   const a = call.args;
   switch (call.tool) {
+    case 'open_entity': {
+      const name = str(a.name).trim();
+      const e = findEntity(ws, name);
+      if (!e) return `没找到叫「${name}」的设定，没法带他去看。`;
+      if (!navigateHandler) return `已经把「${e.name}」指出来了（当前宿主不支持自动跳转）。`;
+      navigateHandler({ name: e.name });
+      return `已把创作者带到「${e.name}」（${typeName(ws, e)}）。`;
+    }
     case 'list_entities': {
       const want = str(a.type);
       const byType = new Map<string, string[]>();

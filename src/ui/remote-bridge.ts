@@ -13,6 +13,7 @@
  */
 
 import { ensureAgentStore, isAgentRunning, pushAgentMessage, runTurn, setAgentSession, type AgentRunHost } from './agent';
+import { setNavigateHandler } from './agent-tools';
 import { listSessions, createSession, renameSession } from './ai-sessions';
 import { diffWorldsets, changeLabel } from './agent-diff';
 import { removeEntity, removeNode } from '../store/actions';
@@ -37,6 +38,8 @@ export function mountRemoteBridge(store: Store): void {
 
   api.onRemoteSay(async ({ id, text, session }) => {
     const say = (event: string, data?: unknown) => emit({ id, event, data });
+    /* 第一百九十五轮：「带创作者去看」——工具在渲染进程跑，这里把它翻成手机能懂的 navigate 事件 */
+    setNavigateHandler((t) => say('navigate', t));
     if (isAgentRunning()) {
       say('error', { message: '桌面上正好有一轮在跑 —— 等它说完再试' });
       say('done', {});
@@ -62,6 +65,7 @@ export function mountRemoteBridge(store: Store): void {
     } catch (e) {
       say('error', { message: e instanceof Error ? e.message : String(e) });
     } finally {
+      setNavigateHandler(null);   /* 这一轮结束就摘掉，免得上一次的回调挂在这儿 */
       /* 改了什么：这一轮真动过数据才发 —— 纯聊天不该弹一张空卡 */
       try {
         const changes = diffWorldsets(before as never, store.data.worldsets as never);

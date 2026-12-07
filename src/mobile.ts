@@ -1157,6 +1157,19 @@ function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
     return;
   }
   if (ev === 'changes') { renderChanges(payload); return; }
+  /* 第一百九十五轮：AI 用 open_entity 工具带我们去看某一条 —— 直接把那条翻出来 */
+  if (ev === 'navigate') {
+    const target = findByName(String(payload.name || ''));
+    if (target) {
+      const w = codexWorld();
+      /* 跨世界跳：先把 folder 落到那条所在的世界，列表才不会错位 */
+      const owner = (state?.worlds ?? []).find((x) => x.entries.some((e) => e.id === target.id));
+      if (owner && owner.name !== w) { folder = owner.name; query = ''; renderView(); }
+      openDoc(target);
+      (document.getElementById('chat') as HTMLElement)?.classList.remove('is-on');
+    }
+    return;
+  }
   if (ev === 'error') { ai?.remove(); pushMsg('is-err', payload.message || '出错了'); return; }
   if (ev === 'done') { if (ai && !ai.textContent?.trim()) ai.remove(); }
 }
