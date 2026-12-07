@@ -98,6 +98,16 @@
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       }
       .hit__snip mark { background: var(--accent); color: var(--accent-on); border-radius: 3px; padding: 0 2px; }
+      /* 从搜索点进来时，正文里那个词呼吸两下（第二百一十一轮） */
+      .doc mark.pulse, #db mark.pulse {
+        background: var(--accent); color: var(--accent-on);
+        border-radius: 3px; padding: 0 2px;
+        animation: lkpulse .75s ease 2;
+      }
+      @keyframes lkpulse {
+        0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+        50%      { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 45%, transparent); }
+      }
 
       /* ── 第一百八十二轮：文件夹 + 面包屑 ── */
       .crumbs {

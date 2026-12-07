@@ -922,7 +922,7 @@ function bindRows(root: HTMLElement): void {
   const list = filtered();
   const open = (id: string | undefined) => {
     const e = list.find((x) => x.id === id);
-    if (e) openDoc(e);
+    if (e) openDoc(e, query.trim() || undefined);
   };
   root.querySelectorAll<HTMLElement>('.row').forEach((row) => {
     row.addEventListener('click', () => open(row.dataset.id));
@@ -1217,10 +1217,14 @@ function showDoc(e: Entry): void {
   (document.getElementById('sheet') as HTMLElement).classList.add('is-on');
 }
 
-/** 从列表点进来：栈清空 */
-function openDoc(e: Entry): void {
+/** 从列表点进来：栈清空。`hit` = 从搜索结果进来的话，把命中的词卷到眼前 */
+function openDoc(e: Entry, hit?: string): void {
   docStack = [];
   showDoc(e);
+  if (hit) {
+    const db = document.getElementById('db');
+    if (db) setTimeout(() => highlightIn(db, hit), 60);   /* 等排版落定再量位置 */
+  }
 }
 
 /** 返回：有栈就退一层，没栈就关掉 */
@@ -1694,6 +1698,33 @@ function renderMsgs(): void {
     if (el) { el.classList.add('doc'); el.innerHTML = renderAi(m.content); bindAiLinks(el); }
   }
   box.scrollTop = box.scrollHeight;
+}
+
+/** 在正文里找到这个词，卷到屏幕中间，并呼吸两下（第二百一十一轮：搜索结果点进来要能看见命中的地方）。 */
+function highlightIn(root: HTMLElement, word: string): void {
+  const w = word.trim();
+  if (!w) return;
+  const lower = w.toLowerCase();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n: Node | null = walker.nextNode();
+  while (n) {
+    const t = n as Text;
+    const v = t.nodeValue || '';
+    const i = v.toLowerCase().indexOf(lower);
+    if (i >= 0) {
+      const before = document.createTextNode(v.slice(0, i));
+      const mark = document.createElement('mark');
+      mark.className = 'pulse';
+      mark.textContent = v.slice(i, i + w.length);
+      const after = document.createTextNode(v.slice(i + w.length));
+      t.parentNode?.replaceChild(before, t);
+      before.after(mark);
+      mark.after(after);
+      mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    n = walker.nextNode();
+  }
 }
 
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
