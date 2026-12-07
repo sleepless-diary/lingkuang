@@ -98,15 +98,16 @@
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       }
       .hit__snip mark { background: var(--accent); color: var(--accent-on); border-radius: 3px; padding: 0 2px; }
-      /* 从搜索点进来时，正文里那个词呼吸两下（第二百一十一轮） */
+      /* 从搜索点进来时，那个词保持正常文字，外面叠一层发光呼吸两下（第二百一十三轮）。
+         不用绿底块 —— 整块变色在正文里太抢眼，像被高亮笔涂了一道。 */
       .doc mark.pulse, #db mark.pulse {
-        background: var(--accent); color: var(--accent-on);
-        border-radius: 3px; padding: 0 2px;
-        animation: lkpulse .75s ease 2;
+        background: transparent; color: inherit;
+        border-radius: 3px;
+        animation: lkpulse .8s ease 2;
       }
       @keyframes lkpulse {
-        0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
-        50%      { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 45%, transparent); }
+        0%, 100% { text-shadow: none; }
+        50%      { text-shadow: 0 0 9px var(--accent), 0 0 20px var(--accent); }
       }
 
       /* ── 第一百八十二轮：文件夹 + 面包屑 ── */
