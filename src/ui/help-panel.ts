@@ -20,6 +20,8 @@ interface Api {
   openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   openDataDir?: () => Promise<{ ok: boolean; path?: string }>;
   appInfo?: () => Promise<{ version?: string; dataDir?: string; vault?: string }>;
+  /* 手机远端（第一百七十四轮）：地址与配对码都在这儿拿 */
+  remoteInfo?: () => Promise<{ ok: boolean; token?: string; urls?: string[]; port?: number; error?: string }>;
 }
 
 const KEYS: [string, string][] = [
@@ -83,6 +85,11 @@ export function openHelpPanel(_store: Store): () => void {
         <button id="lk-help-manual" class="lk-btn lk-btn--sm">打开使用手册</button>
         <button id="lk-help-data" class="lk-btn lk-btn--ghost lk-btn--sm">打开数据目录</button>
       </div>
+      <div class="lk-help__sec">手机</div>
+      <div class="lk-help__row"><span class="lk-help__v" id="lk-help-phone">正在取地址…</span></div>
+      <div class="lk-help__acts">
+        <button id="lk-help-copy" class="lk-btn lk-btn--ghost lk-btn--sm">复制地址（含配对码）</button>
+      </div>
       <div class="lk-help__foot" id="lk-help-foot">灵框 LingKuang</div>
     </div>`;
 
@@ -104,6 +111,20 @@ export function openHelpPanel(_store: Store): () => void {
     if (info.dataDir) parts.push(`数据：${info.dataDir}`);
     foot.textContent = parts.join(' · ');
   }).catch(() => { /* 版本拿不到就算了 */ });
+
+  /* 手机地址 + 配对码：拿不到就说清楚（端口被占 / 面板没接上 IPC），别留一句"正在取地址…" */
+  void api?.remoteInfo?.().then((info) => {
+    const box = el.querySelector('#lk-help-phone');
+    if (!box) return;
+    if (!info || !info.ok) { box.textContent = '远端没起来（端口被占？）' + (info?.error ? '：' + info.error : ''); return; }
+    const url = (info.urls && info.urls[0]) || `http://127.0.0.1:${info.port}/`;
+    const full = `${url}?t=${info.token}`;
+    box.textContent = `${url}  ·  配对码 ${info.token}`;
+    el.querySelector('#lk-help-copy')?.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(full).then(() => { box.textContent = '已复制，手机上打开就行'; })
+        .catch(() => { box.textContent = full; });   /* 剪贴板被禁就显示全文，手抄 */
+    });
+  }).catch(() => { /* 拿不到不影响面板其余部分 */ });
 
   onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') closeHelpPanel(); };
   onOutside = (e: MouseEvent): void => {

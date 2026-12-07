@@ -49,6 +49,11 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   indexRebuild: () => ipcRenderer.invoke('index:rebuild'),
   indexSearch: (q, limit) => ipcRenderer.invoke('index:search', { q, limit }),
   indexGraph: (world) => ipcRenderer.invoke('index:graph', { world }),
+  /* 手机远端（第一百七十四轮）：主进程把手机说的那句转进来，这一侧把过程/回复转回去；
+     `remoteInfo` 用来在桌面显示"手机地址 + 配对码" */
+  onRemoteSay: (cb) => { ipcRenderer.on('remote:say', (_e, msg) => cb(msg)); },
+  remoteEmit: (payload) => ipcRenderer.send('remote:event', payload),
+  remoteInfo: () => ipcRenderer.invoke('remote:info'),
   /* 「帮助」面板：打开使用手册 / 打开数据目录 / 版本信息 */
   openExternal: (url) => ipcRenderer.invoke('app:open-external', { url }),
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),

@@ -39,6 +39,7 @@
       "index-build.js",
       "vault-config.js",
       "preload.js",
+      "remote-server.js",
       "mcp-server.js",
       "package.json",
       "app-dist/**/*",

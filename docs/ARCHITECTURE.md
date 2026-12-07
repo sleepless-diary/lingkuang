@@ -23,6 +23,9 @@
 | `preload.js` | contextBridge 安全桥，**2026-09-29 起还摆了 `lingkuangAPI.web = { search, fetch }`（联网）与 `pathForFile(file)`（`webUtils.getPathForFile` —— 拖进会话的文件靠它换磁盘路径，Electron 30 起 `File.path` 没了）**，暴露 `window.lingkuangAPI`（**2026-09-28 片 1 起**多一组 `fs`：`roots`/`addRoot`/`removeRoot`/`setRootWrite`/`list`/`read`/`search`/`write`/**`remove`**（删文件 = 主进程 `shell.trashItem` ⇒ 系统回收站），另有 `vaultEnsureWorld(name)`（建世界时把 vault 目录一起建出来） —— 全是定点通道，**本层没有通用 fs**：想加通道先改 `main.js`；片 4（2026-10-15）又多两个**只读**通道 `fs.readMany(payload)` / `fs.importStatus(payload)`（批量读 + 导入进度）） |
 | `index.html` | Vite 入口（`<div id="app">` + `<script src="/src/main.ts">`） |
 | `index-build.js` | **派生索引**（2026-12-07，第一百七十二轮）：vault → `userData/index-v1.json`，供双链 / 反链 / 全文搜索 / 关系图。纯函数、不 require electron（主进程 `require('./index-build.js')`，守卫 `tools/roundtrip/index.cjs` 吃同一份）。⚠️ **它只是缓存**：建索引只读文件、一个字节都不写回，删掉 / 改坏下次重建；不进 vault、不进备份、不参与「谁是真相」。增量靠 `files[rel] = [mtimeMs, size, id]`，**认不得的文件也要缓存**（否则每次查询都重读那几份索引笔记，增量就是假的）。入口：`buildIndex({ root, prev, force })` / `searchIndex(idx, q, limit)` / `graphOf(idx, world)` |
+| `remote-server.js` | **手机远端服务**（第一百七十四轮，2026-12-07）：手机不是第二份灵框，是这台电脑的遥控器。`/api/state`（索引快照，只读）/ `/api/say`（转给渲染进程里的助手，SSE 流回）/ 静态页（`app-dist/mobile.html`）。⚠️ 三条边界：所有 `/api/*` 要 token（`userData/remote.json`，首启生成）；**这里不写任何用户数据**（写盘只有 store → actions → IPC 一条路）；起不来（端口被占 / 防火墙）不影响灵框。监听 `0.0.0.0:8787` |
+| `src/ui/remote-bridge.ts` | 手机那一侧的问话接到**桌面这份助手**（第一百七十四轮）：`mountRemoteBridge(store)` 挂 `remote:say` → `ensureAgentStore()` → `runTurn()`，用 `box:null` 的宿主跑，过程走 `note`、回复走 `push`。⚠️ 不打开面板、不抢焦点、不改选中条目 —— 手机说话不该打断电脑前正在干活的人 |
+| `src/mobile.ts` + `mobile.html` | **手机页**（第一百七十四轮）：列表 / 阅读 / 悬浮球对话三块，**不复用** 146KB 的 `src/style.css`（那里面全是三栏与拖拽），自己一套 15px 起。Vite 第二个入口，产物 `app-dist/mobile.html` |
 | `mcp-server.js` | MCP 服务器（`query_timeline` / `query_node` / `search_world` / `query_loop`） |
 | `src/main.ts` | 渲染进程入口，创建 store → 渲染 shell。**2026-10-17（第八十九轮）**：vault 回扫那一段（`store.update((d) => { d.worldsets = newData.worldsets; }, { undo: false, keepRedo: true })`，`vaultToWorldData()` 重建的结果是**整份替换**）之后补一句 `store.reseatSelection()` —— 刚建好、还没有目录的空时间线在重建里可能落不到，游标于是悬空（真机：助手 `create_node` 报「当前没有打开的时间线（这个世界连一条时间线都还没有）」，然后**又建了一条同名「主线」**） |
 | `src/calendar.ts` | **历法系统**：可编辑历法模型（`Calendar`/`TimePoint`/`toEpoch`/`fromEpoch`），默认公历 |
@@ -4131,4 +4134,21 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
   另外它的 keydown 必须比 `doc-editor` 的 Tab 缩进**先挂**（`stopImmediatePropagation`），否则 Tab 先插两个空格。
 
 守卫：`tools/e2e/wikilink.cjs` **13/13**（弹候选 / 过滤 / 回车插入 / 预览链接 / 点击跳转 / 红链）；
+前置 `node tools/e2e/seed-wikilink.cjs`。
+## 2026-12-07 · 手机远端（第一百七十四轮）
+
+用户 2026-12-07：「手机读加 AI 修改内容」+ 底栏四格 + AI 悬浮球。这一轮把**链路**打通，UI 只做了读与说。
+
+- **形态**：桌面起 HTTP 服务（`remote-server.js`），手机浏览器打开 `http://<局域网或 Tailscale>:8787/?t=<配对码>`。
+  数据、AI、工具执行全在桌面；手机只读快照、只发一句话。
+- **为什么手机不自己跑 AI**：`agent-tools.ts` 那 20 多个动作全长在渲染进程的 `store` 上（读设定、查事件、改节点、写文件）。
+  另写一套 = 第二套行为，迟早在「手机上删了、桌面却没删」这种地方分叉。
+- **鉴权**：token 在 `userData/remote.json`（首启生成）；`/api/*` 一律要它，静态页不要。
+  地址与配对码在桌面「帮助」面板最下面那块，点「复制地址」直接复制带 `?t=` 的完整地址。
+- **不写盘**：服务端只读索引 + 转发，写盘仍然只有 store → actions → IPC 一条路。
+- **同一格会话**：手机那一问走 `pushAgentMessage()` 进主会话，和第二问之间是有记忆的
+  （守卫 ④ 就是用「第二问喂给模型的条数」证明的，不去翻落盘文件 —— 落盘位置随时会变，行为不会）。
+- **v1 边界**：流式增量没有（只有 `note` 状态行 + 最终整段回复）；手机上不能改，只能读和说。
+
+守卫：`tools/e2e/remote.cjs` **11/11**（401 / 手机页 / 状态 / SSE 回话 / 记忆）；
 前置 `node tools/e2e/seed-wikilink.cjs`。

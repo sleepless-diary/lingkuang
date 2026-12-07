@@ -864,6 +864,13 @@ export interface AgentRunHost {
 /** 有没有一次提问正在跑（跨入口共用：AI 页靠它挡重复发送） */
 export function isAgentRunning(): boolean { return busy; }
 
+/** 让「手机端那一问」也能跑（第一百七十四轮）：它和浮层 / AI 页**共用同一格会话与同一套工具**，
+ *  所以只需要把模块级的 store 接上，不另起一套循环。 */
+export function ensureAgentStore(s: Store): void { if (!store) store = s; }
+
+/** 远端那一问的回复也要进同一格会话（`pushHistory` 是浮层与 AI 页共用的写入口）。 */
+export function pushAgentMessage(m: ChatMsg): void { pushHistory(m); }
+
 /** 助手浮层那个宿主 */
 function panelHost(): AgentRunHost {
   return {

@@ -1,0 +1,164 @@
+/** 灵框 · 手机远端服务（2026-12-07，第一百七十四轮）
+ *
+ *  一句话：**手机不开第二份灵框，它只是这台电脑的遥控器**。
+ *  数据、AI、工具执行全在桌面发生；手机只负责"读"和"说"，改由桌面那份现成的助手去做。
+ *
+ *  为什么这么切（用户 2026-12-07 定的方向）：
+ *    · 手机上复刻沙盘（拖时间线、缩地图）等于重做交互层，几个月，手指上还别扭；
+ *    · 而"读 + 让 AI 改"这件事，桌面已经全有了 —— 手机只要一条信道。
+ *  所以这一层的全部职责就是：鉴权、喂状态、把一句话转给渲染进程里的助手、把结果流回去。
+ *
+ *  ⚠️ 三条边界：
+ *    · 所有 `/api/*` 都要 token（`userData/remote.json`，首启生成）。没有 token 只能拿到登录页。
+ *    · 这里**不碰 vault、不写任何文件** —— 写盘仍由渲染进程那套（store → actions → IPC）负责，
+ *      否则就会有两条写入口、两套冲突规则。
+ *    · 启动失败（端口被占）只记一条日志，绝不影响灵框本身。
+ */
+
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+function newToken() {
+  return crypto.randomBytes(18).toString('base64url');
+}
+
+function readBody(req, limit = 200 * 1024) {
+  return new Promise((resolve, reject) => {
+    let n = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > limit) { reject(new Error('请求体太大')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * @param {object} opts
+ * @param {string} opts.root        app-dist 的绝对路径（静态文件从这儿出）
+ * @param {string} opts.token       鉴权 token
+ * @param {number} opts.port
+ * @param {() => object} opts.getState         状态快照（同步；由 main.js 组装）
+ * @param {(text: string, emit: (ev: string, data: object) => void) => Promise<void>} opts.onSay
+ *        「帮我改/查」—— 转发给渲染进程里的助手，边跑边 emit
+ * @returns {{ server: import('http').Server, close: () => void }}
+ */
+function createRemoteServer(opts) {
+  const { root, token, port, getState, onSay } = opts;
+
+  const authed = (req, url) => {
+    const h = String(req.headers['x-lk-token'] || '');
+    const q = url.searchParams.get('t') || '';
+    return h === token || q === token;
+  };
+
+  const serveStatic = (req, res, url) => {
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === '/' || rel === '') rel = '/mobile.html';
+    /* 只允许 app-dist 里的文件：`..` 一律拒（这是唯一的路径边界） */
+    const abs = path.normalize(path.join(root, rel));
+    if (!abs.startsWith(path.normalize(root))) { res.writeHead(403); res.end('forbidden'); return; }
+    fs.readFile(abs, (err, buf) => {
+      if (err) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('not found'); return; }
+      res.writeHead(200, { 'content-type': MIME[path.extname(abs)] || 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(buf);
+    });
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    try {
+      if (url.pathname === '/api/ping') {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, name: '灵框', need: 'token' }));
+        return;
+      }
+      if (!url.pathname.startsWith('/api/')) { serveStatic(req, res, url); return; }
+
+      if (!authed(req, url)) {
+        res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: '没带配对码' }));
+        return;
+      }
+
+      if (url.pathname === '/api/state') {
+        const state = getState();
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(state));
+        return;
+      }
+
+      if (url.pathname === '/api/say' && req.method === 'POST') {
+        const raw = await readBody(req);
+        let body = {};
+        try { body = JSON.parse(raw || '{}'); } catch (e) { body = {}; }
+        const text = String(body.text || '').trim();
+        if (!text) {
+          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: '空的' }));
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        });
+        const emit = (ev, data) => {
+          try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch (e) { /* 手机断了就算了 */ }
+        };
+        emit('start', { at: Date.now() });
+        try { await onSay(text, emit); } catch (e) {
+          emit('error', { message: e && e.message ? e.message : String(e) });
+        }
+        emit('done', { at: Date.now() });
+        res.end();
+        return;
+      }
+
+      res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: '没有这个接口' }));
+    } catch (err) {
+      try {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: String(err) }));
+      } catch (e) { /* 头已经发出去了 */ }
+    }
+  });
+
+  server.on('error', () => { /* 端口被占：起不来就起不来，不许影响灵框 */ });
+  server.listen(port, '0.0.0.0');
+  return { server, close: () => { try { server.close(); } catch (e) { /* 已经关了 */ } } };
+}
+
+/** 本机能被手机访问的地址（局域网 + Tailscale 都在这儿，挑第一个非回环 IPv4） */
+function lanUrls(port) {
+  const os = require('os');
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const ni of list || []) {
+      if (!ni || ni.family !== 'IPv4' || ni.internal) continue;
+      out.push(`http://${ni.address}:${port}/`);
+    }
+  }
+  return out;
+}
+
+module.exports = { createRemoteServer, newToken, lanUrls };

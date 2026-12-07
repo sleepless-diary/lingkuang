@@ -9,6 +9,7 @@ import { watchActivity } from './ui/agent-activity';
 import { restoreSession, watchSession } from './ui/session';
 import { loadSettings } from './ui/settings';
 import { applyTheme } from './ui/theme';
+import { mountRemoteBridge } from './ui/remote-bridge';
 /* 颜色/间距/字号的**唯一来源**：先 tokens、后 style.css。
    style.css 只覆盖「几何 + 应用字体 + AE 风小圆角」，不再自己抄一份颜色——
    以前两处各写一份，值漂移出 4 处不一致，且 --danger/--warn/--meta/--space-1/2
@@ -581,6 +582,9 @@ async function main() {
      要靠点它）、**必须在 `watchSession()` 之前**（否则启动时的默认世界/时间线会先把存档盖掉）。 */
   restoreSession(store);
   watchSession(store);
+  /* 手机远端（第一百七十四轮）：把「手机说的那一句」接到同一个助手 / 同一格会话上。
+     挂在这里而不是更早：runTurn 要用 store，而 store 到这一步才是最终那份。 */
+  mountRemoteBridge(store);
   /* 判损横幅必须挂在壳渲染之后（宿主 #lk-alerts 在那之前不存在）。
      放在这里而不是 loadData 里：横幅要说的话取决于「vault 有没有兜住」，
      而那要等 vault 扫描完才知道。 */

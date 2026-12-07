@@ -1193,6 +1193,99 @@ ipcMain.handle('index:graph', (e, { world } = {}) => {
   catch (err) { return { ok: false, error: String(err) }; }
 });
 
+/* ══ 手机远端（第一百七十四轮）════════════════════════════════════════
+   手机不是第二份灵框，是这台电脑的遥控器：
+     · 读 —— `/api/state` 吐一份索引快照（`index-build.js` 那套，只读）
+     · 说 —— `/api/say` 转成 `remote:say` 给渲染进程里**现成的助手**（工具 / 权限 / 写盘全不变），
+       过程与回复再原路流回手机
+   这里**不写任何用户数据**：写盘只有一条路（store → actions → IPC），别再开第二条。
+   token 在 `userData/remote.json`：没有它就生成；手机端所有 `/api/*` 都要它。 */
+const remoteSrv = require('./remote-server.js');
+let remote = null;
+const remotePending = new Map();
+
+function REMOTE_FILE() { return path.join(app.getPath('userData'), 'remote.json'); }
+
+function remoteConfig() {
+  try { return JSON.parse(fs.readFileSync(REMOTE_FILE(), 'utf8')) || {}; } catch (e) { return {}; }
+}
+
+function remoteToken() {
+  const cfg = remoteConfig();
+  if (typeof cfg.token === 'string' && cfg.token.length >= 8) return cfg.token;
+  const token = remoteSrv.newToken();
+  try {
+    fs.mkdirSync(path.dirname(REMOTE_FILE()), { recursive: true });
+    fs.writeFileSync(REMOTE_FILE(), JSON.stringify({ token, port: Number(cfg.port) || 8787 }, null, 2), 'utf8');
+  } catch (e) { /* 存不下就这次会话有效 */ }
+  return token;
+}
+
+/** 手机要的只有「哪个世界有哪些条目 + 正文」。直接从派生索引拿 —— 它已经是解析好的。 */
+function remoteState() {
+  const idx = ensureIndex(false);
+  const worlds = {};
+  for (const e of Object.values(idx.entries)) {
+    const w = worlds[e.world] || (worlds[e.world] = { name: e.world, entries: [] });
+    w.entries.push({ id: e.id, name: e.name, kind: e.kind, type: e.type, timeline: e.timeline, year: e.year, text: e.text });
+  }
+  return { ok: true, generatedAt: Date.now(), worlds: Object.values(worlds) };
+}
+
+/** 把手机那一问交给渲染进程，等它把过程与回复 emit 回来（10 分钟兜底，别让手机转圈转到天荒地老） */
+function remoteSay(text, emit) {
+  const win = mainWin;
+  if (!win || win.isDestroyed()) {
+    emit('error', { message: '桌面窗口没开着 —— 手机上只能等人回来' });
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => {
+      remotePending.delete(id);
+      emit('error', { message: '桌面这一轮超过 10 分钟了，先停下' });
+      resolve();
+    }, 10 * 60 * 1000);
+    remotePending.set(id, { emit, timer, resolve });
+    win.webContents.send('remote:say', { id, text });
+  });
+}
+
+ipcMain.on('remote:event', (e, msg) => {
+  const p = msg && remotePending.get(msg.id);
+  if (!p) return;   /* 已经超时/关掉了：迟到的事件直接丢 */
+  if (msg.event === 'done') {
+    clearTimeout(p.timer);
+    remotePending.delete(msg.id);
+    p.resolve();
+    return;
+  }
+  p.emit(msg.event, msg.data || {});
+});
+
+function startRemote() {
+  if (remote) return remote;
+  const cfg = remoteConfig();
+  const port = Number(cfg.port) || 8787;
+  const token = remoteToken();
+  remote = { token, port, urls: remoteSrv.lanUrls(port) };
+  remoteSrv.createRemoteServer({
+    root: path.join(__dirname, 'app-dist'),
+    token,
+    port,
+    getState: remoteState,
+    onSay: remoteSay,
+  });
+  return remote;
+}
+
+ipcMain.handle('remote:info', () => {
+  try {
+    const r = startRemote();
+    return { ok: true, port: r.port, token: r.token, urls: r.urls };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
 /* ── IPC: 读取单个节点原始 .md 文本（检测 #正文： 标签是否缺失用）── */
 ipcMain.handle('vault:readNode', (e, { wsName, tlName, nodeId }) => {
   try {
@@ -2905,6 +2998,8 @@ if (!gotLock) {
 app.whenReady().then(() => {
   cleanupStaleVaultFiles();   /* 迁移到「文件夹=格式」后，清理旧的两层重复残留 */
   createWindow();
+  /* 手机远端（第一百七十四轮）：起不来（端口被占/防火墙）只影响手机端，不影响灵框本身 */
+  try { startRemote(); } catch (e) { /* 见上 */ }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

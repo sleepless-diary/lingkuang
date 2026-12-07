@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite';
+import { resolve } from 'node:path';
 
 export default defineConfig({
-  base: './',                       // Electron file:// 兼容
+  base: './',                       // Electron file:// 兼容（手机页也从相对路径拿 assets）
   build: {
     /* 渲染层产物目录。刻意与 electron-builder 的输出目录（dist/，见 package.json
        build.directories.output）分开：
@@ -12,6 +13,14 @@ export default defineConfig({
     outDir: 'app-dist',
     emptyOutDir: true,
     target: 'chrome120',
+    /* 两个入口：桌面（index.html）与手机（mobile.html，由 remote-server 从 app-dist 里发出去）。
+       ⚠️ 手机页**不复用** style.css，它自己一套（见 mobile.html 的 <style>）。 */
+    rollupOptions: {
+      input: {
+        main: resolve(process.cwd(), 'index.html'),
+        mobile: resolve(process.cwd(), 'mobile.html'),
+      },
+    },
   },
   server: {
     port: 5173,
