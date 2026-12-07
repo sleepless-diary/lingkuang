@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   onRemoteSay: (cb) => { ipcRenderer.on('remote:say', (_e, msg) => cb(msg)); },
   remoteEmit: (payload) => ipcRenderer.send('remote:event', payload),
   remoteInfo: () => ipcRenderer.invoke('remote:info'),
+  setRemoteTheme: (id) => ipcRenderer.send('remote:theme', id),
   /* 「帮助」面板：打开使用手册 / 打开数据目录 / 版本信息 */
   openExternal: (url) => ipcRenderer.invoke('app:open-external', { url }),
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),

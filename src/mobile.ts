@@ -22,11 +22,22 @@ interface Entry {
   text?: string;
 }
 interface World { name: string; entries: Entry[] }
-interface State { ok: boolean; generatedAt: number; worlds: World[] }
+interface State { ok: boolean; generatedAt: number; worlds: World[]; theme?: string }
 interface GraphNode { id: string; name: string; kind: string; type?: string; timeline?: string; year?: number; degree: number }
 interface Graph { nodes: GraphNode[]; edges: { from: string; to: string }[] }
 
 const TOKEN_KEY = 'lk-token';
+const THEME_KEY = 'lk-theme';
+
+/** 主题跟桌面走（桌面「设置 → 外观」选哪套，手机就是哪套）。
+ *  拿不到就用上次记下的；一次都没拿到 = 夜读（手机多半在晚上看，深底不刺眼）。 */
+function applyTheme(id?: string): void {
+  const t = id || (() => { try { return localStorage.getItem(THEME_KEY) || ''; } catch (e) { return ''; } })() || 'night';
+  if (t === 'warm') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* 记不住就记不住 */ }
+}
+applyTheme();
 const app = document.getElementById('app') as HTMLElement;
 
 function token(): string {
@@ -435,6 +446,7 @@ async function load(force = false): Promise<void> {
   if (!data || !data.ok) { renderLogin(); return; }
   state = data;
   graphCache = null;
+  applyTheme(data.theme);
   if (!document.getElementById('view')) renderShell();
   renderWorlds();
   renderView();

@@ -34,4 +34,7 @@ export function applyTheme(id: ThemeId | undefined): void {
   const root = document.documentElement;
   if (!id || id === 'warm') delete root.dataset.theme;
   else root.dataset.theme = id;
+  /* 手机页跟桌面同一套主题（第一百七十六轮）：这是唯一的开关口，所以记在这儿。
+     拿不到 API（守卫 / 纯浏览器里跑）就算了。 */
+  try { (window as unknown as { lingkuangAPI?: { setRemoteTheme?: (v: string) => void } }).lingkuangAPI?.setRemoteTheme?.(id || 'warm'); } catch (e) { /* 不影响外观 */ }
 }

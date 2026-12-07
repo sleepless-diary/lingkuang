@@ -1202,7 +1202,10 @@ ipcMain.handle('index:graph', (e, { world } = {}) => {
    token 在 `userData/remote.json`：没有它就生成；手机端所有 `/api/*` 都要它。 */
 const remoteSrv = require('./remote-server.js');
 let remote = null;
+let remoteTheme = '';            /* 桌面当前主题（渲染进程上报）—— 手机跟着用同一套 */
 const remotePending = new Map();
+
+ipcMain.on('remote:theme', (e, id) => { remoteTheme = String(id || ''); });
 
 function REMOTE_FILE() { return path.join(app.getPath('userData'), 'remote.json'); }
 
@@ -1229,7 +1232,7 @@ function remoteState() {
     const w = worlds[e.world] || (worlds[e.world] = { name: e.world, entries: [] });
     w.entries.push({ id: e.id, name: e.name, kind: e.kind, type: e.type, timeline: e.timeline, year: e.year, text: e.text });
   }
-  return { ok: true, generatedAt: Date.now(), worlds: Object.values(worlds) };
+  return { ok: true, generatedAt: Date.now(), theme: remoteTheme, worlds: Object.values(worlds) };
 }
 
 /** 把手机那一问交给渲染进程，等它把过程与回复 emit 回来（10 分钟兜底，别让手机转圈转到天荒地老） */
