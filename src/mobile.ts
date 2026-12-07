@@ -430,6 +430,7 @@ function renderShell(): void {
         <input id="say" autocomplete="off" />
         <button id="send">发</button>
       </div>
+      <div class="smask" id="smask"></div>
       <div class="sdrawer" id="sdrawer">
         <div class="sdrawer__head">
           <strong>会话</strong>
@@ -1513,7 +1514,7 @@ function bindSessRows(pane: HTMLElement): void {
       sessionName = r.querySelector('.srow__name')?.textContent?.replace(/ ·$/, '') || '会话';
       try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
       paintSessionName();
-      document.getElementById('sdrawer')?.classList.remove('is-on');
+      closeSessDrawer();
       const msgs = document.getElementById('msgs');
       if (msgs) msgs.innerHTML = '';    /* 切了会话就清干净，别把上一格的话带过来 */
     });
@@ -1559,10 +1560,17 @@ function renderSessDrawer(): void {
   })();
 }
 
+function closeSessDrawer(): void {
+  document.getElementById('sdrawer')?.classList.remove('is-on');
+  document.getElementById('smask')?.classList.remove('is-on');
+  closeSessMenu();
+}
+
 function openSessDrawer(): void {
   const d = document.getElementById('sdrawer');
   if (!d) return;
   d.classList.add('is-on');
+  document.getElementById('smask')?.classList.add('is-on');
   ensureMsSession();      /* 第一次进来自动建一格，不然列表里没有"我的" */
   renderSessDrawer();
   const nd = document.getElementById('sdnew');
@@ -1579,7 +1587,9 @@ function openSessDrawer(): void {
     };
   }
   const cl = document.getElementById('sdclose');
-  if (cl) cl.onclick = () => d.classList.remove('is-on');
+  if (cl) cl.onclick = () => closeSessDrawer();
+  const mask = document.getElementById('smask');
+  if (mask) mask.onclick = () => closeSessDrawer();
 }
 
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
