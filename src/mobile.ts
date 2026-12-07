@@ -1519,7 +1519,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   }
   const cur = curDoc as Entry | null;
   const body = cur ? String(cur.text || '').slice(0, 4000) : '';
-  const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文，简洁，不要客套。'
+  const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
     + '用户正在看哪条设定会附在下面，**只给你自己参考，不要在回答里复述**（别说"你现在正在看…"）。'
     + (body ? `\n\n【当前这条设定】${cur?.name}\n${body}` : '');
   const sid = ensureMsSession();
