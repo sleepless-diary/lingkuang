@@ -16,6 +16,7 @@
  */
 
 import MarkdownIt from 'markdown-it';
+import { attachWikilinkSuggest, wikilinkPlugin, type WikilinkItem } from './wikilink';
 
 export interface DocEditor {
   setDoc(md: string): void;
@@ -35,6 +36,14 @@ type Mode = 'src' | 'split' | 'prev';
 
 const MODE_KEY = 'lingkuang-md-mode';
 
+/** 双链的可选接线（不传 = 这个编辑器里没有 `[[` 提案，预览里的 `[[x]]` 也只是普通文字）。
+ *  `wikilinks` 返回**当前世界**的候选（与 `index-build.js` 只连同世界的规矩一致）；
+ *  `onWikilink` 是预览里点链接时跳哪去（跳不过去由调用方决定怎么提示）。 */
+export interface DocEditorOpts {
+  wikilinks?: () => WikilinkItem[];
+  onWikilink?: (name: string) => void;
+}
+
 function readMode(): Mode {
   try {
     const v = localStorage.getItem(MODE_KEY);
@@ -49,9 +58,10 @@ function mdImage(path: string): string {
   return /[\s()<>]/.test(p) ? `![](${`<${p}>`})` : `![](${p})`;
 }
 
-export function createDocEditor(el: HTMLElement, onFlush: (md: string) => void): DocEditor {
+export function createDocEditor(el: HTMLElement, onFlush: (md: string) => void, opts: DocEditorOpts = {}): DocEditor {
   /* markdown-it：`html:false` = 原文里的 HTML 原样显示、不执行（库是别人的，别给注入面） */
   const md = new MarkdownIt({ html: false, linkify: false, typographer: false, breaks: false });
+  if (opts.wikilinks) wikilinkPlugin(md as unknown as Parameters<typeof wikilinkPlugin>[0]);
   const ac = new AbortController();
   const { signal } = ac;
 
@@ -92,6 +102,9 @@ export function createDocEditor(el: HTMLElement, onFlush: (md: string) => void):
   src.placeholder = '正文…（Markdown：## 小节、- 列表、**粗体**、| 表格 |、[[双链]]、![](图片)）';
   const prev = document.createElement('div');
   prev.className = 'lkmd-prev';
+  /* 双链提案：**必须在下面那个 Tab 监听之前挂** —— 提案的 keydown 靠 stopImmediatePropagation
+     抢在前面，晚挂的话 Tab 会先被当成"缩进两个空格"。 */
+  const detachSuggest = opts.wikilinks ? attachWikilinkSuggest(src, { getItems: opts.wikilinks }) : () => {};
   panes.appendChild(src);
   panes.appendChild(prev);
   el.appendChild(bar);
@@ -121,7 +134,14 @@ export function createDocEditor(el: HTMLElement, onFlush: (md: string) => void):
   function renderPreview(): void {
     /* 直接拿原文渲染 —— 预览是**派生视图**，永远不回写 */
     prev.innerHTML = md.render(src.value);
+    /* 双链：认识的（当前世界里有这条）画成实线，不认识的画成红链 —— 红链的意思是
+       "这里提了一个还没建的东西"，正好是下一步该干的活。 */
+    const known = new Set((opts.wikilinks?.() ?? []).map((i) => i.name));
+    for (const a of Array.from(prev.querySelectorAll<HTMLElement>('a.lk-wikilink'))) {
+      a.classList.toggle('is-missing', !known.has(a.dataset.name ?? ''));
+    }
     for (const a of Array.from(prev.querySelectorAll('a'))) {
+      if (a.classList.contains('lk-wikilink')) continue;   /* 站内跳转，别当外链开新窗口 */
       a.setAttribute('target', '_blank');
       a.setAttribute('rel', 'noreferrer');
     }
@@ -184,6 +204,14 @@ export function createDocEditor(el: HTMLElement, onFlush: (md: string) => void):
     const b = (e.target as HTMLElement).closest<HTMLElement>('.lkmd-mode');
     if (b?.dataset.mdMode) applyMode(b.dataset.mdMode as Mode);
   }, { signal });
+  /* 预览里点双链 → 交给调用方跳转（跳不过去他会 say("这条还没建")） */
+  prev.addEventListener('click', (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('a.lk-wikilink');
+    if (!a) return;
+    e.preventDefault();
+    const name = a.dataset.name ?? '';
+    if (name) opts.onWikilink?.(name);
+  }, { signal });
 
   applyMode(mode);
 
@@ -202,6 +230,7 @@ export function createDocEditor(el: HTMLElement, onFlush: (md: string) => void):
     flush,
     dispose() {
       ac.abort();
+      detachSuggest();
       if (previewTimer) window.clearTimeout(previewTimer);
       el.textContent = '';
       el.classList.remove('lkmd');

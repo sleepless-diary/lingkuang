@@ -27,6 +27,7 @@ import { confirmDialog } from './confirm';
 import { escapeHtml } from './html';
 import { fieldRow } from './fields';
 import { createDocEditor, type DocEditor } from './doc-editor';
+import type { WikilinkItem } from './wikilink';
 import { createPropsPanel, type PropsPanel } from './props-panel';
 import { createEvolutionRail, type Rail } from './evolution-rail';
 import { createVaultNotices, type VaultNotices } from './vault-notice';
@@ -832,6 +833,46 @@ export function renderCodex(store: Store, host: HTMLElement): () => void {
     setAgentFocus(n ? { kind: 'node', world: tgt.world, id: n.id, title: n.title } : null);
   }
 
+  /** 双链的候选：**只给当前世界**（与 `index-build.js` 只连同世界的规矩一致）。
+   *  节点按标题、实体按名字；同名的不去重（一个是事件一个是设定，本来就该分两条候选）。 */
+  function wikilinkItems(): WikilinkItem[] {
+    const ws = store.data.worldsets[store.activeWorld];
+    if (!ws) return [];
+    const out: WikilinkItem[] = [];
+    for (const e of Object.values(ws.entities ?? {})) {
+      if (e?.name) out.push({ name: e.name, kind: 'entity' });
+    }
+    for (const tl of Object.values(ws.timelines ?? {})) {
+      for (const n of tl?.nodes ?? []) if (n?.title) out.push({ name: n.title, kind: 'node' });
+    }
+    return out;
+  }
+
+  /** 按名字跳过去：先找实体，再按「当前时间线 → 其它时间线」找节点。
+   *  找不到就返回 false（调用方提示"这条还没建"）——**绝不顺手新建**，双链里提一个没建的东西
+   *  是正常状态（红链），随手建出来反而污染库。 */
+  function openWikilink(name: string): boolean {
+    const ws = store.data.worldsets[store.activeWorld];
+    if (!ws) return false;
+    for (const [id, e] of Object.entries(ws.entities ?? {})) {
+      if (e?.name === name) {
+        switchTarget(() => { mode = 'entity'; activeId = id; });
+        return true;
+      }
+    }
+    const tls = ws.timelines ?? {};
+    const order = [store.activeTimeline, ...Object.keys(tls).filter((x) => x !== store.activeTimeline)];
+    for (const tlId of order) {
+      const n = (tls[tlId]?.nodes ?? []).find((x) => x.title === name);
+      if (n) {
+        nodeTarget = { world: store.activeWorld, tlId, nodeId: n.id };
+        switchTarget(() => { mode = 'node'; });
+        return true;
+      }
+    }
+    return false;
+  }
+
   function switchTarget(mutate: () => void): void {
     if (docEditor) docEditor.flush();   /* 只结算，不 dispose（dispose 交给整块 render 那条路） */
     mutate();
@@ -1534,6 +1575,11 @@ export function renderCodex(store: Store, host: HTMLElement): () => void {
       docEditor = createDocEditor(docHost, (md) => {
         if (docTarget) writeDoc(docTarget, md);
         /* 正文落盘后左列不用重画（标题没变），也不该整块重渲染（会丢光标） */
+      }, {
+        wikilinks: wikilinkItems,
+        onWikilink: (name) => {
+          if (!openWikilink(name)) say(`「${name}」还没建 —— 在左栏建一条，这条红链就活了`, true);
+        },
       });
       docEditor.setDoc((isEntity ? viewState()?.doc : activeNode()?.doc) ?? '');
       syncMeter();

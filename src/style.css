@@ -2340,6 +2340,33 @@ body.lk-map-editing { overflow: hidden; }
 .lkmd-src:focus { border-color: var(--border); }
 .lkmd-src::placeholder { color: var(--muted); }
 
+/* ── 第一百七十三轮：双链（`[[条目名]]`）──────────────────────────
+   提案弹窗挂 body（fixed）：编辑器会整块被克隆成退场幽灵，弹窗留在里面会跟着闪。
+   红链用 --danger（锈棕，不是警报红 —— 断链是「待建的活」，不是错误）。 */
+.lk-wlsug {
+  position: fixed; z-index: 60;
+  width: 220px; max-height: 216px; overflow-y: auto;
+  padding: 4px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .22);
+}
+.lk-wlsug__row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px; border-radius: 4px; cursor: pointer;
+  font-size: var(--text-sm); color: var(--fg);
+}
+.lk-wlsug__row.is-on { background: var(--surface-2); }
+.lk-wlsug__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-wlsug__kind { flex: 0 0 auto; font-size: var(--text-2xs); color: var(--muted); }
+
+.lkmd-prev a.lk-wikilink {
+  color: var(--accent-ink); text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-ink) 45%, transparent);
+  cursor: pointer;
+}
+.lkmd-prev a.lk-wikilink:hover { border-bottom-color: var(--accent-ink); }
+.lkmd-prev a.lk-wikilink.is-missing { color: var(--danger); border-bottom: 1px dashed var(--danger); }
+
 .lkmd-prev { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); line-height: 1.75; color: var(--fg); overflow-wrap: anywhere; }
 .lkmd-prev > :first-child { margin-top: 0; }
 .lkmd-prev h1, .lkmd-prev h2, .lkmd-prev h3 { margin: 14px 0 6px; line-height: 1.35; font-weight: 600; }
