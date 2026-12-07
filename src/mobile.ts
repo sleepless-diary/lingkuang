@@ -182,8 +182,9 @@ function renderShell(): void {
   app.innerHTML = `
     <div class="bar">
       <h1>灵框</h1>
-      ${tab === 'codex' ? '' : '<select id="w"></select>'}
-      <button class="plain" id="re">刷新</button>
+      <input id="q" class="searchbox codex-only" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
+      <button class="plain codex-only" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
+      <select id="w" class="other-only"></select>
     </div>
     <div id="view" class="view"></div>
     <nav class="tabs">
@@ -215,7 +216,7 @@ function renderShell(): void {
     query = '';
     renderView();
   });
-  (document.getElementById('re') as HTMLElement).addEventListener('click', () => { void load(true); });
+  /* 刷新按钮已去掉（第一百八十五轮）：进页面会自动拉一次，需要时下拉或重开 */
   document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => {
     b.addEventListener('click', () => {
       tab = (b.dataset.tab as Tab) || 'codex';
@@ -253,6 +254,12 @@ function syncTabs(): void {
   document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => {
     b.classList.toggle('is-on', b.dataset.tab === tab);
   });
+  /* 顶栏两套控件按语义切换：设定库要搜索框，其余三格要世界下拉 */
+  const isCodex = tab === 'codex';
+  document.querySelectorAll<HTMLElement>('.codex-only').forEach((el) => { el.style.display = isCodex ? '' : 'none'; });
+  document.querySelectorAll<HTMLElement>('.other-only').forEach((el) => { el.style.display = isCodex ? 'none' : ''; });
+  const vw = document.getElementById('vw');
+  if (vw) vw.textContent = codexView === 'list' ? '图' : '列表';
 }
 
 function renderWorlds(): void {
@@ -538,22 +545,18 @@ async function openInspire(): Promise<void> {
 
 /* ── 设定库 ── */
 function renderCodex(box: HTMLElement): void {
+  /* 搜索框和「图/列表」都在顶栏里（第一百八十五轮：不再单占一行，也去掉刷新按钮） */
   box.innerHTML = `
-    <div class="subbar">
-      <input id="q" class="searchbox" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
-      <button class="plain" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
-    </div>
     ${codexView === 'list' ? crumbsHtml() : ''}
     <div class="fill" id="pane"></div>`;
-  const q = document.getElementById('q') as HTMLInputElement;
-  q.addEventListener('input', () => {
-    query = q.value.trim();
-    renderView();
-  });
-  (document.getElementById('vw') as HTMLElement).addEventListener('click', () => {
-    codexView = codexView === 'list' ? 'graph' : 'list';
-    renderView();
-  });
+  const q = document.getElementById('q') as HTMLInputElement | null;
+  if (q) {
+    q.value = query;
+    /* 用 oninput 覆盖式绑定：renderView 会反复进来，addEventListener 会越绑越多 */
+    q.oninput = () => { query = q.value.trim(); renderView(); };
+  }
+  const vw = document.getElementById('vw') as HTMLElement | null;
+  if (vw) vw.onclick = () => { codexView = codexView === 'list' ? 'graph' : 'list'; renderView(); };
   bindCrumbs(box);
   const pane = document.getElementById('pane') as HTMLElement;
   if (codexView === 'list') {
