@@ -12,6 +12,11 @@
  *     换 token（重开灵框那台电脑重装 / 删了 remote.json）= 重新抄一次地址。
  */
 
+import MarkdownIt from 'markdown-it';
+
+/** 正文渲染器。复用灵框桌面那份依赖（package.json 里已有 markdown-it），不另引库。 */
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+
 interface Entry {
   id: string;
   name: string;
@@ -870,7 +875,17 @@ function renderTimeline(box: HTMLElement): void {
 function openDoc(e: Entry): void {
   (document.getElementById('dt') as HTMLElement).textContent = e.name;
   (document.getElementById('dm') as HTMLElement).textContent = entryMeta(e);
-  (document.getElementById('db') as HTMLElement).textContent = (e.text || '').trim() || '（这条还没有正文）';
+  const db = document.getElementById('db') as HTMLElement;
+  const src = (e.text || '').trim();
+  if (!src) {
+    db.textContent = '（这条还没有正文）';
+  } else {
+    /* 第一百八十六轮：按 Markdown 渲染（原来 textContent 直接倒出来，# / - / ** 全是原文）。
+       html:false ⇒ 正文里的 HTML 不会被当标签执行，安全；breaks:true ⇒ 单个换行也当换行，
+       中文笔记大多是「一行一条」，不这样会挤成一坨。 */
+    db.innerHTML = md.render(src).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
+      (_m, a, b) => `<span class="wl">${b || a}</span>`);
+  }
   (document.getElementById('sheet') as HTMLElement).classList.add('is-on');
 }
 
