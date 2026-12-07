@@ -78,6 +78,8 @@ let query = '';
 let tab: Tab = 'codex';
 let codexView: 'list' | 'graph' = 'list';
 let graphCache: { world: string; g: Graph } | null = null;
+/** 这一问引用的原文（点「引用」挑一条，原文整段带过去） */
+let quotes: { name: string; text: string }[] = [];
 
 function escapeHtml(s: string): string {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -123,7 +125,12 @@ function renderShell(): void {
     <div class="chat" id="chat">
       <div class="chat__head"><strong>跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
-      <div class="say"><input id="say" placeholder="比如：把艾拉的正文补两句" autocomplete="off" /><button id="send">发</button></div>
+      <div class="quotes" id="quotes"></div>
+      <div class="say">
+        <button class="plain" id="quote">引用</button>
+        <input id="say" placeholder="比如：把艾拉的正文补两句" autocomplete="off" />
+        <button id="send">发</button>
+      </div>
     </div>
     <div class="sheet" id="sheet">
       <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dback">返回</button></div>
@@ -151,6 +158,13 @@ function renderShell(): void {
   });
   (document.getElementById('cx') as HTMLElement).addEventListener('click', () => {
     (document.getElementById('chat') as HTMLElement).classList.remove('is-on');
+  });
+  (document.getElementById('quote') as HTMLElement).addEventListener('click', () => openQuoter());
+  document.getElementById('msgs')?.addEventListener('click', (ev) => {
+    const w = (ev.target as HTMLElement).closest<HTMLElement>('.wl');
+    if (!w) return;
+    const e = worldEntries().find((x) => x.name === w.dataset.n);
+    if (e) openDoc(e);
   });
   const send = () => { void say(); };
   (document.getElementById('send') as HTMLElement).addEventListener('click', send);
@@ -739,10 +753,15 @@ function pushMsg(cls: string, text: string): HTMLElement | null {
 async function say(): Promise<void> {
   const input = document.getElementById('say') as HTMLInputElement | null;
   const btn = document.getElementById('send') as HTMLButtonElement | null;
-  const text = (input?.value || '').trim();
-  if (!text || busy) return;
+  const raw = (input?.value || '').trim();
+  const text = quotes.length
+    ? quotes.map((q) => `【引用「${q.name}」原文】\n${q.text || '（这条没有正文）'}`).join('\n\n') + '\n\n' + raw
+    : raw;
+  if (!text.trim() || busy) return;
   if (input) input.value = '';
-  pushMsg('is-user', text);
+  pushMsg('is-user', raw || '（见上面引用的原文）');
+  quotes = [];
+  renderQuotes();
   busy = true;
   if (btn) btn.disabled = true;
   const ai = pushMsg('is-ai', '…');
@@ -785,6 +804,36 @@ async function say(): Promise<void> {
 
 /** 「改了什么」卡：逐条列出来，底下给一个"撤回这一轮"。
  *  这不是装饰 —— 手机上看不见改动就不敢让它动手，所以这张卡是信任的凭据。 */
+function renderQuotes(): void {
+  const box = document.getElementById('quotes');
+  if (!box) return;
+  box.innerHTML = quotes.map((q, i) => `<span class="qchip" data-i="${i}">${escapeHtml(q.name)} <b>×</b></span>`).join('');
+  box.querySelectorAll<HTMLElement>('.qchip').forEach((c) => {
+    c.addEventListener('click', () => { quotes.splice(Number(c.dataset.i), 1); renderQuotes(); });
+  });
+  box.style.display = quotes.length ? 'flex' : 'none';
+}
+
+/** 挑一条原文带进对话 —— 直接读 /api/state 里那份正文，不另开接口 */
+function openQuoter(): void {
+  const body = openPanel('引用原文');
+  const list = worldEntries().slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  if (!list.length) { body.innerHTML = '<div class="empty">这个世界还没有条目</div>'; return; }
+  body.innerHTML = list.map((e) => `<div class="row" data-id="${escapeHtml(e.id)}">
+      <span class="row__name">${escapeHtml(e.name)}</span><span class="row__meta">${escapeHtml(entryMeta(e))}</span></div>`).join('');
+  body.querySelectorAll<HTMLElement>('.row').forEach((row) => {
+    row.addEventListener('click', () => {
+      const e = list.find((x) => x.id === row.dataset.id);
+      if (!e) return;
+      if (!quotes.some((q) => q.name === e.name)) quotes.push({ name: e.name, text: (e.text || '').trim() });
+      renderQuotes();
+      (row.closest('.panel') as HTMLElement)?.remove();
+      (document.getElementById('chat') as HTMLElement).classList.add('is-on');
+      (document.getElementById('say') as HTMLInputElement).focus();
+    });
+  });
+}
+
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
   const box = document.getElementById('msgs');
   if (!box) return;
@@ -825,7 +874,11 @@ function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
   let payload: any = {};
   try { payload = JSON.parse(data || '{}'); } catch (e) { return; }
   if (ev === 'note') { if (payload.text) pushMsg('is-note', payload.text); return; }
-  if (ev === 'msg') { if (ai) ai.textContent = payload.text || ''; else pushMsg('is-ai', payload.text || ''); return; }
+  if (ev === 'msg') {
+    const html = escapeHtml(payload.text || '').replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) => `<span class="wl" data-n="${name}">${name}</span>`);
+    if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
+    return;
+  }
   if (ev === 'changes') { renderChanges(payload); return; }
   if (ev === 'error') { ai?.remove(); pushMsg('is-err', payload.message || '出错了'); return; }
   if (ev === 'done') { if (ai && !ai.textContent?.trim()) ai.remove(); }

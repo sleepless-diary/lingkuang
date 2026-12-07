@@ -206,7 +206,15 @@
         background: var(--surface); border: 1px solid var(--border);
       }
       .tl__card:active { background: var(--surface-2); }
-      /* 第一百七十八轮：AI 的「改了什么」卡 */
+      /* 第一百七十九轮：引用的原文 */
+      .quotes { display: none; gap: 6px; flex-wrap: wrap; padding: 8px 12px 0; }
+      .qchip {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 5px 9px; border-radius: 999px; font-size: 12.5px;
+        background: var(--surface-2); border: 1px solid var(--border); color: var(--fg);
+      }
+      .qchip b { color: var(--muted); font-weight: 400; }
+      .wl { color: var(--accent-ink); border-bottom: 1px dashed currentColor; }      /* 第一百七十八轮：AI 的「改了什么」卡 */
       .msg.is-card {
         align-self: stretch; max-width: 100%;
         background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
