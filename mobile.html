@@ -98,11 +98,13 @@
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       }
       .hit__snip mark { background: var(--accent); color: var(--accent-on); border-radius: 3px; padding: 0 2px; }
-      /* 从搜索点进来时，那个词保持正常文字，外面叠一层发光呼吸两下（第二百一十三轮）。
-         不用绿底块 —— 整块变色在正文里太抢眼，像被高亮笔涂了一道。 */
+      /* 命中词平时：正常文字 + 一层很淡的底（只用来"定位"，不抢眼） */
+      #db mark, .doc mark {
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        color: inherit; border-radius: 3px; padding: 0 2px;
+      }
+      /* 呼吸时只叠发光，底色留着（别让它闪一下） */
       .doc mark.pulse, #db mark.pulse {
-        background: transparent; color: inherit;
-        border-radius: 3px;
         animation: lkpulse .8s ease 2;
       }
       @keyframes lkpulse {
