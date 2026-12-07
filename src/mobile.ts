@@ -1232,6 +1232,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const cur = curDoc as Entry | null;
   const body = cur ? String(cur.text || '').slice(0, 4000) : '';
   const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文，简洁，不要客套。'
+    + '用户正在看哪条设定会附在下面，**只给你自己参考，不要在回答里复述**（别说"你现在正在看…"）。'
     + (body ? `\n\n【当前这条设定】${cur?.name}\n${body}` : '');
   try {
     const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
@@ -1417,7 +1418,11 @@ function renderChanges(payload: { id?: string; list?: { text: string; action: st
 function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
   let payload: any = {};
   try { payload = JSON.parse(data || '{}'); } catch (e) { return; }
-  if (ev === 'note') { if (payload.text) pushMsg('is-note', payload.text); return; }
+  if (ev === 'note') {
+    /* 桌面那一轮的过程提示（"正在思考 / 用哪个模型"）在手机上是噪音 —— 只在出错时才显示 */
+    if (payload.error && payload.text) pushMsg('is-note', payload.text);
+    return;
+  }
   if (ev === 'msg') {
     const html = escapeHtml(payload.text || '').replace(/\[\[([^\[\]]+)\]\]/g, (_m, name) => `<span class="wl" data-n="${name}">${name}</span>`);
     if (ai) ai.innerHTML = html; else { const el = pushMsg('is-ai', ''); if (el) el.innerHTML = html; }
@@ -1438,7 +1443,11 @@ function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
     return;
   }
   if (ev === 'error') { ai?.remove(); pushMsg('is-err', payload.message || '出错了'); return; }
-  if (ev === 'done') { if (ai && !ai.textContent?.trim()) ai.remove(); }
+  if (ev === 'done') {
+    /* 只在「还是那个 … 占位」时才删 —— 已经有正文的就留着 */
+    const t = (ai?.textContent || '').trim();
+    if (ai && (!t || t === '…' || t === '...')) ai.remove();
+  }
 }
 
 /* 进来就拉一次；回到前台再拉一次，别让人看着旧数据改东西 */
