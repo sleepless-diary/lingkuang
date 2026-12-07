@@ -1534,8 +1534,10 @@ function renderSessDrawer(): void {
   if (!pane) return;
   const row = (x: MsSession, mineFlag: boolean): string => `
     <div class="srow" data-id="${escapeHtml(x.id)}">
-      <span class="srow__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
-      ${mineFlag ? '' : '<span class="sess-tag">电脑</span>'}
+      <span class="srow__main">
+        <span class="srow__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
+        ${mineFlag ? '' : '<span class="sess-tag">电脑</span>'}
+      </span>
       <span class="srow__n">${x.count}</span>
       <button class="srow__dots" data-dots="${escapeHtml(x.id)}" data-nm="${escapeHtml(x.name)}" data-mine="${mineFlag ? 1 : 0}">⋯</button>
     </div>`;
