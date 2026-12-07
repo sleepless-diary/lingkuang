@@ -101,10 +101,10 @@
         padding: 13px 14px; border-bottom: 1px solid rgba(0,0,0,.06);
       }
       .folder:active { background: var(--surface-2); }
-      /* 图标：文件夹空心（绿）、文件实心（灰）—— 形状 + 填充两重区分 */
-      .ico { flex: 0 0 auto; width: 19px; height: 19px; }
+      /* 图标：文件夹空心、文件实心（同一绿色）—— 靠形状和填充区分，不靠颜色 */
+      .ico { flex: 0 0 auto; width: 19px; height: 19px; align-self: center; }
       .folder .ico { color: var(--accent-ink); }
-      .row .ico { color: var(--muted); }
+      .row .ico { color: var(--accent-ink); width: 23px; height: 23px; }
       .folder__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
       .folder__meta { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
       .folder__go { flex: 0 0 auto; color: var(--muted); font-size: 17px; line-height: 1; }
