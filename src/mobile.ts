@@ -460,6 +460,10 @@ function renderShell(): void {
   document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => {
     b.addEventListener('click', () => {
       tab = (b.dataset.tab as Tab) || 'codex';
+      /* 切页面就等于「我不看这个文件了」—— 顺手关掉，不然新页面被 sheet 盖着看不见（第二百零九轮） */
+      (document.getElementById('sheet') as HTMLElement)?.classList.remove('is-on');
+      curDoc = null;
+      docStack = [];
       syncTabs();
       renderView();
     });
