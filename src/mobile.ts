@@ -20,6 +20,8 @@ interface Entry {
   timeline?: string;
   year?: number;
   text?: string;
+  /** vault 里的相对路径（`<世界>/_设定/<分类>/<文件名>.md`）—— 第一百八十二轮加，分层要用 */
+  path?: string;
 }
 interface World { name: string; entries: Entry[] }
 interface State { ok: boolean; generatedAt: number; worlds: World[]; theme?: string }
@@ -77,6 +79,8 @@ let activeWorld = 0;
 let query = '';
 let tab: Tab = 'codex';
 let codexView: 'list' | 'graph' = 'list';
+/** 设定库当前所在文件夹（相对世界根，'' = 根）。第一百八十二轮：列表不再是全平铺 */
+let folder = '';
 let graphCache: { world: string; g: Graph } | null = null;
 /** 这一问引用的原文（点「引用」挑一条，原文整段带过去） */
 let quotes: { name: string; text: string }[] = [];
@@ -101,12 +105,59 @@ function entryMeta(e: Entry): string {
 function worldEntries(): Entry[] { return state?.worlds[activeWorld]?.entries ?? []; }
 function worldName(): string { return state?.worlds[activeWorld]?.name ?? ''; }
 
+/** 条目所在文件夹（相对世界根）。
+ *  path 长这样：`<世界>/_设定/<分类>/<文件名>.md` —— 去掉世界名和文件名，
+ *  再去掉 `_设定` 这层容器（它只是「设定库」的标记，不是真分类），剩下就是给人看的层级。
+ *  例：`维斯莱特/_设定/角色/星言.md` → `角色`；`维斯莱特/主线/事件/x.md` → `主线/事件`。 */
+function dirOf(e: Entry): string {
+  const parts = String(e.path || '').split('/');
+  if (parts.length < 2) return '';
+  parts.pop();                       /* 文件名 */
+  parts.shift();                     /* 世界名 */
+  if (parts[0] === '_设定') parts.shift();
+  return parts.join('/');
+}
+
+/** 当前层的直接子文件夹名（去重、按拼音排） */
+function subFolders(): string[] {
+  const pre = folder ? folder + '/' : '';
+  const set = new Set<string>();
+  for (const e of worldEntries()) {
+    const d = dirOf(e);
+    if (d === folder) continue;
+    if (folder && !d.startsWith(pre)) continue;
+    const rest = folder ? d.slice(pre.length) : d;
+    if (!rest) continue;
+    set.add(rest.split('/')[0]);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, 'zh'));
+}
+
+/** 当前层的直接条目 */
+function entriesHere(): Entry[] {
+  return worldEntries().filter((e) => dirOf(e) === folder);
+}
+
 function filtered(): Entry[] {
   const q = query.toLowerCase();
+  /* 搜的时候按整个世界搜（跨文件夹），不搜就只看当前层 */
   const list = q
     ? worldEntries().filter((e) => String(e.name).toLowerCase().includes(q) || String(e.text || '').toLowerCase().includes(q))
-    : worldEntries();
+    : entriesHere();
   return list.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+}
+
+/** 面包屑：世界名 > 一级 > 二级（点哪层回哪层） */
+function crumbsHtml(): string {
+  if (query) return `<div class="crumbs"><span class="crumb is-cur">搜索「${escapeHtml(query)}」</span></div>`;
+  const parts = folder ? folder.split('/') : [];
+  const items = [`<button class="crumb${parts.length ? '' : ' is-cur'}" data-folder="">${escapeHtml(worldName() || '根')}</button>`];
+  parts.forEach((p, i) => {
+    const path = parts.slice(0, i + 1).join('/');
+    const cur = i === parts.length - 1 ? ' is-cur' : '';
+    items.push(`<button class="crumb${cur}" data-folder="${escapeHtml(path)}">${escapeHtml(p)}</button>`);
+  });
+  return `<div class="crumbs">${items.join('<span class="crumb__sep">/</span>')}</div>`;
 }
 
 /* ── 壳 ── */
@@ -142,6 +193,8 @@ function renderShell(): void {
   (document.getElementById('w') as HTMLSelectElement).addEventListener('change', (e) => {
     activeWorld = Number((e.target as HTMLSelectElement).value) || 0;
     graphCache = null;
+    folder = '';          /* 换世界回根，别停在上一个世界的同名文件夹里 */
+    query = '';
     renderView();
   });
   (document.getElementById('re') as HTMLElement).addEventListener('click', () => { void load(true); });
@@ -472,18 +525,18 @@ function renderCodex(box: HTMLElement): void {
       <input id="q" class="searchbox" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
       <button class="plain" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
     </div>
+    ${codexView === 'list' ? crumbsHtml() : ''}
     <div class="fill" id="pane"></div>`;
   const q = document.getElementById('q') as HTMLInputElement;
   q.addEventListener('input', () => {
     query = q.value.trim();
-    const pane = document.getElementById('pane');
-    if (pane) pane.innerHTML = codexView === 'graph' ? '' : listHtml();
-    if (pane && codexView === 'list') bindRows(pane);
+    renderView();
   });
   (document.getElementById('vw') as HTMLElement).addEventListener('click', () => {
     codexView = codexView === 'list' ? 'graph' : 'list';
     renderView();
   });
+  bindCrumbs(box);
   const pane = document.getElementById('pane') as HTMLElement;
   if (codexView === 'list') {
     pane.innerHTML = listHtml();
@@ -493,14 +546,39 @@ function renderCodex(box: HTMLElement): void {
   }
 }
 
+/** 面包屑点哪层回哪层（顺便把搜索清掉） */
+function bindCrumbs(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>('.crumb[data-folder]').forEach((b) => {
+    b.addEventListener('click', () => {
+      folder = b.dataset.folder || '';
+      query = '';
+      renderView();
+    });
+  });
+}
+
 function listHtml(): string {
+  const q = query.trim();
+  const subs = q ? [] : subFolders();
   const list = filtered();
-  if (!list.length) return `<div class="empty">${query ? '没搜到' : '这个世界还没有条目'}</div>`;
-  return list.map((e) => `
+  if (!subs.length && !list.length) {
+    return `<div class="empty">${q ? '没搜到' : '这个世界还没有条目'}</div>`;
+  }
+  const folderRows = subs.map((name) => {
+    const path = folder ? `${folder}/${name}` : name;
+    return `
+    <div class="folder" data-folder="${escapeHtml(path)}">
+      <span class="folder__ico" aria-hidden="true"></span>
+      <span class="folder__name">${escapeHtml(name)}</span>
+      <span class="folder__go" aria-hidden="true">›</span>
+    </div>`;
+  }).join('');
+  const entryRows = list.map((e) => `
     <div class="row" data-id="${escapeHtml(e.id)}">
       <span class="row__name">${escapeHtml(e.name)}</span>
       <span class="row__meta">${escapeHtml(entryMeta(e))}</span>
     </div>`).join('');
+  return folderRows + entryRows;
 }
 
 function bindRows(root: HTMLElement): void {
@@ -509,6 +587,13 @@ function bindRows(root: HTMLElement): void {
     row.addEventListener('click', () => {
       const e = list.find((x) => x.id === row.dataset.id);
       if (e) openDoc(e);
+    });
+  });
+  root.querySelectorAll<HTMLElement>('.folder').forEach((f) => {
+    f.addEventListener('click', () => {
+      folder = f.dataset.folder || '';
+      query = '';
+      renderView();
     });
   });
 }

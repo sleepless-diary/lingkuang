@@ -82,6 +82,33 @@
       .row__meta { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
       .empty { padding: 28px 16px; color: var(--muted); text-align: center; }
 
+      /* ── 第一百八十二轮：文件夹 + 面包屑 ── */
+      .crumbs {
+        display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
+        padding: 7px 12px; background: var(--surface);
+        border-bottom: 1px solid var(--border);
+      }
+      .crumb {
+        border: none; background: transparent; color: var(--accent-ink);
+        font: inherit; font-size: 13px; padding: 3px 5px; border-radius: 6px;
+        max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .crumb:active { background: var(--surface-2); }
+      .crumb.is-cur { color: var(--fg); font-weight: 600; }
+      .crumb__sep { color: var(--muted); font-size: 12px; }
+      .folder {
+        display: flex; align-items: center; gap: 9px;
+        padding: 13px 14px; border-bottom: 1px solid rgba(0,0,0,.06);
+      }
+      .folder:active { background: var(--surface-2); }
+      /* 文件夹图标：一个圆角小方片，不引外部图标 */
+      .folder__ico {
+        flex: 0 0 auto; width: 17px; height: 14px; border-radius: 3px;
+        border: 1.5px solid var(--accent-ink); opacity: .75;
+      }
+      .folder__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+      .folder__go { flex: 0 0 auto; color: var(--muted); font-size: 17px; line-height: 1; }
+
       .sheet {
         position: fixed; inset: 0; z-index: 20; display: none;
         background: var(--bg);

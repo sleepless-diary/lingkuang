@@ -1231,7 +1231,8 @@ function remoteState() {
   const worlds = {};
   for (const e of Object.values(idx.entries)) {
     const w = worlds[e.world] || (worlds[e.world] = { name: e.world, entries: [] });
-    w.entries.push({ id: e.id, name: e.name, kind: e.kind, type: e.type, timeline: e.timeline, year: e.year, text: e.text });
+    /* 第一百八十二轮：带上 path —— 手机要按文件夹分层，平铺没法用 */
+    w.entries.push({ id: e.id, name: e.name, kind: e.kind, type: e.type, timeline: e.timeline, year: e.year, text: e.text, path: e.path });
   }
   return { ok: true, generatedAt: Date.now(), theme: remoteTheme, worlds: Object.values(worlds) };
 }
