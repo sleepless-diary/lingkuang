@@ -123,7 +123,8 @@ function openCfg(): void {
       </div>
       <div class="cfgrow">
         <label class="cfglab">模型</label>
-        <input id="cfmodel" class="cfgin" value="${escapeHtml(c.model)}" placeholder="deepseek-chat" autocapitalize="off" />
+        <select id="cfmodel" class="cfgin"></select>
+        <button class="plain cfgmini" id="cfreload">重新获取列表</button>
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
       <button class="plain cfgbtn" id="cfsave">保存</button>
@@ -131,20 +132,57 @@ function openCfg(): void {
     </div>`;
   pk.classList.add('is-on');
   const q = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  /** 用 Key 去拉模型列表（OpenAI 兼容的 GET /models）。回来之前下拉里先放当前值。 */
+  const fillModels = (list: string[], keep: string) => {
+    const sel = q<HTMLSelectElement>('cfmodel');
+    const all = keep && !list.includes(keep) ? [keep, ...list] : list;
+    sel.innerHTML = all.map((m) => `<option value="${escapeHtml(m)}"${m === keep ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('')
+      || '<option value="">（先填 Key 再获取）</option>';
+  };
+  fillModels(c.model ? [c.model] : [], c.model);
+
+  const fetchModels = async () => {
+    const base = q<HTMLInputElement>('cfbase').value.trim().replace(/\/+$/, '');
+    const key = q<HTMLInputElement>('cfkey').value.trim();
+    const msg = q<HTMLElement>('cfmsg');
+    if (!base || !key) { msg.textContent = '先填 Base URL 和 Key'; return; }
+    msg.textContent = '正在拉模型列表……';
+    try {
+      const res = await fetch(`${base}/models`, { headers: { Authorization: `Bearer ${key}` } });
+      if (!res.ok) { msg.textContent = `拉不到（HTTP ${res.status}）—— 有的服务不开放这个接口`; return; }
+      const j = (await res.json()) as { data?: { id?: string }[] };
+      const list = (j.data || []).map((x) => String(x.id || '')).filter(Boolean).sort();
+      if (!list.length) { msg.textContent = '接口回来了但没有模型'; return; }
+      fillModels(list, q<HTMLSelectElement>('cfmodel').value || list[0]);
+      msg.textContent = `拉到 ${list.length} 个模型`;
+    } catch (e) {
+      /* 浏览器直连多半是 CORS 挡的；套进 Capacitor 壳走原生 HTTP 就没这问题 */
+      msg.textContent = '拉不到：浏览器跨域被挡（套壳后用原生请求就正常）';
+    }
+  };
+
   q<HTMLElement>('cfclose').onclick = () => pk.classList.remove('is-on');
+  q<HTMLButtonElement>('cfreload').onclick = () => { void fetchModels(); };
+  /* 填完 Key 一失焦就自动拉一次 */
+  q<HTMLInputElement>('cfkey').onchange = () => { void fetchModels(); };
   q<HTMLSelectElement>('cfprov').onchange = () => {
     const p = PRESETS[q<HTMLSelectElement>('cfprov').value];
-    if (p && p.baseUrl) { q<HTMLInputElement>('cfbase').value = p.baseUrl; q<HTMLInputElement>('cfmodel').value = p.model; }
+    if (p && p.baseUrl) {
+      q<HTMLInputElement>('cfbase').value = p.baseUrl;
+      fillModels(p.model ? [p.model] : [], p.model);
+      void fetchModels();      /* 换了供应商顺手拉一次（Key 已经填过的话） */
+    }
   };
   q<HTMLElement>('cfsave').onclick = () => {
     const next: AiCfg = {
       provider: q<HTMLSelectElement>('cfprov').value,
       baseUrl: q<HTMLInputElement>('cfbase').value.trim(),
       apiKey: q<HTMLInputElement>('cfkey').value.trim(),
-      model: q<HTMLInputElement>('cfmodel').value.trim(),
+      model: q<HTMLSelectElement>('cfmodel').value,
     };
     saveCfg(next);
-    q<HTMLElement>('cfmsg').textContent = '存好了（' + (next.model || '没填模型') + '）';
+    q<HTMLElement>('cfmsg').textContent = '存好了（' + (next.model || '没选模型') + '）';
   };
 }
 
