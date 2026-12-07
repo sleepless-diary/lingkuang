@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const PUBLIC_PORT = Number(process.env.LK_REMOTE_PORT || 8787);
+const PUBLIC_PORT = Number(process.env.LK_REMOTE_PORT || 8789);
 const APP_PORT = Number(process.env.LK_APP_PORT || 8788);
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const WEB = path.join(__dirname, 'app-dist');
