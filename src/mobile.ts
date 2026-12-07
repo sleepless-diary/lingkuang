@@ -1700,7 +1700,27 @@ function renderMsgs(): void {
   box.scrollTop = box.scrollHeight;
 }
 
-/** 在正文里找到这个词，卷到屏幕中间，并呼吸两下（第二百一十一轮：搜索结果点进来要能看见命中的地方）。 */
+/** 等这块容器滚停（或它压根不用滚）再干下一件事。
+ *  smooth 滚动是异步的，一插入就开始呼吸的话，人只来得及看见一次（第二百一十二轮）。 */
+function afterScrollSettled(el: HTMLElement, cb: () => void): void {
+  let fired = false;
+  let timer = 0;
+  const fire = () => {
+    if (fired) return;
+    fired = true;
+    clearTimeout(timer);
+    el.removeEventListener('scroll', onScroll);
+    cb();
+  };
+  const onScroll = () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(fire, 140);   /* 140ms 没再动 = 停了 */
+  };
+  el.addEventListener('scroll', onScroll, { passive: true });
+  window.setTimeout(fire, 1200);            /* 兜底：怎么都不动就在 1.2s 后播 */
+}
+
+/** 在正文里找到这个词，卷到屏幕中间，滚停之后再呼吸两下。 */
 function highlightIn(root: HTMLElement, word: string): void {
   const w = word.trim();
   if (!w) return;
@@ -1714,13 +1734,18 @@ function highlightIn(root: HTMLElement, word: string): void {
     if (i >= 0) {
       const before = document.createTextNode(v.slice(0, i));
       const mark = document.createElement('mark');
-      mark.className = 'pulse';
-      mark.textContent = v.slice(i, i + w.length);
+      mark.textContent = v.slice(i, i + w.length);   /* 先不上 pulse 类：等滚到位再呼吸 */
       const after = document.createTextNode(v.slice(i + w.length));
       t.parentNode?.replaceChild(before, t);
       before.after(mark);
       mark.after(after);
       mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const scroller = (document.querySelector('#sheet .sheet__body') as HTMLElement | null) || root;
+      afterScrollSettled(scroller, () => {
+        mark.classList.add('pulse');
+        /* 动画播完把类摘掉，下次再进来还能重新播 */
+        window.setTimeout(() => mark.classList.remove('pulse'), 1800);
+      });
       return;
     }
     n = walker.nextNode();
