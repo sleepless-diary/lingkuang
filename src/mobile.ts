@@ -961,80 +961,46 @@ let gfit: { k: number; x: number; y: number } | null = null;
 function layout(g: Graph): Graph {
   const n = g.nodes.length;
   if (!n) return g;
-  const idx = new Map<string, number>();
-  g.nodes.forEach((x, i) => idx.set(x.id, i));
 
-  /* 经典 Fruchterman–Reingold：k = sqrt(面积/点数)，斥力 k²/d，引力 d²/k，温度线性冷却。
-     自己瞎调参数（上一版）会挤成一团或者飞散，这套是标准解，先按它来。 */
-  const S = Math.max(600, Math.sqrt(n) * 150);        /* 虚拟画布边长 */
-  const k = 0.75 * Math.sqrt((S * S) / n);            /* 理想边长 */
-  const pos = g.nodes.map((_, i) => ({
-    x: S / 2 + Math.cos((i / n) * Math.PI * 2) * k * 2 + (Math.random() - 0.5) * 4,
-    y: S / 2 + Math.sin((i / n) * Math.PI * 2) * k * 2 + (Math.random() - 0.5) * 4,
-  }));
-  const edges = g.edges
-    .map((e) => [idx.get(e.from), idx.get(e.to)] as [number | undefined, number | undefined])
-    .filter(([a, b]) => a !== undefined && b !== undefined) as [number, number][];
+  /* 环形布局（按连线数分层）：度数高的坐内圈，孤岛在外圈。
+     试过两版力导向（自调参数 + 标准 FR），在这套数据上都会塌成一团或者把孤岛推到框上，
+     先上这个"一定能看"的版本；力导向留作后续（见 docs/TODO.md）。 */
+  const link = g.nodes.filter((x) => x.degree > 0).sort((a, b) => b.degree - a.degree);
+  const iso = g.nodes.filter((x) => !(x.degree > 0));
 
-  const ITER = 320;
-  let temp = S * 0.12;                                 /* 初始温度 = 一步最多能走多远 */
-  const dxs = new Array<number>(n).fill(0);
-  const dys = new Array<number>(n).fill(0);
+  let far = 0;    /* 当前所有点离原点的最大距离，最后用来定孤岛半径 */
+  const place = (list: GraphNode[], radius: number, phase: number): void => {
+    const m = list.length;
+    if (!m) return;
+    list.forEach((nd, i) => {
+      const ang = (i / m) * Math.PI * 2 + phase;
+      /* 同圈的人错开一点半径，别挤在一个正圆上（看着像串珠） */
+      const r = radius * (1 + (i % 2 ? 0.06 : 0));
+      (nd as GraphNode & { x?: number; y?: number }).x = Math.cos(ang) * r;
+      (nd as GraphNode & { y?: number }).y = Math.sin(ang) * r;
+      far = Math.max(far, r);
+    });
+  };
 
-  for (let it = 0; it < ITER; it++) {
-    dxs.fill(0); dys.fill(0);
-
-    /* 斥力：所有点互相推开 */
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        let dx = pos[i].x - pos[j].x;
-        let dy = pos[i].y - pos[j].y;
-        let d2 = dx * dx + dy * dy;
-        if (d2 < 0.01) { dx = (Math.random() - 0.5) * 0.5; dy = (Math.random() - 0.5) * 0.5; d2 = 0.25; }
-        const d = Math.sqrt(d2);
-        const f = (k * k) / d;
-        const fx = (dx / d) * f;
-        const fy = (dy / d) * f;
-        dxs[i] += fx; dys[i] += fy;
-        dxs[j] -= fx; dys[j] -= fy;
-      }
+  /* 内圈到外圈：按度数分 4 层（度数越高越靠里） */
+  if (link.length) {
+    const layers = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(link.length) / 2)));
+    const per = Math.ceil(link.length / layers);
+    const SP = 40;              /* 相邻两个点想要的弧长（像素），半径太小就会叠 */
+    let prev = 0;
+    for (let L = 0; L < layers; L++) {
+      const slice = link.slice(L * per, (L + 1) * per);
+      if (!slice.length) break;
+      /* 半径 = max(上一圈半径 + SP*1.4, 让这一圈周长放得下 slice.length 个点) */
+      const need = (slice.length * SP) / (Math.PI * 2);
+      const radius = Math.max(prev + SP * 1.4, need);
+      place(slice, radius, (L * 0.37) % (Math.PI * 2));
+      prev = radius;
     }
-
-    /* 引力：有边的互相靠近 */
-    for (const [a, b] of edges) {
-      let dx = pos[b].x - pos[a].x;
-      let dy = pos[b].y - pos[a].y;
-      let d = Math.sqrt(dx * dx + dy * dy);
-      if (d < 0.01) { dx = (Math.random() - 0.5) * 0.5; dy = (Math.random() - 0.5) * 0.5; d = Math.max(0.01, Math.hypot(dx, dy)); }
-      const f = (d * d) / k;
-      const fx = (dx / d) * f;
-      const fy = (dy / d) * f;
-      dxs[a] += fx; dys[a] += fy;      /* a 朝 b 收 */
-      dxs[b] -= fx; dys[b] -= fy;      /* b 朝 a 收 */
-    }
-
-    /* 位移按温度限幅，然后冷却 */
-    for (let i = 0; i < n; i++) {
-      const len = Math.hypot(dxs[i], dys[i]);
-      if (len > 0) {
-        const step = Math.min(len, temp);
-        pos[i].x += (dxs[i] / len) * step;
-        pos[i].y += (dys[i] / len) * step;
-      }
-      /* 软边界：跑太远就轻轻拉回（不是硬夹，硬夹会把节点全压到边上） */
-      const pad = S * 0.02;
-      if (pos[i].x < pad) pos[i].x += (pad - pos[i].x) * 0.08;
-      if (pos[i].x > S - pad) pos[i].x -= (pos[i].x - (S - pad)) * 0.08;
-      if (pos[i].y < pad) pos[i].y += (pad - pos[i].y) * 0.08;
-      if (pos[i].y > S - pad) pos[i].y -= (pos[i].y - (S - pad)) * 0.08;
-    }
-    temp *= 0.985;
   }
+  /* 孤岛：最外一圈，半径比最外层再大 90 */
+  place(iso, Math.max(200, far * 1.32 + 30), 0);
 
-  g.nodes.forEach((nd, i) => {
-    (nd as GraphNode & { x?: number; y?: number }).x = pos[i].x;
-    (nd as GraphNode & { x?: number; y?: number }).y = pos[i].y;
-  });
   return g;
 }
 
