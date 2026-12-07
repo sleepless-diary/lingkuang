@@ -71,7 +71,7 @@ function renderLogin(): void {
 }
 
 /* ── 状态 ── */
-type Tab = 'codex' | 'timeline';
+type Tab = 'codex' | 'timeline' | 'map' | 'lab';
 let state: State | null = null;
 let activeWorld = 0;
 let query = '';
@@ -116,6 +116,8 @@ function renderShell(): void {
     <nav class="tabs">
       <button data-tab="codex">设定库</button>
       <button data-tab="timeline">时间线</button>
+      <button data-tab="map">地图</button>
+      <button data-tab="lab">实验室</button>
     </nav>
     <button class="ball" id="ball">AI</button>
     <div class="chat" id="chat">
@@ -174,7 +176,275 @@ function renderView(): void {
   const box = document.getElementById('view');
   if (!box) return;
   if (tab === 'timeline') renderTimeline(box);
+  else if (tab === 'map') void renderMap(box);
+  else if (tab === 'lab') renderLab(box);
   else renderCodex(box);
+}
+
+/* ── 世界地图（第一百七十七轮）：区域 / 开放线 / 标记照原数据画一遍 ──
+   地形是**程序化现算**的（几百字节参数，桌面现算现画），手机不复算 ⇒ 底图上没有纹理，
+   但区域轮廓、河流、地点标记都是真的。点标记能跳到对应的设定（有 entityId 的话）。 */
+interface MapRegion { id: string; name: string; path: string; fill?: string; rule?: string }
+interface MapMarker { id: string; x: number; y: number; label: string; entityId?: string }
+interface MapLine { id: string; kind: string; points: [number, number][]; color?: string }
+interface MapData { id: string; name: string; width: number; height: number; regions: MapRegion[]; markers: MapMarker[]; lines?: MapLine[] }
+
+let mapIndex = 0;
+
+async function renderMap(box: HTMLElement): Promise<void> {
+  box.innerHTML = `<div class="empty">正在读地图……</div>`;
+  let maps: MapData[] = [];
+  try {
+    const res = await api(`/api/maps?world=${encodeURIComponent(worldName())}`);
+    const data = await res.json();
+    maps = (data && data.maps) || [];
+  } catch (e) { maps = []; }
+  if (!maps.length) {
+    box.innerHTML = `<div class="empty">这个世界还没有地图<br />（在桌面的世界沙盘里画一张）</div>`;
+    return;
+  }
+  if (mapIndex >= maps.length) mapIndex = 0;
+  box.innerHTML = `
+    ${maps.length > 1 ? `<div class="subbar"><select id="mw" class="searchbox">${maps.map((m, i) => `<option value="${i}"${i === mapIndex ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select></div>` : ''}
+    <div class="fill" id="mapfill"><canvas class="mapcv" id="mapcv"></canvas></div>`;
+  (document.getElementById('mw') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+    mapIndex = Number((e.target as HTMLSelectElement).value) || 0;
+    void renderMap(box);
+  });
+  const fill = document.getElementById('mapfill') as HTMLElement;
+  const cv = document.getElementById('mapcv') as HTMLCanvasElement;
+  const m = maps[mapIndex];
+  const W = Math.max(200, fill.clientWidth);
+  /* 按**宽度**铺满，高度按地图比例走（竖屏比地图高，宁可上下滚也不把图缩成一小块） */
+  const s = W / (m.width || 1);
+  const H = Math.max(240, Math.round((m.height || 1) * s));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  cv.style.width = W + 'px';
+  cv.style.height = H + 'px';
+  const ctx = cv.getContext('2d') as CanvasRenderingContext2D;
+  ctx.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
+
+  /* 纸底 */
+  ctx.fillStyle = 'rgba(0,0,0,.04)';
+  ctx.fillRect(0, 0, m.width, m.height);
+
+  for (const r of (m.regions || [])) {
+    if (!r.path) continue;
+    try {
+      const p = new Path2D(r.path);
+      ctx.fillStyle = r.fill || 'rgba(0,0,0,.06)';
+      ctx.fill(p, r.rule === 'evenodd' ? 'evenodd' : 'nonzero');
+      ctx.strokeStyle = 'rgba(0,0,0,.18)';
+      ctx.lineWidth = 1 / s;
+      ctx.stroke(p);
+    } catch (e) { /* 坏 path 跳过，不挡整张图 */ }
+  }
+  for (const l of (m.lines || [])) {
+    if (!l.points || l.points.length < 2) continue;
+    ctx.beginPath();
+    l.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = l.color || 'rgba(60,90,120,.45)';
+    ctx.lineWidth = (l.kind === 'river' ? 1.6 : 1) / s;
+    ctx.stroke();
+  }
+  const hit: { x: number; y: number; mk: MapMarker }[] = [];
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#9ec262';
+  for (const mk of (m.markers || [])) {
+    ctx.beginPath();
+    ctx.arc(mk.x, mk.y, 4 / s, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.lineWidth = 1.2 / s;
+    ctx.strokeStyle = 'rgba(0,0,0,.35)';
+    ctx.stroke();
+    hit.push({ x: mk.x, y: mk.y, mk });
+  }
+  /* 标记名字：只在放大后不打架时画 —— 手机上宁可少几个字也别糊成一片 */
+  ctx.font = `${11 / s}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(30,30,30,.85)';
+  for (const h of hit) ctx.fillText(h.mk.label || '', h.x, h.y - 8 / s);
+
+  cv.addEventListener('click', (ev) => {
+    const r = cv.getBoundingClientRect();
+    const wx = (ev.clientX - r.left) / s;
+    const wy = (ev.clientY - r.top) / s;
+    let best: MapMarker | null = null;
+    let bd = 18 / s;
+    for (const h of hit) {
+      const d = Math.hypot(h.x - wx, h.y - wy);
+      if (d < bd) { bd = d; best = h.mk; }
+    }
+    if (!best) return;
+    const e = best.entityId ? worldEntries().find((x) => x.id === best!.entityId) : worldEntries().find((x) => x.name === best!.label);
+    if (e) openDoc(e);
+  });
+}
+
+/* ── 实验室：灵感 / 结构体 / 回收站 / 备份（全是只读，除了灵感是本地抽卡）── */
+function renderLab(box: HTMLElement): void {
+  box.innerHTML = `
+    <div class="fill">
+      <div class="labrow" data-lab="inspire"><b>灵感触发器</b><span>抽组合，看看能撞出什么</span></div>
+      <div class="labrow" data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
+      <div class="labrow" data-lab="trash"><b>回收站</b><span>删掉的东西还在这儿（只读）</span></div>
+      <div class="labrow" data-lab="backups"><b>备份</b><span>数据文件的快照（只读）</span></div>
+    </div>`;
+  box.querySelectorAll<HTMLElement>('.labrow').forEach((row) => {
+    row.addEventListener('click', () => {
+      const which = row.dataset.lab;
+      if (which === 'inspire') void openInspire();
+      else if (which === 'schema') void openSchema();
+      else if (which === 'trash') void openList('回收站', '/api/trash', (it: any) => [it.name, fmtDate(it.at)]);
+      else if (which === 'backups') void openList('备份', '/api/backups', (it: any) => [it.label || it.name, fmtDate(it.at)]);
+    });
+  });
+}
+
+function fmtDate(ms?: number): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function openPanel(title: string): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'panel';
+  el.innerHTML = `
+    <div class="sheet__head"><h2>${escapeHtml(title)}</h2><button class="plain" data-close>返回</button></div>
+    <div class="sheet__body" id="panel-body"></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')!.addEventListener('click', () => el.remove());
+  return el.querySelector('#panel-body') as HTMLElement;
+}
+
+async function openList(title: string, path: string, line: (it: any) => [string, string]): Promise<void> {
+  const body = openPanel(title);
+  body.innerHTML = `<div class="empty">正在读……</div>`;
+  try {
+    const res = await api(path);
+    const data = await res.json();
+    const items = (data && data.items) || [];
+    if (!items.length) { body.innerHTML = `<div class="empty">空的</div>`; return; }
+    body.innerHTML = items.map((it: any) => {
+      const [a, b] = line(it);
+      return `<div class="row"><span class="row__name">${escapeHtml(a)}</span><span class="row__meta">${escapeHtml(b)}</span></div>`;
+    }).join('');
+  } catch (e) {
+    body.innerHTML = `<div class="empty">读不出来：${escapeHtml(e instanceof Error ? e.message : String(e))}</div>`;
+  }
+}
+
+async function openSchema(): Promise<void> {
+  const body = openPanel('结构体');
+  body.innerHTML = `<div class="empty">正在读……</div>`;
+  try {
+    const res = await api(`/api/schema?world=${encodeURIComponent(worldName())}`);
+    const data = await res.json();
+    const types = Object.values((data && data.types) || {}) as { id: string; name: string; fields?: { name: string }[] }[];
+    if (!types.length) { body.innerHTML = `<div class="empty">这个世界还没有定义类型</div>`; return; }
+    body.innerHTML = types.map((t) => `
+      <div class="sec">
+        <div class="sec__t">${escapeHtml(t.name || t.id)} <span class="sec__n">${(t.fields || []).length} 个字段</span></div>
+        <div class="sec__f">${(t.fields || []).map((f) => escapeHtml(f.name)).join(' · ') || '还没定义字段'}</div>
+      </div>`).join('');
+  } catch (e) {
+    body.innerHTML = `<div class="empty">读不出来</div>`;
+  }
+}
+
+/* 灵感触发器：配方与远控台那版一致（外形 / 剧情 / 物品），词库从桌面拿 */
+const RECIPES: Record<string, [string, string[]][]> = {
+  look: [
+    ['外形', ['发色', '发型', '瞳', '体型', '肤色']],
+    ['身体', ['角', '耳', '尾', '翅']],
+    ['服装', ['上衣', '下装', '鞋', '套装']],
+    ['饰品', ['头饰', '发饰', '颈饰']],
+    ['符号', ['主题意象', '代表色']],
+    ['气质', ['表层性格', '气质']],
+  ],
+  story: [
+    ['身份', ['职业', '身份地位', '种族']],
+    ['内核', ['深层性格', '秘密', '恐惧', '执念']],
+    ['关系', ['关系']],
+    ['能力', ['能力', '弱点']],
+    ['符号', ['主题意象', '自然意象', '气味']],
+    ['目标', ['目标', '背景经历']],
+  ],
+  item: [
+    ['武器', ['武器']],
+    ['法器/道具', ['法器', '道具']],
+    ['随身', ['随身物', '坐骑']],
+    ['穿着', ['上衣', '下装', '套装', '鞋']],
+    ['配饰', ['头饰', '颈饰', '手饰', '腰饰', '背部装饰']],
+    ['杂物', ['食物', '眼镜', '袜']],
+  ],
+};
+
+let libCache: Record<string, string[]> | null = null;
+
+function roll(recipe: string): { group: string; cat: string; word: string }[] {
+  const lib = libCache || {};
+  const spec = RECIPES[recipe] || RECIPES.look;
+  const out: { group: string; cat: string; word: string }[] = [];
+  for (const [group, cats] of spec) {
+    const usable = cats.filter((c) => Array.isArray(lib[c]) && lib[c].length);
+    if (!usable.length) continue;
+    const cat = usable[Math.floor(Math.random() * usable.length)];
+    const words = lib[cat];
+    out.push({ group, cat, word: words[Math.floor(Math.random() * words.length)] });
+  }
+  return out;
+}
+
+async function openInspire(): Promise<void> {
+  const body = openPanel('灵感触发器');
+  body.innerHTML = `<div class="empty">正在读词库……</div>`;
+  if (!libCache) {
+    try {
+      const res = await api('/api/lib');
+      const data = await res.json();
+      libCache = (data && data.lib) || {};
+    } catch (e) { libCache = {}; }
+  }
+  let combo = roll('look');
+  const saves = (): any[] => {
+    try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
+  };
+  const paint = (): void => {
+    body.innerHTML = `
+      <div class="subbar" style="flex-wrap:wrap">
+        <button class="plain" data-r="look">外形向</button>
+        <button class="plain" data-r="story">剧情向</button>
+        <button class="plain" data-r="item">物品向</button>
+        <button class="plain" data-r="again">换一批</button>
+        <button class="plain" data-r="save">收藏</button>
+      </div>
+      <div id="insp">${combo.map((x) => `
+        <div class="row"><span class="row__name">${escapeHtml(x.word)}</span><span class="row__meta">${escapeHtml(x.cat)}</span></div>`).join('')}
+      </div>
+      <div class="empty" id="insp-tip">已收藏 ${saves().length} 组</div>`;
+    body.querySelectorAll<HTMLElement>('[data-r]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const r = b.dataset.r!;
+        if (r === 'again') combo = roll((body.dataset.recipe as string) || 'look');
+        else if (r === 'save') {
+          const list = saves();
+          list.push({ at: Date.now(), combo });
+          try { localStorage.setItem('lk-inspire-saves', JSON.stringify(list.slice(-200))); } catch (e) { /* 无痕模式 */ }
+        } else {
+          body.dataset.recipe = r;
+          combo = roll(r);
+        }
+        paint();
+      });
+    });
+  };
+  body.dataset.recipe = 'look';
+  paint();
 }
 
 /* ── 设定库 ── */

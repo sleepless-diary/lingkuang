@@ -120,6 +120,19 @@ async function readSse(res) {
     const g = (gj && gj.graph) || { nodes: [], edges: [] };
     check('②b 图有边（双链连上了）', g.nodes.length >= 2 && g.edges.length >= 1, { nodes: g.nodes.length, edges: g.edges.length });
 
+    /* ②c 实验室与地图的只读接口（第一百七十七轮） */
+    const get = async (p) => (await (await fetch(`http://127.0.0.1:${REMOTE}${p}`, { headers: { 'x-lk-token': token } })).json());
+    const schema = await get(`/api/schema?world=${encodeURIComponent(world.name)}`);
+    check('②c 结构体：类型里有"角色"', !!(schema.ok && schema.types && schema.types['角色']), Object.keys((schema && schema.types) || {}));
+    const lib = await get('/api/lib');
+    check('②c 词库：拿到发色分类', !!(lib.ok && Array.isArray(lib.lib['发色']) && lib.lib['发色'].length > 0), !!lib.lib && Object.keys(lib.lib).length);
+    const trash = await get('/api/trash');
+    check('②c 回收站：能给列表', !!(trash.ok && Array.isArray(trash.items)), trash.items && trash.items.length);
+    const backups = await get('/api/backups');
+    check('②c 备份：能给列表', !!(backups.ok && Array.isArray(backups.items)), backups.items && backups.items.length);
+    const maps = await get(`/api/maps?world=${encodeURIComponent(world.name)}`);
+    check('②c 地图：能给列表', !!(maps.ok && Array.isArray(maps.maps)), maps.maps && maps.maps.length);
+
     /* ③ 说一句 → 助手（假模型）→ SSE 流回来 */
     await ev('window.__lkAgentMock = "手机说的这句收到了"');
     const say = await fetch(`http://127.0.0.1:${REMOTE}/api/say`, {

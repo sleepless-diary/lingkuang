@@ -1266,6 +1266,52 @@ ipcMain.on('remote:event', (e, msg) => {
   p.emit(msg.event, msg.data || {});
 });
 
+
+/* ══ 手机只读接口（第一百七十七轮）════════════════════════════════
+   地图 / 结构体 / 回收站 / 备份 / 词库 —— 全是**读**，一律不写盘。
+   地图只给区域/标记/开放线（地形是程序化现算的，手机不复算），手机上照 Path2D 画一遍。 */
+function readDataJson() {
+  try { return JSON.parse(fs.readFileSync(DATA_FILE(), 'utf8')); } catch (e) { return null; }
+}
+
+let remoteLibCache = null;
+
+function remoteExtra(kind, arg) {
+  if (kind === 'maps') {
+    const ws = readDataJson()?.worldsets?.[arg];
+    return { ok: true, maps: (ws && ws.maps) || [] };
+  }
+  if (kind === 'schema') {
+    const ws = readDataJson()?.worldsets?.[arg];
+    return { ok: true, types: (ws && ws.entityTypes) || {} };
+  }
+  if (kind === 'trash') {
+    const dir = path.join(VAULT_DIR(), '.trash');
+    const items = [];
+    try {
+      for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (f.name.startsWith('.')) continue;
+        const st = fs.statSync(path.join(dir, f.name));
+        items.push({ name: f.name, dir: f.isDirectory(), at: st.mtimeMs, bytes: st.size });
+      }
+    } catch (e) { /* 没有回收站 = 空的 */ }
+    items.sort((a, b) => b.at - a.at);
+    return { ok: true, items: items.slice(0, 200) };
+  }
+  if (kind === 'backups') {
+    const r = listBackups('data');
+    return { ok: !!(r && r.ok), items: ((r && r.entries) || []).map((x) => ({ name: x.name, label: x.label, kind: x.kind, at: x.mtime, bytes: x.bytes, restorable: x.restorable })) };
+  }
+  if (kind === 'lib') {
+    if (!remoteLibCache) {
+      try { remoteLibCache = JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'character_lib.json'), 'utf8')); }
+      catch (e) { remoteLibCache = {}; }
+    }
+    return { ok: true, lib: remoteLibCache };
+  }
+  return { ok: false, error: '没有这个接口' };
+}
+
 function startRemote() {
   if (remote) return remote;
   const cfg = remoteConfig();
@@ -1278,6 +1324,7 @@ function startRemote() {
     port,
     getState: remoteState,
     getGraph: (world) => ({ ok: true, graph: indexBuild.graphOf(ensureIndex(false), world) }),
+    getExtra: remoteExtra,
     onSay: remoteSay,
   });
   return remote;

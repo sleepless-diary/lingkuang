@@ -166,7 +166,7 @@
       .tabs button {
         border: none; background: transparent; color: var(--muted);
         font: inherit; font-size: 13px; line-height: 1;
-        padding: 9px 18px; border-radius: 999px; cursor: pointer;
+        padding: 9px 11px; border-radius: 999px; cursor: pointer; white-space: nowrap;
         transition: background .16s ease, color .16s ease;
       }
       .tabs button.is-on { background: var(--accent); color: var(--accent-on); font-weight: 600; }
@@ -208,6 +208,25 @@
       .tl__card:active { background: var(--surface-2); }
       .tl__title { font-size: 14.5px; }
       .tl__meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+      /* ── 第一百七十七轮：地图 + 实验室 ── */
+      .mapcv { display: block; background: var(--surface); }
+      .labrow {
+        padding: 14px 14px; border-bottom: 1px solid var(--border);
+        display: flex; flex-direction: column; gap: 3px;
+      }
+      .labrow:active { background: var(--surface-2); }
+      .labrow b { font-size: 15px; font-weight: 600; }
+      .labrow span { font-size: 12.5px; color: var(--muted); }
+      .panel {
+        position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+        background: var(--bg);
+      }
+      .panel .sheet__body { flex: 1 1 auto; overflow-y: auto; padding-bottom: 28px; }
+      .sec { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+      .sec__t { font-size: 14.5px; font-weight: 600; }
+      .sec__n { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+      .sec__f { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.6; }
     </style>
   </head>
   <body>

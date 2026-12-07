@@ -62,7 +62,7 @@ function readBody(req, limit = 200 * 1024) {
  * @returns {{ server: import('http').Server, close: () => void }}
  */
 function createRemoteServer(opts) {
-  const { root, token, port, getState, getGraph, onSay } = opts;
+  const { root, token, port, getState, getGraph, getExtra, onSay } = opts;
 
   const authed = (req, url) => {
     const h = String(req.headers['x-lk-token'] || '');
@@ -103,6 +103,14 @@ function createRemoteServer(opts) {
         const state = getState();
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
         res.end(JSON.stringify(state));
+        return;
+      }
+
+      if (url.pathname === '/api/maps' || url.pathname === '/api/schema' || url.pathname === '/api/trash' || url.pathname === '/api/backups' || url.pathname === '/api/lib') {
+        const kind = url.pathname.slice('/api/'.length);
+        const out = getExtra ? getExtra(kind, url.searchParams.get('world') || '') : { ok: false, error: '没接' };
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(out));
         return;
       }
 
