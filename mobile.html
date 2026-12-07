@@ -211,6 +211,48 @@
         transition: transform .22s ease, visibility .22s;
       }
       .chat.is-on { transform: translateX(0); visibility: visible; }
+      /* 会话抽屉：从 AI 抽屉的左边再滑一层出来（第二百零二轮）。
+         比全屏跳转顺手 —— 关掉会话就回到刚才那段对话，上下文不丢。 */
+      .sdrawer {
+        position: absolute; left: 0; top: 0; bottom: 0; z-index: 5;
+        width: min(80%, 320px); display: flex; flex-direction: column;
+        background: var(--bg); border-right: 1px solid var(--border);
+        box-shadow: 8px 0 24px rgba(0,0,0,.2);
+        transform: translateX(-101%); visibility: hidden;
+        transition: transform .2s ease, visibility .2s;
+      }
+      .sdrawer.is-on { transform: translateX(0); visibility: visible; }
+      .sdrawer__head {
+        display: flex; align-items: center; gap: 8px; padding: 12px 12px;
+        border-bottom: 1px solid var(--border); background: var(--surface);
+      }
+      .sdrawer__head strong { flex: 1 1 auto; font-size: 14px; }
+      .sdrawer__head .plain { font-size: 12.5px; padding: 5px 9px; }
+      .sdrawer__body { flex: 1 1 auto; overflow-y: auto; }
+      /* 会话行：名字左、三个点右对齐 */
+      .srow {
+        display: flex; align-items: center; gap: 8px;
+        padding: 12px 12px; border-bottom: 1px solid var(--border);
+      }
+      .srow:active { background: var(--surface-2); }
+      .srow__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .srow__n { flex: 0 0 auto; font-size: 11.5px; color: var(--muted); }
+      .srow__dots {
+        flex: 0 0 auto; border: none; background: transparent; color: var(--muted);
+        font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px;
+      }
+      .srow__dots:active { background: var(--surface-2); }
+      .smenu {
+        position: fixed; z-index: 70; min-width: 128px;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+        box-shadow: 0 8px 24px rgba(0,0,0,.28); overflow: hidden;
+      }
+      .smenu button {
+        display: block; width: 100%; text-align: left; border: none; background: transparent;
+        color: var(--fg); font: inherit; font-size: 14px; padding: 11px 14px;
+      }
+      .smenu button:active { background: var(--surface-2); }
+      .smenu button.is-danger { color: var(--danger); }
       .chat__head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
       .chat__head strong { font-size: 14px; flex: 1 1 auto; }
       .sname { cursor: pointer; }

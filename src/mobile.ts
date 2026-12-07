@@ -430,6 +430,14 @@ function renderShell(): void {
         <input id="say" autocomplete="off" />
         <button id="send">发</button>
       </div>
+      <div class="sdrawer" id="sdrawer">
+        <div class="sdrawer__head">
+          <strong>会话</strong>
+          <button class="plain" id="sdnew">＋ 新会话</button>
+          <button class="plain" id="sdclose">关闭</button>
+        </div>
+        <div class="sdrawer__body" id="sdpane"></div>
+      </div>
     </div>
     <div class="sheet" id="sheet">
       <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dback">返回</button></div>
@@ -462,7 +470,7 @@ function renderShell(): void {
     (document.getElementById('chat') as HTMLElement).classList.remove('is-on');
   });
   /* 引用按钮已去掉（第一百九十四轮）：发消息时自动带「我在看什么」，不用手动挑 */
-  (document.getElementById('sname') as HTMLElement).addEventListener('click', () => { void openSessions(); });
+  (document.getElementById('sname') as HTMLElement).addEventListener('click', () => { openSessDrawer(); });
   document.getElementById('msgs')?.addEventListener('click', (ev) => {
     const w = (ev.target as HTMLElement).closest<HTMLElement>('.wl');
     if (!w) return;
@@ -1413,47 +1421,153 @@ function paintSessionName(): void {
   if (el) el.textContent = sessionName || '主会话';
 }
 
-async function openSessions(): Promise<void> {
-  const body = openPanel('会话');
+/* ── 会话抽屉（第二百零二轮）──
+   在 AI 抽屉里再滑一层出来：切会话不离开当前界面，关掉就回到刚才那段对话。
+   每行右边一个「⋯」，重命名 / 复制 / 删除都在里面；电脑那份也能看到，但不能删（那是人家的）。 */
+function closeSessMenu(): void {
+  document.querySelectorAll('.smenu').forEach((m) => m.remove());
+}
 
-  const row = (x: MsSession, tag: string): string => `
-    <div class="row" data-id="${escapeHtml(x.id)}">
-      <span class="row__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
-      ${tag ? `<span class="sess-tag">${tag}</span>` : ''}
-      <span class="row__meta">${x.count} 条</span>
-      <button class="plain" data-rename="${escapeHtml(x.id)}" data-name="${escapeHtml(x.name)}">改名</button>
+function openSessMenu(anchor: HTMLElement, id: string, name: string, mine: boolean): void {
+  closeSessMenu();
+  const r = anchor.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'smenu';
+  el.innerHTML = `
+    <button data-act="rename">重命名</button>
+    <button data-act="copy">复制一份</button>
+    ${mine ? '<button data-act="del" class="is-danger">删除</button>' : ''}`;
+  document.body.appendChild(el);
+  /* 贴住三个点往下展开，右边不越界 */
+  const w = el.offsetWidth || 128;
+  el.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+  el.style.top = r.bottom + 6 + 'px';
+  el.querySelectorAll<HTMLElement>('button').forEach((b) => {
+    b.addEventListener('click', () => {
+      closeSessMenu();
+      const act = b.dataset.act;
+      if (act === 'rename') {
+        const n = window.prompt('改个名字', name);
+        if (!n) return;
+        if (mine) {
+          msRename(id, n);
+          if (id === sessionId) { sessionName = n; paintSessionName(); }
+          renderSessDrawer();
+        } else {
+          void api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id, name: n } }) })
+            .then(() => renderSessDrawer());
+        }
+        return;
+      }
+      if (act === 'copy') {
+        /* 复制的是这段对话本身；电脑那份的正文不在这边，只能复制个空壳 */
+        const all = msHist();
+        const src = mine ? (all[id] || []) : [];
+        const s = msNew(name + ' 副本');
+        if (src.length) {
+          all[s.id] = JSON.parse(JSON.stringify(src));
+          try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满 */ }
+        }
+        const list = msList();
+        const hit = list.find((x) => x.id === s.id);
+        if (hit) { hit.count = src.length; msSaveList(list); }
+        renderSessDrawer();
+        return;
+      }
+      if (act === 'del') {
+        if (!window.confirm(`删掉「${name}」？这段对话就没了。`)) return;
+        msSaveList(msList().filter((x) => x.id !== id));
+        const all = msHist();
+        delete all[id];
+        try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满 */ }
+        if (id === sessionId) {
+          const rest = msList()[0];
+          if (rest) { sessionId = rest.id; sessionName = rest.name; }
+          else { const s = msNew('手机会话'); sessionId = s.id; sessionName = s.name; }
+          try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+          paintSessionName();
+        }
+        renderSessDrawer();
+      }
+    });
+  });
+  setTimeout(() => {
+    const off = (ev: MouseEvent) => {
+      const t = ev.target as HTMLElement;
+      if (!t.closest('.smenu') && !t.closest('.srow__dots')) {
+        closeSessMenu();
+        document.removeEventListener('click', off);
+      }
+    };
+    document.addEventListener('click', off);
+  }, 0);
+}
+
+function bindSessRows(pane: HTMLElement): void {
+  pane.querySelectorAll<HTMLElement>('.srow').forEach((r) => {
+    if (r.dataset.bound) return;
+    r.dataset.bound = '1';
+    r.addEventListener('click', (ev) => {
+      if ((ev.target as HTMLElement).closest('.srow__dots')) return;
+      sessionId = r.dataset.id || '';
+      sessionName = r.querySelector('.srow__name')?.textContent?.replace(/ ·$/, '') || '会话';
+      try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+      paintSessionName();
+      document.getElementById('sdrawer')?.classList.remove('is-on');
+      const msgs = document.getElementById('msgs');
+      if (msgs) msgs.innerHTML = '';    /* 切了会话就清干净，别把上一格的话带过来 */
+    });
+  });
+  pane.querySelectorAll<HTMLElement>('.srow__dots').forEach((b) => {
+    if (b.dataset.bound) return;
+    b.dataset.bound = '1';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openSessMenu(b, String(b.dataset.dots), String(b.dataset.nm), b.dataset.mine === '1');
+    });
+  });
+}
+
+function renderSessDrawer(): void {
+  const pane = document.getElementById('sdpane');
+  if (!pane) return;
+  const row = (x: MsSession, mineFlag: boolean): string => `
+    <div class="srow" data-id="${escapeHtml(x.id)}">
+      <span class="srow__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
+      ${mineFlag ? '' : '<span class="sess-tag">电脑</span>'}
+      <span class="srow__n">${x.count}</span>
+      <button class="srow__dots" data-dots="${escapeHtml(x.id)}" data-nm="${escapeHtml(x.name)}" data-mine="${mineFlag ? 1 : 0}">⋯</button>
     </div>`;
 
-  const load = async (): Promise<void> => {
-    body.innerHTML = '<div class="empty">正在读……</div>';
-    const mine = msList();
-    /* 电脑那份只有连得上时才看得到 —— 而且明确标「电脑」，别让人以为是自己的 */
-    let theirs: MsSession[] = [];
-    if (await deskAlive()) {
-      try {
-        const res = await api('/api/sessions');
-        const data = await res.json();
-        theirs = ((data && data.sessions) || []).map((x: any) => ({ id: String(x.id), name: String(x.name), count: Number(x.count) || 0 }));
-      } catch (e) { /* 读不到就当没有 */ }
-    }
+  const mine = msList();
+  pane.innerHTML = mine.length ? mine.map((x) => row(x, true)).join('') : '<div class="empty">还没有手机会话</div>';
+  bindSessRows(pane);
 
-    body.innerHTML = '<div class="row" data-new="1"><span class="row__name">＋ 新会话</span><span class="row__meta">空的一格</span></div>'
-      + (mine.length ? mine.map((x) => row(x, '')).join('') : '<div class="empty">还没有手机会话</div>')
-      + (theirs.length
-        ? `<div class="sess-sep">电脑上的会话（同一局域网 / Tailscale 才看得到）</div>` + theirs.map((x) => row(x, '电脑')).join('')
-        : '');
+  /* 电脑那份：连得上才显示，标「电脑」，不给删 */
+  void (async () => {
+    if (!(await deskAlive())) return;
+    try {
+      const res = await api('/api/sessions');
+      const data = await res.json();
+      const theirs: MsSession[] = ((data && data.sessions) || []).map((x: any) => ({ id: String(x.id), name: String(x.name), count: Number(x.count) || 0 }));
+      if (!theirs.length) return;
+      pane.insertAdjacentHTML('beforeend',
+        '<div class="sess-sep">电脑上的会话（同一局域网 / Tailscale 才看得到）</div>'
+        + theirs.map((x) => row(x, false)).join(''));
+      bindSessRows(pane);
+    } catch (e) { /* 读不到就算了 */ }
+  })();
+}
 
-    body.querySelectorAll<HTMLElement>('[data-id]').forEach((r) => {
-      r.addEventListener('click', (ev) => {
-        if ((ev.target as HTMLElement).closest('[data-rename]')) return;
-        sessionId = r.dataset.id || '';
-        sessionName = r.querySelector('.row__name')?.textContent?.replace(/ ·$/, '') || '会话';
-        try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
-        paintSessionName();
-        (r.closest('.panel') as HTMLElement)?.remove();
-      });
-    });
-    body.querySelector('[data-new]')?.addEventListener('click', () => {
+function openSessDrawer(): void {
+  const d = document.getElementById('sdrawer');
+  if (!d) return;
+  d.classList.add('is-on');
+  ensureMsSession();      /* 第一次进来自动建一格，不然列表里没有"我的" */
+  renderSessDrawer();
+  const nd = document.getElementById('sdnew');
+  if (nd) {
+    nd.onclick = () => {
       const name = window.prompt('新会话叫什么', '新会话');
       if (!name) return;
       const s = msNew(name);
@@ -1461,28 +1575,11 @@ async function openSessions(): Promise<void> {
       sessionName = s.name;
       try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
       paintSessionName();
-      void load();
-    });
-    body.querySelectorAll<HTMLElement>('[data-rename]').forEach((b) => {
-      b.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        const id2 = String(b.dataset.rename || '');
-        const name = window.prompt('改个名字', b.dataset.name || '');
-        if (!name) return;
-        if (isMsId(id2)) {
-          msRename(id2, name);
-          if (id2 === sessionId) { sessionName = name; paintSessionName(); }
-          void load();
-          return;
-        }
-        /* 电脑那边的会话：改名要回到电脑去做 */
-        await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id: id2, name } }) });
-        if (id2 === sessionId) { sessionName = name; paintSessionName(); }
-        void load();
-      });
-    });
-  };
-  void load();
+      renderSessDrawer();
+    };
+  }
+  const cl = document.getElementById('sdclose');
+  if (cl) cl.onclick = () => d.classList.remove('is-on');
 }
 
 function renderChanges(payload: { id?: string; list?: { text: string; action: string }[] }): void {
