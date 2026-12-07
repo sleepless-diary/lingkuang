@@ -74,6 +74,80 @@ function api(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(path, { ...init, headers: { ...(init.headers || {}), 'x-lk-token': t } });
 }
 
+/* ── AI 设置（第一百九十六轮）──
+   手机离线跑 AI 要自己有一份配置（电脑不在的时候没人替它转发）。
+   存在 localStorage：供应商 / Base URL / Key / 模型名。现在先只存，真正直连等下一步接。 */
+interface AiCfg { provider: string; baseUrl: string; apiKey: string; model: string }
+
+const CFG_KEY = 'lk-ai-cfg';
+const PRESETS: Record<string, { baseUrl: string; model: string }> = {
+  deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat' },
+  siliconflow: { baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+  custom: { baseUrl: '', model: '' },
+};
+
+function loadCfg(): AiCfg {
+  try {
+    const raw = localStorage.getItem(CFG_KEY);
+    if (raw) return { provider: 'deepseek', baseUrl: '', apiKey: '', model: '', ...JSON.parse(raw) } as AiCfg;
+  } catch (e) { /* 坏了就用默认 */ }
+  return { provider: 'deepseek', baseUrl: PRESETS.deepseek.baseUrl, apiKey: '', model: PRESETS.deepseek.model };
+}
+
+function saveCfg(c: AiCfg): void {
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch (e) { /* 无痕模式存不下 */ }
+}
+
+/** 设置面板：填完当场存，不走 AI、不改库 */
+function openCfg(): void {
+  const pk = document.getElementById('cfg');
+  if (!pk) return;
+  const c = loadCfg();
+  pk.innerHTML = `
+    <div class="sheet__head"><h2>AI 设置</h2><button class="plain" id="cfclose">关闭</button></div>
+    <div class="sheet__body">
+      <div class="cfgrow">
+        <label class="cfglab">供应商</label>
+        <select id="cfprov" class="cfgin">
+          ${Object.keys(PRESETS).map((k) => `<option value="${k}"${k === c.provider ? ' selected' : ''}>${k}</option>`).join('')}
+        </select>
+      </div>
+      <div class="cfgrow">
+        <label class="cfglab">Base URL</label>
+        <input id="cfbase" class="cfgin" value="${escapeHtml(c.baseUrl)}" placeholder="https://api.deepseek.com/v1" autocapitalize="off" />
+      </div>
+      <div class="cfgrow">
+        <label class="cfglab">API Key</label>
+        <input id="cfkey" class="cfgin" type="password" value="${escapeHtml(c.apiKey)}" placeholder="sk-…" autocapitalize="off" />
+      </div>
+      <div class="cfgrow">
+        <label class="cfglab">模型</label>
+        <input id="cfmodel" class="cfgin" value="${escapeHtml(c.model)}" placeholder="deepseek-chat" autocapitalize="off" />
+      </div>
+      <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
+      <button class="plain cfgbtn" id="cfsave">保存</button>
+      <p class="cfghint" id="cfmsg"></p>
+    </div>`;
+  pk.classList.add('is-on');
+  const q = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  q<HTMLElement>('cfclose').onclick = () => pk.classList.remove('is-on');
+  q<HTMLSelectElement>('cfprov').onchange = () => {
+    const p = PRESETS[q<HTMLSelectElement>('cfprov').value];
+    if (p && p.baseUrl) { q<HTMLInputElement>('cfbase').value = p.baseUrl; q<HTMLInputElement>('cfmodel').value = p.model; }
+  };
+  q<HTMLElement>('cfsave').onclick = () => {
+    const next: AiCfg = {
+      provider: q<HTMLSelectElement>('cfprov').value,
+      baseUrl: q<HTMLInputElement>('cfbase').value.trim(),
+      apiKey: q<HTMLInputElement>('cfkey').value.trim(),
+      model: q<HTMLInputElement>('cfmodel').value.trim(),
+    };
+    saveCfg(next);
+    q<HTMLElement>('cfmsg').textContent = '存好了（' + (next.model || '没填模型') + '）';
+  };
+}
+
 /* 守卫用：把解析器挂出来，方便在真浏览器里拿真 vault 跑一遍（`tools/e2e/vault-parse.cjs`）。
    ⚠️ 只在 window 上，不参与任何业务路径。 */
 (window as unknown as { __lkParseVault?: typeof parseVault }).__lkParseVault = parseVault;
@@ -245,6 +319,9 @@ function renderShell(): void {
       <input id="q" class="searchbox codex-only" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
       <button class="plain codex-only" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
       <select id="w" class="other-only"></select>
+      <button class="plain" id="gear" aria-label="设置">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v0a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+      </button>
     </div>
     <div id="view" class="view"></div>
     <nav class="tabs">
@@ -265,7 +342,8 @@ function renderShell(): void {
     <div class="sheet" id="sheet">
       <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dback">返回</button></div>
       <div class="sheet__body"><div class="doc__meta" id="dm"></div><div class="doc" id="db"></div></div>
-    </div>`;
+    </div>
+    <div class="sheet" id="cfg"></div>`;
   /* 设定库页没有下拉框（世界走面包屑）；其余三格才要选世界 */
   document.getElementById('w')?.addEventListener('change', (e) => {
     activeWorld = Number((e.target as HTMLSelectElement).value) || 0;
@@ -283,6 +361,7 @@ function renderShell(): void {
     });
   });
   (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
+  (document.getElementById('gear') as HTMLElement).addEventListener('click', () => { openCfg(); });
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => {
     (document.getElementById('chat') as HTMLElement).classList.add('is-on');
     (document.getElementById('say') as HTMLInputElement).focus();
