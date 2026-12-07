@@ -18,7 +18,8 @@
     "guard:worlds": "node tools/roundtrip/vault-config.cjs",
     "guard:split": "node tools/roundtrip/split.cjs",
     "guard:importplan": "node tools/roundtrip/import-plan.cjs",
-    "guard:importwrite": "node tools/roundtrip/import-write.cjs"
+    "guard:importwrite": "node tools/roundtrip/import-write.cjs",
+    "guard:index": "node tools/roundtrip/index.cjs"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",
@@ -35,6 +36,7 @@
       "md-split.js",
       "md-import.js",
       "md-index.js",
+      "index-build.js",
       "vault-config.js",
       "preload.js",
       "mcp-server.js",

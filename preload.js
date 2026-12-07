@@ -42,6 +42,13 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   /* 改名 = 改目录名（只在 store 里改名会让旧目录变成"另一个世界/时间线"，见 main.js 的注释） */
   vaultRenameWorld: (from, to) => ipcRenderer.invoke('vault:rename-world', { from, to }),
   vaultRenameTimeline: (wsName, from, to) => ipcRenderer.invoke('vault:rename-timeline', { wsName, from, to }),
+  /* 派生索引（2026-12-07）：vault → 双链 / 反链 / 全文 / 关系图。**只是缓存**，
+     删掉或改坏都不影响数据，下次访问重建（实现见根目录 `index-build.js`）。 */
+  indexStatus: () => ipcRenderer.invoke('index:status'),
+  indexGet: () => ipcRenderer.invoke('index:get'),
+  indexRebuild: () => ipcRenderer.invoke('index:rebuild'),
+  indexSearch: (q, limit) => ipcRenderer.invoke('index:search', { q, limit }),
+  indexGraph: (world) => ipcRenderer.invoke('index:graph', { world }),
   /* 「帮助」面板：打开使用手册 / 打开数据目录 / 版本信息 */
   openExternal: (url) => ipcRenderer.invoke('app:open-external', { url }),
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),

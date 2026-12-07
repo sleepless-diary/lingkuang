@@ -22,6 +22,7 @@
 | `main.js` | Electron 主进程。**2026-09-29（片 2）加了两组助手通道**：① `fs:*`（`fs:roots` / `fs:add-root` / `fs:remove-root` / `fs:set-root-write` / `fs:list` / `fs:read` / `fs:search` / `fs:write` / **`fs:delete`**（删除：**不走 `unlinkSync`，走 `shell.trashItem()` ⇒ Windows 回收站**，可恢复；只认可写白名单里的**文件**，目录一律拒）；白名单存 `userData/agent-roots.json`，`fsRootsList()` 恒含内置那条 `{path: VAULT_DIR(), label:'灵框库（vault）', write:true, builtin:true}`，余下都是 `write:false` **默认只读**；`fsNorm()` = `path.resolve` → 逐级上溯到最近存在祖先做 realpath → 小写正斜杠，`fsMatchRoot(p, needWrite)` 按前缀比 —— **这是唯一的安全边界**；`fs:add-root` 不给 `path` = 系统对话框、给了 `path` = 「助手提 `allow_folder` 卡片 → 创作者点「应用」」那条路，人在环里所以合法）；② `web:*`（`web:search` 走 Bing 的 `?format=rss`、拿不到退 DuckDuckGo 的 html 端点，`parseRssItems()` / `parseDdgItems()` 纯正则解析；`web:fetch` 抓 http/https 再用 `htmlToText()` 把标签/脚本剁成人话，`WEB_TEXT_MAX = 12000` 截断；`webBlocked()` 拒 `file://` 与本机/内网地址，测试实例放行 127.0.0.1 供 e2e 用夹具；测试端点 `LINGKUANG_TEST_WEB_SEARCH`，`{q}` 会被替换成编码后的查询）。IPC：`data:load/save`（世界观）、`settings`、`lib`（词库）、`ai:associate`（联想）、`ai:classify`（词分类）、`aiChat()`（双模式 LLM 调用；**2026-09-26 起**可随调用带一份白名单配置 —— `aiCfgOverride(raw)` 只收 `mode`/`baseUrl`/`model`/`apiKey`，给 `ai:classify` 用：供应商档案住在渲染进程，不带就会固定打 `localhost:11434`；连不上时抛人话 `连不上 <端点>：<原因>`）、`vault:*`（Obsidian 文稿：`scan`/`write`/`write-entity`/`delete`/`delete-entity`/`delete-timeline`/`delete-world`/**`ensure-world`**（建世界时把 `<vault>/<世界名>/` 目录一起建出来 —— `src/main.ts` 的 `vaultToWorldData()` 是**按扫描结果遍历世界**的，没有目录的世界下一次回扫就没了）/`trash-list`/`trash-restore`/`trash-purge`）、`formats:load/save`（结构体格式）、`backup:list/create/restore/export/import`（备份管理）、`app:flush-sync`（退出前同步落盘）、`agent:load/save`（灵框助手的**对话与记忆** → `%APPDATA%\lingkuang\agent\chat.json`（裸数组，`AGENT_CHAT_MAX = 200` 截尾）+ `memory.json`；测试时落 `LINGKUANG_TEST_DATA` 同级 `agent/`）；**2026-09-28（片 1）起**另有一组受限的 **`fs:*`**（灵框**外**文件的读写，给助手用）：`roots`/`add-root`/`remove-root`/`set-root-write`/`list`/`read`/`search`/`write` —— 白名单由主进程拥有（内置 vault 恒在且可写 + 创作者在对话框里加的目录、**默认只读**，落 `userData/agent-roots.json`），**路径校验在这里做**（`fsNorm()` 先 realpath 再比前缀 ⇒ 软链 / `..` / 大小写差异都被拉平；渲染层那份前缀判断只为了出卡片，不是安全边界），读 2 MB / 写 4 MB 上限、点文件与 `node_modules|.git|.trash|dist|app-dist|__pycache__` 跳过、含 NUL 的二进制拒读；`add-root` **带 path 的形态只有测试实例认**（`LINGKUANG_TEST_USERDATA` —— 自动化点不了系统文件对话框，正式运行只认对话框选出来的目录）。**2026-10-11 起（测试基建）**：`LINGKUANG_TEST_USERDATA` 存在时另外给 Chromium 加三个开关 —— `disable-background-timer-throttling` / `disable-backgrounding-occluded-windows` / `disable-renderer-backgrounding`（测试窗口是 `showInactive`+屏幕外 ⇒ `visibilityState: hidden` ⇒ 定时器被节流成 **interval 70ms 实跑 800ms、setTimeout 150ms 实跑 1000ms**，历轮 e2e 那批"本机抖动"就是它；正式运行不加） ⭐ **片 4（2026-10-15，用户「为什么他干活了这么久但是我一个节点都没看到」）**：再加一组**批量导入**通道 —— `fs:read-many`（一次读一批文本文件，默认"**还没读过的下一批**"，`FS_BATCH_FILES = 12` / `FS_BATCH_CHARS = 12000` / 单文件 `FS_BATCH_FILE_CAP = 6000` 字；已读清单落盘 `userData/agent-imports.json`，`again:true` 才重读）与 `fs:import-status`（只报 `{total, read, remaining, next}`，不读正文）；两者都只读、都过同一份白名单（`fsMatchRoot(p, false)`）、只碰 `FS_TEXT_EXT` 且 ≤512 KB 的文本文件、跳过点文件与 `FS_SKIP_DIRS`；payload 除 `{path}` / `{dir}` 对象外**裸字符串也认**（= 就读那个文件夹）。⭐ **2026-10-16（第八十八轮）**：`agent-imports.json` 还存一个 `scope`（**正在导入的那个文件夹**）—— 给了 `dir` 就记住它（`fsNorm()` 之后存），之后**不给 `dir` 的** `fs:read-many` / `fs:import-status` 接着用它（真机实测：创作者把 `D:\Desktop` 交给助手之后，裸 `read_many` 把整个桌面都算进范围、144 → 199，连高数作业和分数表都读进来了）；记着的那条失效（移出白名单 / 被删）时**退回全部根**、不报错；两个通道的返回都带上 `scope`。 |
 | `preload.js` | contextBridge 安全桥，**2026-09-29 起还摆了 `lingkuangAPI.web = { search, fetch }`（联网）与 `pathForFile(file)`（`webUtils.getPathForFile` —— 拖进会话的文件靠它换磁盘路径，Electron 30 起 `File.path` 没了）**，暴露 `window.lingkuangAPI`（**2026-09-28 片 1 起**多一组 `fs`：`roots`/`addRoot`/`removeRoot`/`setRootWrite`/`list`/`read`/`search`/`write`/**`remove`**（删文件 = 主进程 `shell.trashItem` ⇒ 系统回收站），另有 `vaultEnsureWorld(name)`（建世界时把 vault 目录一起建出来） —— 全是定点通道，**本层没有通用 fs**：想加通道先改 `main.js`；片 4（2026-10-15）又多两个**只读**通道 `fs.readMany(payload)` / `fs.importStatus(payload)`（批量读 + 导入进度）） |
 | `index.html` | Vite 入口（`<div id="app">` + `<script src="/src/main.ts">`） |
+| `index-build.js` | **派生索引**（2026-12-07，第一百七十二轮）：vault → `userData/index-v1.json`，供双链 / 反链 / 全文搜索 / 关系图。纯函数、不 require electron（主进程 `require('./index-build.js')`，守卫 `tools/roundtrip/index.cjs` 吃同一份）。⚠️ **它只是缓存**：建索引只读文件、一个字节都不写回，删掉 / 改坏下次重建；不进 vault、不进备份、不参与「谁是真相」。增量靠 `files[rel] = [mtimeMs, size, id]`，**认不得的文件也要缓存**（否则每次查询都重读那几份索引笔记，增量就是假的）。入口：`buildIndex({ root, prev, force })` / `searchIndex(idx, q, limit)` / `graphOf(idx, world)` |
 | `mcp-server.js` | MCP 服务器（`query_timeline` / `query_node` / `search_world` / `query_loop`） |
 | `src/main.ts` | 渲染进程入口，创建 store → 渲染 shell。**2026-10-17（第八十九轮）**：vault 回扫那一段（`store.update((d) => { d.worldsets = newData.worldsets; }, { undo: false, keepRedo: true })`，`vaultToWorldData()` 重建的结果是**整份替换**）之后补一句 `store.reseatSelection()` —— 刚建好、还没有目录的空时间线在重建里可能落不到，游标于是悬空（真机：助手 `create_node` 报「当前没有打开的时间线（这个世界连一条时间线都还没有）」，然后**又建了一条同名「主线」**） |
 | `src/calendar.ts` | **历法系统**：可编辑历法模型（`Calendar`/`TimePoint`/`toEpoch`/`fromEpoch`），默认公历 |
@@ -4091,3 +4092,27 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
 
 守卫：`calendar-pick.cjs` **5/5**（面板/写入/间距随历法变/选回公历删键/无异常）、
 `scale-eras.cjs` **10/10**（新增 ★10：切纪元读法后刻度与节点年份都变）。
+
+## 2026-12-07 · 派生索引（第一百七十二轮）
+
+先纠正一个数字：用户的 vault 里实际只有 **113 个 `.md`**（另有 210 个在 `.trash` 里，别把它们算进"内容"）。
+这一轮**只做索引层**，数据放哪、谁覆盖谁一概不动 —— 它是手机端（读设定 / 画关系图）和桌面双链的底座。
+
+- **`index-build.js`（项目根）**：纯函数，不 require electron。主进程与守卫吃同一份实现。
+- **形状 v1**：`files`（增量用）/ `entries`（按 id）/ `byName`（按世界）/ `unresolved` / `stats`。
+  Entry = `{ id, kind, world, timeline?, type?, name, year?, path, links, linkIds, backlinks, text }`。
+- **链接语法**：`[[名字]]` / `[[名字|别名]]` / `[[名字#小节]]`；**围栏代码块里的不算**。
+- **解析规则**：只连同世界；同名多条先比「同时间线 / 同类型」，再按 **id 排序**取第一个。
+  排序不是为了好看 —— 目录遍历顺序（readdir）在不同机器 / 文件系统上不保证一致，
+  不排序的话同一份库在两台机器上会连出不同的边。
+- **增量**：`mtime + size` 对得上就复用旧条目；**认得与不认得的文件都要缓存 mtime**，
+  否则那几份索引笔记每次查询都重读，「增量」是假的（守卫里那条 ★增量 抓的就是这个）。
+- **失败不挡**：`ensureIndex()` 整个包在 try 里 —— 索引是附加价值，不许因为它坏掉让人打不开灵框。
+- **IPC**：`index:status` / `index:get` / `index:rebuild` / `index:search` / `index:graph`，
+  `preload.js` 同名五个；落盘 `userData/index-v1.json`（tmp + rename）。
+- **已知缺口（v1 边界）**：① 世界根上的索引笔记（`时间线.md` 一行一条）不收 —— 那要走 `md-index.js` 的行解析，下一轮接；
+  ② 跨世界链接不解析，记进 `unresolved`。
+
+守卫：`tools/roundtrip/index.cjs` **30/30**（语义 / 语境 / 增量只重解析一个 / 搜索与图）。
+真库实测（`node tools/roundtrip/index.cjs F:\lingkuang-vault`）：**113 条目**（节点 1 / 实体 112）、
+链接 **0**、孤岛 113、全量 **8ms** —— 链接数是真的 0（库里没人写过双链），不是索引坏了。

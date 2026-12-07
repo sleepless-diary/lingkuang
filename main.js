@@ -20,6 +20,8 @@ const mdImport = require('./md-import.js');
 /* 库的读法（第一百五十二轮）：`<vault>/.lingkuang/vault.json` 里的 `worldsBase`
    —— 别人的库常是 `设定/第一世界/…` 两层，顶层目录不是世界。 */
 const vaultCfg = require('./vault-config.js');
+/* 派生索引（2026-12-07）：vault → 双链/反链/全文/关系图。纯函数，守卫吃同一份。 */
+const indexBuild = require('./index-build.js');
 
 /** 世界的**父目录**（默认就是 vault 根） */
 function WORLDS_DIR() { return vaultCfg.worldsDir(VAULT_DIR()); }
@@ -1122,6 +1124,73 @@ ipcMain.handle('vault:scan', () => {
   } catch (err) {
     return { ok: false, error: String(err) };
   }
+});
+
+/* ══ 派生索引（vault → index-v1.json）════════════════════════════════════
+   一句话：**真相在文件里，它只是缓存**。删掉 / 改坏，下次访问重建，不丢任何用户数据。
+   第 1 步只做「双链 / 反链 / 全文搜索 / 关系图」的底座 —— 数据放哪、谁覆盖谁一概不动。
+   实现全在 `index-build.js`（纯函数、不 require electron，守卫吃同一份）。
+
+   为什么要落一份到磁盘：手机端要拿快照、下次启动要增量。
+   **不进 vault**（不占同步、不进备份），也不参加任何「谁是真相」的争论。 */
+function INDEX_FILE() { return path.join(app.getPath('userData'), `index-v${indexBuild.INDEX_VERSION}.json`); }
+
+function readIndexCache() {
+  try {
+    const idx = JSON.parse(fs.readFileSync(INDEX_FILE(), 'utf8'));
+    return idx && idx.v === indexBuild.INDEX_VERSION ? idx : null;
+  } catch (e) { return null; }   /* 没有 / 坏了 / 版本变了 —— 都当没有，重建 */
+}
+
+function writeIndexCache(idx) {
+  try {
+    const file = INDEX_FILE();
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(idx), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (e) { /* 索引存不下不影响任何东西，下次重建 */ }
+}
+
+/** 拿到最新索引。文件没变 = 只 stat 不解析（这就是增量的全部意义）。
+ *  ⚠️ 任何异常都不许穿出去：索引是附加价值，不能因为它坏掉就让人打不开灵框。 */
+function ensureIndex(force) {
+  const prev = force ? null : readIndexCache();
+  const idx = indexBuild.buildIndex({ root: WORLDS_DIR(), prev, force: !!force });
+  const prevCount = prev ? Object.keys(prev.files || {}).length : -1;
+  const nowCount = Object.keys(idx.files || {}).length;
+  /* 只在「有文件被重新解析 / 文件增删了 / 没有旧缓存」时写盘，
+     否则每次查询都碰磁盘（几百个文件的库会变成无谓 IO）。 */
+  if (force || !prev || idx.stats.parsed > 0 || nowCount !== prevCount) writeIndexCache(idx);
+  return idx;
+}
+
+ipcMain.handle('index:status', () => {
+  try {
+    const idx = ensureIndex(false);
+    return { ok: true, stats: idx.stats, builtAt: idx.builtAt, unresolved: idx.unresolved.slice(0, 200) };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+ipcMain.handle('index:get', () => {
+  try { return { ok: true, index: ensureIndex(false) }; }
+  catch (err) { return { ok: false, error: String(err) }; }
+});
+
+ipcMain.handle('index:rebuild', () => {
+  try {
+    const idx = ensureIndex(true);
+    return { ok: true, stats: idx.stats, builtAt: idx.builtAt };
+  } catch (err) { return { ok: false, error: String(err) }; }
+});
+
+ipcMain.handle('index:search', (e, { q, limit } = {}) => {
+  try { return { ok: true, hits: indexBuild.searchIndex(ensureIndex(false), q, limit) }; }
+  catch (err) { return { ok: false, error: String(err) }; }
+});
+
+ipcMain.handle('index:graph', (e, { world } = {}) => {
+  try { return { ok: true, graph: indexBuild.graphOf(ensureIndex(false), world) }; }
+  catch (err) { return { ok: false, error: String(err) }; }
 });
 
 /* ── IPC: 读取单个节点原始 .md 文本（检测 #正文： 标签是否缺失用）── */
