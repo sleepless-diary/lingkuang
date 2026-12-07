@@ -125,6 +125,9 @@
       }
       .sheet__head h2 { font-size: 16px; margin: 0; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .sheet__body { flex: 1 1 auto; overflow-y: auto; padding: 14px; -webkit-overflow-scrolling: touch; }
+      /* 第一百八十八轮：正文底部留一大段空白 —— 划到底时最后几行能停在屏幕上半部分，
+         不用贴着底边看（手机上贴底阅读最难受）。 */
+      #sheet .sheet__body { padding-bottom: 62vh; }
       /* 正文：按 Markdown 渲染后的排版（第一百八十六轮）。不再 pre-wrap，交给标签自己管行距 */
       .doc { overflow-wrap: anywhere; line-height: 1.75; }
       .doc > :first-child { margin-top: 0; }
