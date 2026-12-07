@@ -1493,14 +1493,31 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     pushMsg('is-err', '没配 AI：点右上角齿轮填 API Key（离线时只能问答，改库要电脑在）');
     return;
   }
-  /* 上下文：正在看的那条正文塞进去（截断，别把整库倒进去） */
   const cur = curDoc as Entry | null;
   const body = cur ? String(cur.text || '').slice(0, 4000) : '';
   const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文，简洁，不要客套。'
     + '用户正在看哪条设定会附在下面，**只给你自己参考，不要在回答里复述**（别说"你现在正在看…"）。'
     + (body ? `\n\n【当前这条设定】${cur?.name}\n${body}` : '');
   const sid = ensureMsSession();
-  const past = (msHist()[sid] || []).slice(0, -1);   /* 最后一条就是刚 push 的这句 */
+  const past = (msHist()[sid] || []).slice(0, -1);
+  const el = ai || pushMsg('is-ai', '');
+  let acc = '';
+
+  /* 流式：边收边渲染。markdown 每来一小段就整段重渲染一次太费，攒到 60ms 一次。 */
+  let pending = 0;
+  const paint = (): void => {
+    if (!el) return;
+    el.classList.add('doc');
+    el.innerHTML = renderAi(acc || '…');
+    bindAiLinks(el);
+    const box = document.getElementById('msgs');
+    if (box) box.scrollTop = box.scrollHeight;
+  };
+  const schedule = (): void => {
+    if (pending) return;
+    pending = window.setTimeout(() => { pending = 0; paint(); }, 60) as unknown as number;
+  };
+
   try {
     const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
@@ -1512,25 +1529,47 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
           ...past.map((m) => ({ role: m.role, content: m.content })),
           { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
         ],
-        stream: false,
+        stream: true,
       }),
     });
-    if (!res.ok) {
+    if (!res.ok || !res.body) {
       const t = await res.text().catch(() => '');
       ai?.remove();
       pushMsg('is-err', `AI 接口 HTTP ${res.status}${t ? '：' + t.slice(0, 120) : ''}`);
       return;
     }
-    const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const out = (j.choices?.[0]?.message?.content || '').trim() || '（模型没返回内容）';
-    const el = ai || pushMsg('is-ai', '');
-    if (el) {
-      el.classList.add('doc');
-      el.innerHTML = renderAi(out);
-      bindAiLinks(el);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl = buf.indexOf('\n');
+      while (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line.startsWith('data:')) {
+          const d = line.slice(5).trim();
+          if (d && d !== '[DONE]') {
+            try {
+              const j = JSON.parse(d) as { choices?: { delta?: { content?: string } }[] };
+              const delta = j.choices?.[0]?.delta?.content;
+              if (delta) { acc += delta; schedule(); }
+            } catch (e) { /* 半截 JSON，跳过 */ }
+          }
+        }
+        nl = buf.indexOf('\n');
+      }
     }
-    msHistPush(sid, 'assistant', out);
+    if (pending) { clearTimeout(pending); pending = 0; }
+    if (!acc.trim()) acc = '（模型没返回内容）';
+    paint();
+    msHistPush(sid, 'assistant', acc);
   } catch (e) {
+    if (pending) { clearTimeout(pending); pending = 0; }
+    /* 已经收到一半就留着，别把人的答案整段抹掉 */
+    if (acc.trim()) { paint(); msHistPush(sid, 'assistant', acc); return; }
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
   }
