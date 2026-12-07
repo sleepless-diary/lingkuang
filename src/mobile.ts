@@ -1104,7 +1104,7 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
     ctx.clearRect(0, 0, W, H);
     const { k, x: tx, y: ty } = gcam;
     const keep = gsel ? neighborhood(g, gsel) : null;
-    ctx.lineWidth = Math.max(0.6, 1 / k);
+    ctx.lineWidth = Math.max(0.5, k * 1.1);
     for (const e of g.edges) {
       const a = pos.get(e.from); const b = pos.get(e.to);
       if (!a || !b) continue;
@@ -1127,12 +1127,12 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
       ctx.globalAlpha = on ? 1 : 0.16;
       ctx.fillStyle = n.id === gsel ? '#9ec262' : (n.kind === 'node' ? '#6f6f66' : '#40601c');
       ctx.fill();
-      if (n.degree > 0) { ctx.strokeStyle = '#e4e1d9'; ctx.stroke(); }
+      if (n.degree > 0) { ctx.strokeStyle = '#e4e1d9'; ctx.lineWidth = 0.9; ctx.stroke(); }
       ctx.globalAlpha = 1;
       if (!on || !n.degree) continue;
       ctx.font = `${Math.max(9, Math.min(14, 11 * k))}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#3a3a34';
+      ctx.fillStyle = 'rgba(232,229,218,.95)';
       const nm = n.name.length > 9 ? n.name.slice(0, 9) + '…' : n.name;
       ctx.fillText(nm, sx, sy - r - 4);
     }
