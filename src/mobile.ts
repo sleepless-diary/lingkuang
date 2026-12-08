@@ -748,29 +748,24 @@ async function renderMap(box: HTMLElement): Promise<void> {
     paint();
   };
 
-  /* 气候区轮廓（第二百三十二轮）：regions.npy 提出来的一圈 path，归一化到 0..1。
-     只描边不填色 —— 底图已经够花了；点一下在顶上显示区名与气候。 */
+  /* 气候区轮廓（第二百三十二轮起）：42 个区的精细矢量轮廓，来自 regions.json。
+     描边**不透明** —— 相邻区会共享一条边，半透明时两条叠起来颜色更深，看着像"粗细不均"。 */
   void (async () => {
     const svg = document.getElementById('mapvec') as unknown as SVGSVGElement | null;
     if (!svg) return;
     try {
-      /* 带时间戳：避免浏览器缓存住旧版边界文件 */
-      const res = await fetch(`./worldmap/boundaries.json?v=${Date.now()}`);
-      const data = (await res.json()) as { outer?: string[]; inner?: string[] };
+      const res = await fetch(`./worldmap/regions.json?v=${Date.now()}`);
+      const data = (await res.json()) as { regions?: { path: string }[] };
       const NS = 'http://www.w3.org/2000/svg';
-      /** 加一个 path。外轮廓粗、内部分界细 —— 每条边只画一次，不会两遍叠出粗细差。 */
-      const addPaths = (list: string[] | undefined, width: string, color: string): void => {
-        for (const d of list || []) {
-          const el = document.createElementNS(NS, 'path');
-          el.setAttribute('d', d);
-          el.setAttribute('fill', 'none');
-          el.setAttribute('stroke', color);
-          el.setAttribute('stroke-width', width);
-          el.setAttribute('stroke-linejoin', 'round');
-          svg.appendChild(el);
-        }
-      };
-      addPaths(data.outer, '0.0016', '#1d160f');   /* 陆地外轮廓（矢量）；区与区之间是那张位图 */
+      for (const rg of data.regions || []) {
+        const el = document.createElementNS(NS, 'path');
+        el.setAttribute('d', rg.path);
+        el.setAttribute('fill', 'none');
+        el.setAttribute('stroke', '#2a2018');
+        el.setAttribute('stroke-width', '0.0012');
+        el.setAttribute('stroke-linejoin', 'round');
+        svg.appendChild(el);
+      }
     } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
   })();
 
