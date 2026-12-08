@@ -53,7 +53,7 @@ interface MapMeta {
   width: number;
   height: number;
   markers: { label: string; x: number; y: number; entityId?: string }[];
-  regions: { name: string; fill?: string }[];
+  regions: { name: string; fill?: string; cx?: number; cy?: number }[];
   paths: { points: number }[];
   terrain?: { style?: string; form?: string; seed?: number };
 }
@@ -525,6 +525,8 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 /** 同上，给「AI 工具」的守卫用：不经过模型，直接跑一次工具看数据有没有变 */
 (window as unknown as { __lkRunTool?: (n: string, a: Record<string, unknown>) => string }).__lkRunTool =
   (n: string, a: Record<string, unknown>) => runTool(n, a);
+/** 同上，给「发消息带的位置」的守卫用 */
+(window as unknown as { __lkCtx?: () => string }).__lkCtx = () => contextLine();
 /** 同上，给「本轮撤销」的守卫用：begin → run… → end，跟真实一轮一样 */
 (window as unknown as {
   __lkTurn?: { begin: () => void; end: () => void; run: (n: string, a: Record<string, unknown>) => string; undo: () => void };
@@ -1064,6 +1066,60 @@ function mapLayer(): string {
   return MAP_LAYERS[0].tag;
 }
 
+/** 地图上点中的位置（归一化 0~1）。发消息时会自动带上，AI 就不用瞎猜坐标。 */
+let mapPin: { x: number; y: number } | null = null;
+
+/** 当前世界的那张地图（手机只认第一张） */
+function curMap(): { w: number; h: number; markers: { label: string; x: number; y: number }[] } | null {
+  const w = (state?.worlds || []).find((x) => x.name === curWorldName()) || (state?.worlds || [])[0];
+  const m = (w?.maps || [])[0];
+  if (!m) return null;
+  return { w: m.width || 900, h: m.height || 500, markers: m.markers || [] };
+}
+
+/** 把 AI 标的点画在底图上（跟底图同层 ⇒ 缩放/平移跟着走） */
+function paintMapMarks(): void {
+  const layer = document.getElementById('mapmarks');
+  if (!layer) return;
+  const m = curMap();
+  if (!m) { layer.innerHTML = ''; return; }
+  const dots = (m.markers || []).slice(0, 300).map((k) => {
+    const x = Math.max(0, Math.min(1, k.x / m.w));
+    const y = Math.max(0, Math.min(1, k.y / m.h));
+    return `<div class="mapmark" style="left:${(x * 100).toFixed(3)}%;top:${(y * 100).toFixed(3)}%"><span></span><b>${escapeHtml(k.label || '')}</b></div>`;
+  }).join('');
+  const pin = mapPin
+    ? `<div class="mappin" style="left:${(mapPin.x * 100).toFixed(3)}%;top:${(mapPin.y * 100).toFixed(3)}%"></div>`
+    : '';
+  layer.innerHTML = dots + pin;
+}
+
+/** 点一下地图：记下位置，顶上那行提示出来（发消息时 contextLine 会带上） */
+function bindMapTap(wrap: HTMLElement): void {
+  let downAt = 0;
+  let sx = 0;
+  let sy = 0;
+  wrap.addEventListener('pointerdown', (ev) => { downAt = Date.now(); sx = ev.clientX; sy = ev.clientY; });
+  wrap.addEventListener('pointerup', (ev) => {
+    if (Date.now() - downAt > 420) return;                       /* 按住/拖动不算点 */
+    if (Math.abs(ev.clientX - sx) > 8 || Math.abs(ev.clientY - sy) > 8) return;
+    const plane = document.getElementById('mapplane');
+    const tip = document.getElementById('maptip');
+    if (!plane) return;
+    const r = plane.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const x = (ev.clientX - r.left) / r.width;
+    const y = (ev.clientY - r.top) / r.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    mapPin = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+    paintMapMarks();
+    if (tip) {
+      tip.style.display = 'block';
+      tip.textContent = `位置 (${mapPin.x.toFixed(2)}, ${mapPin.y.toFixed(2)}) · 发消息时会带上它`;
+    }
+  });
+}
+
 async function renderMap(box: HTMLElement): Promise<void> {
   const cur = mapLayer();
   box.innerHTML = `
@@ -1073,6 +1129,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
         <img class="mapimg" id="mapimg" src="${mapSrc(cur)}" alt="" draggable="false" />
         <img class="mapbound" id="mapbound" src="./worldmap/bounds-inner.png?v=${Date.now()}" alt="" draggable="false" />
         <svg class="mapvec" id="mapvec" viewBox="0 0 2 1" preserveAspectRatio="none"></svg>
+        <div class="mapmarks" id="mapmarks"></div>
       </div>
       <!-- 底图没下来之前先盖住：直接露着黑底很难看（第三百零七轮） -->
       <div class="mapload" id="mapload" role="status">
@@ -1082,9 +1139,12 @@ async function renderMap(box: HTMLElement): Promise<void> {
     </div>`;
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
+  paintMapMarks();
   const sel = document.getElementById('lw') as HTMLElement | null;
   const subbar = document.querySelector('.bar') as HTMLElement | null;
   if (!wrap || !img) return;
+
+  bindMapTap(wrap);
 
   /* 加载遮罩：底图是 4096 的 jpg，经局域网过来要一会儿，这期间别让人对着黑屏。
      · 100ms 内就加载完 ⇒ 连遮罩都不露（避免一闪）
@@ -2800,6 +2860,8 @@ function pushMsg(cls: string, text: string, fresh = true): HTMLElement | null {
 /** 手机此刻在看什么 —— 拼在每条消息前面，省得每次手动引用（第一百九十四轮）。
  *  在看某条文档 ⇒ 报它的路径；只在文件夹里 ⇒ 报文件夹路径。 */
 function contextLine(): string {
+  /* 在地图页点过位置 ⇒ 带上它（AI 才知道"这里"是哪） */
+  if (tab === 'map' && mapPin) return `【地图位置：${mapPin.x.toFixed(2)}, ${mapPin.y.toFixed(2)}（0~1，左上到右下）】`;
   if (!codexWorld()) return '';
   const parts = folder.split('/');
   if (curDoc) {
@@ -2894,6 +2956,23 @@ const AI_TOOLS = [
           path: { type: 'string', description: '目录路径，空字符串 = 全库根' },
         },
         required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'map_add_marker',
+      description: '在地图上标一个点。坐标用 0~1 的归一化值（左上角 0,0，右下角 1,1）；用户给的是别的地名就先 read_map 看区域中心点。',
+      parameters: {
+        type: 'object',
+        properties: {
+          label: { type: 'string', description: '标点什么名字' },
+          x: { type: 'number', description: '横向位置 0~1' },
+          y: { type: 'number', description: '纵向位置 0~1' },
+          world: { type: 'string', description: '哪个世界，默认当前世界' },
+        },
+        required: ['label', 'x', 'y'],
       },
     },
   },
@@ -3279,7 +3358,28 @@ function runTool(name: string, args: Record<string, unknown>): string {
     return list.length ? list.join('\n') : '这个目录是空的。';
   }
 
-  /* ── 地图（第三百一十五轮）：只读 ── */
+  /* ── 地图（第三百一十五轮只读，第三百一十九轮起可写标记）── */
+  if (name === 'map_add_marker') {
+    const label = String(args.label || '').trim();
+    const x = Number(args.x);
+    const y = Number(args.y);
+    if (!label) return '标点什么？给我一个名字。';
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return '坐标要给数字（0~1）。';
+    const wname = String(args.world || '').trim() || curWorldName();
+    const world = ensureWorld(wname);
+    if (!world.maps || !world.maps.length) {
+      world.maps = [{ id: `m${Date.now().toString(36)}`, name: '默认地图', width: 900, height: 500, markers: [], regions: [], paths: [] }];
+    }
+    const m = world.maps[0];
+    const px = Math.round(Math.max(0, Math.min(1, x)) * (m.width || 900));
+    const py = Math.round(Math.max(0, Math.min(1, y)) * (m.height || 500));
+    m.markers = m.markers || [];
+    m.markers.push({ label, x: px, y: py });
+    afterWrite();
+    paintMapMarks();
+    return `已在「${m.name}」标了「${label}」（${x.toFixed(2)}, ${y.toFixed(2)}）。`;
+  }
+
   if (name === 'list_maps') {
     const want = String(args.world || '').trim();
     const rows: string[] = [];

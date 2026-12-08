@@ -1250,7 +1250,19 @@ function remoteState() {
       width: m.width,
       height: m.height,
       markers: (m.markers || []).map((k) => ({ label: k.label, x: k.x, y: k.y, entityId: k.entityId })),
-      regions: (m.regions || []).map((r) => ({ name: r.name, fill: r.fill })),
+      regions: (m.regions || []).map((r) => {
+        /* 中心点（归一化 0~1）：AI 看不见底图，只能靠"某区域中心 + 偏移"来落点 */
+        let cx, cy;
+        const pts = r.points || [];
+        if (pts.length) {
+          let sx = 0;
+          let sy = 0;
+          for (const pt of pts) { sx += pt[0]; sy += pt[1]; }
+          cx = Number(((sx / pts.length) / (m.width || 1)).toFixed(3));
+          cy = Number(((sy / pts.length) / (m.height || 1)).toFixed(3));
+        }
+        return { name: r.name, fill: r.fill, cx, cy };
+      }),
       paths: (m.paths || []).map((pp) => ({ points: (pp.points || []).length })),
       terrain: m.terrain ? { style: m.terrain.style, form: m.terrain.form, seed: m.terrain.seed } : undefined,
     }));

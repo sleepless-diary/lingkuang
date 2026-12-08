@@ -467,6 +467,14 @@
 
       /* 时间线：左边一根年份尺，右边卡片流 */
 
+      /* 地图标记（第三百一十九轮）：AI 标的点画在底图那一层里，缩放/平移跟着走 */
+      .mapmarks { position: absolute; inset: 0; pointer-events: none; }
+      .mapmark { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+      .mapmark span { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg) 70%, transparent); }
+      .mapmark b { font-size: 10px; line-height: 1.2; color: var(--fg); background: color-mix(in srgb, var(--bg) 76%, transparent); padding: 1px 4px; border-radius: 4px; white-space: nowrap; }
+      /* 刚点的那个位置：一个空心圈，发消息会带上坐标 */
+      .mappin { position: absolute; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border-radius: 50%; border: 2px solid var(--accent); }
+
       /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
          AI 抽屉开着的时候它挂在抽屉里（输入框上方留一段空），否则飘在页面偏下的位置 ——
          不贴底、不占满宽，出现几秒自己淡出。 */
