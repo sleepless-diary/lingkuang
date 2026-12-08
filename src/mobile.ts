@@ -637,8 +637,12 @@ async function renderMap(box: HTMLElement): Promise<void> {
         ${MAP_LAYERS.map((l) => `<option value="${l.tag}"${l.tag === cur ? ' selected' : ''}>${l.label}</option>`).join('')}
       </select>
     </div>
+    <div class="maptip" id="maptip"></div>
     <div class="mapwrap" id="mapwrap">
-      <img class="mapimg" id="mapimg" src="./worldmap/world-${cur}-2048.jpg" alt="" draggable="false" />
+      <div class="mapplane" id="mapplane">
+        <img class="mapimg" id="mapimg" src="./worldmap/world-${cur}-2048.jpg" alt="" draggable="false" />
+        <svg class="mapvec" id="mapvec" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+      </div>
     </div>`;
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
@@ -668,8 +672,9 @@ async function renderMap(box: HTMLElement): Promise<void> {
     if (zy <= H) ty = (H - zy) / 2;
   };
 
+  const plane = document.getElementById('mapplane') as HTMLElement | null;
   const paint = (): void => {
-    img.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+    if (plane) plane.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
   };
 
   const reset = (): void => {
@@ -681,6 +686,38 @@ async function renderMap(box: HTMLElement): Promise<void> {
     clamp();
     paint();
   };
+
+  /* 气候区轮廓（第二百三十二轮）：regions.npy 提出来的一圈 path，归一化到 0..1。
+     只描边不填色 —— 底图已经够花了；点一下在顶上显示区名与气候。 */
+  void (async () => {
+    const svg = document.getElementById('mapvec') as unknown as SVGSVGElement | null;
+    if (!svg) return;
+    try {
+      const res = await fetch('./worldmap/regions.json');
+      const data = (await res.json()) as { regions: { r: number; name: string; qy: string; zone: string; prov: string; km2: number; T: string; Pm: string; path: string }[] };
+      const NS = 'http://www.w3.org/2000/svg';
+      for (const rg of data.regions || []) {
+        const el = document.createElementNS(NS, 'path');
+        el.setAttribute('d', rg.path);
+        el.setAttribute('fill', 'none');
+        el.setAttribute('stroke', 'rgba(40,30,20,.55)');
+        el.setAttribute('stroke-width', '1.6');
+        el.setAttribute('vector-effect', 'non-scaling-stroke');
+        el.setAttribute('stroke-linejoin', 'round');
+        el.style.pointerEvents = 'stroke';
+        el.style.cursor = 'pointer';
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const tip = document.getElementById('maptip');
+          if (tip) {
+            tip.textContent = `${rg.r.toString().padStart(2, '0')} ${rg.name} · ${rg.qy || '未归郡'} · ${rg.zone} · ${rg.prov} · ${rg.km2.toLocaleString()} km² · ${rg.T}℃ · ${rg.Pm}mm`;
+            tip.style.display = 'block';
+          }
+        });
+        svg.appendChild(el);
+      }
+    } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
+  })();
 
   /* 图片加载完才量得到尺寸 */
   if (img.complete) reset(); else img.addEventListener('load', reset);
