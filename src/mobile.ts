@@ -1005,11 +1005,19 @@ const RECIPES: Record<string, [string, string[]][]> = {
 
 let libCache: Record<string, string[]> | null = null;
 
-function roll(recipe: string): { group: string; cat: string; word: string }[] {
+/** 抽一把。`locks` 里锁住的（按 cat）原样保留 —— 这是远控台那版的核心手感：
+ *  想留住「发色=霜白」就把它锁上，重抽只换别的。 */
+function roll(recipe: string, locks?: Map<string, string>): { group: string; cat: string; word: string }[] {
   const lib = libCache || {};
   const spec = RECIPES[recipe] || RECIPES.look;
   const out: { group: string; cat: string; word: string }[] = [];
   for (const [group, cats] of spec) {
+    /* 这一组里有没有锁着的？有就优先用它（锁住的那一项不再随机换 cat） */
+    const lockedCat = cats.find((c) => locks && locks.has(c));
+    if (lockedCat) {
+      out.push({ group, cat: lockedCat, word: locks!.get(lockedCat)!, });
+      continue;
+    }
     const usable = cats.filter((c) => Array.isArray(lib[c]) && lib[c].length);
     if (!usable.length) continue;
     const cat = usable[Math.floor(Math.random() * usable.length)];
@@ -1017,6 +1025,23 @@ function roll(recipe: string): { group: string; cat: string; word: string }[] {
     out.push({ group, cat, word: words[Math.floor(Math.random() * words.length)] });
   }
   return out;
+}
+
+/** 全随机：从词库里随便挑 6 个不同分类 —— 不用配方，撞运气用 */
+function rollAny(locks?: Map<string, string>): { group: string; cat: string; word: string }[] {
+  const lib = libCache || {};
+  const cats = Object.keys(lib).filter((c) => Array.isArray(lib[c]) && lib[c].length);
+  const picked: string[] = [];
+  for (const c of locks ? [...locks.keys()] : []) if (cats.includes(c)) picked.push(c);
+  while (picked.length < 6 && picked.length < cats.length) {
+    const c = cats[Math.floor(Math.random() * cats.length)];
+    if (!picked.includes(c)) picked.push(c);
+  }
+  return picked.map((cat) => ({
+    group: '随机',
+    cat,
+    word: (locks && locks.has(cat)) ? locks.get(cat)! : lib[cat][Math.floor(Math.random() * lib[cat].length)],
+  }));
 }
 
 async function openInspire(): Promise<void> {
@@ -1029,41 +1054,98 @@ async function openInspire(): Promise<void> {
       libCache = (data && data.lib) || {};
     } catch (e) { libCache = {}; }
   }
-  let combo = roll('look');
-  const saves = (): any[] => {
+
+  /* 状态：配方 / 抽出来的组合 / 每个分类锁住的值 / 收藏 */
+  let recipe = 'look';
+  let combo = roll(recipe);
+  const locks = new Map<string, string>();
+  const saves = (): { at: number; combo: { group: string; cat: string; word: string }[] }[] => {
     try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
   };
+  const pushSave = (): void => {
+    const list = saves();
+    list.push({ at: Date.now(), combo });
+    try { localStorage.setItem('lk-inspire-saves', JSON.stringify(list.slice(-200))); } catch (e) { /* 无痕 */ }
+  };
+
   const paint = (): void => {
     body.innerHTML = `
-      <div class="subbar" style="flex-wrap:wrap">
-        <button class="plain" data-r="look">外形向</button>
-        <button class="plain" data-r="story">剧情向</button>
-        <button class="plain" data-r="item">物品向</button>
-        <button class="plain" data-r="again">换一批</button>
-        <button class="plain" data-r="save">收藏</button>
+      <div class="insp-tabs">
+        ${([['look', '外形'], ['story', '剧情'], ['item', '物品'], ['any', '全随机']] as const)
+          .map(([k, t]) => `<button class="plain${recipe === k ? ' is-on' : ''}" data-recipe="${k}">${t}</button>`).join('')}
       </div>
-      <div id="insp">${combo.map((x) => `
-        <div class="row"><span class="row__name">${escapeHtml(x.word)}</span><span class="row__meta">${escapeHtml(x.cat)}</span></div>`).join('')}
+      <div class="insp-list">
+        ${combo.map((x, i) => `
+          <div class="insp-item">
+            <div class="insp-item__main">
+              <div class="insp-item__cat">${escapeHtml(x.group)} · ${escapeHtml(x.cat)}</div>
+              <div class="insp-item__word">${escapeHtml(x.word)}</div>
+            </div>
+            <button class="insp-lock${locks.has(x.cat) ? ' is-on' : ''}" data-lock="${i}" aria-label="锁定">${locks.has(x.cat) ? '锁' : '换'}</button>
+          </div>`).join('')}
       </div>
-      <div class="empty" id="insp-tip">已收藏 ${saves().length} 组</div>`;
-    body.querySelectorAll<HTMLElement>('[data-r]').forEach((b) => {
+      <div class="insp-actions">
+        <button class="plain" id="insp-again">换一批</button>
+        <button class="plain" id="insp-save">收藏这组</button>
+        <button class="plain" id="insp-open">收藏 ${saves().length}</button>
+      </div>`;
+
+    body.querySelectorAll<HTMLElement>('[data-recipe]').forEach((b) => {
       b.addEventListener('click', () => {
-        const r = b.dataset.r!;
-        if (r === 'again') combo = roll((body.dataset.recipe as string) || 'look');
-        else if (r === 'save') {
-          const list = saves();
-          list.push({ at: Date.now(), combo });
-          try { localStorage.setItem('lk-inspire-saves', JSON.stringify(list.slice(-200))); } catch (e) { /* 无痕模式 */ }
-        } else {
-          body.dataset.recipe = r;
-          combo = roll(r);
-        }
+        const r = b.dataset.recipe || 'look';
+        recipe = r;
+        locks.clear();
+        combo = r === 'any' ? rollAny() : roll(r);
         paint();
       });
     });
+    body.querySelectorAll<HTMLElement>('[data-lock]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const idx = Number(b.dataset.lock);
+        const it = combo[idx];
+        if (!it) return;
+        if (locks.has(it.cat)) locks.delete(it.cat);
+        else locks.set(it.cat, it.word);
+        paint();
+      });
+    });
+    document.getElementById('insp-again')?.addEventListener('click', () => {
+      combo = recipe === 'any' ? rollAny(locks) : roll(recipe, locks);
+      paint();
+    });
+    document.getElementById('insp-save')?.addEventListener('click', () => { pushSave(); paint(); });
+    document.getElementById('insp-open')?.addEventListener('click', () => { openInspireSaves(); });
   };
-  body.dataset.recipe = 'look';
   paint();
+}
+
+/** 收藏过的组合（点开看，可以再放回当前这把） */
+function openInspireSaves(): void {
+  const body = openPanel('收藏的灵感');
+  const list = (() => {
+    try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
+  })() as { at: number; combo: { group: string; cat: string; word: string }[] }[];
+  if (!list.length) {
+    body.innerHTML = `<div class="empty">还没收藏过</div>`;
+    return;
+  }
+  body.innerHTML = list.slice().reverse().map((s, i) => `
+    <div class="insp-save">
+      <div class="insp-save__head">${new Date(s.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</div>
+      <div class="insp-save__body">${s.combo.map((x) => escapeHtml(x.word)).join(' · ')}</div>
+      <button class="plain" data-del="${list.length - 1 - i}">删</button>
+    </div>`).join('');
+  body.querySelectorAll<HTMLElement>('[data-del]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const idx = Number(b.dataset.del);
+      const all = (() => {
+        try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
+      })() as unknown[];
+      all.splice(idx, 1);
+      try { localStorage.setItem('lk-inspire-saves', JSON.stringify(all)); } catch (e) { /* 无痕 */ }
+      openInspireSaves();
+    });
+  });
 }
 
 /* ── 设定库 ── */

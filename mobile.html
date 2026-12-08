@@ -389,6 +389,36 @@
 
       /* 时间线：左边一根年份尺，右边卡片流 */
 
+
+      /* 灵感触发器（第二百五十七轮重做）：配方 tab · 逐项锁定 · 收藏 */
+      .insp-tabs { display: flex; gap: 6px; padding: 10px 12px 6px; flex-wrap: wrap; }
+      .insp-tabs button { flex: 1 1 auto; font-size: 13px; padding: 7px 10px; }
+      .insp-tabs button.is-on { background: var(--accent); color: var(--accent-on); border-color: var(--accent); }
+      .insp-list { padding: 4px 12px 8px; }
+      .insp-item {
+        display: flex; align-items: center; gap: 10px;
+        padding: 10px 12px; margin-bottom: 7px;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
+      }
+      .insp-item__main { flex: 1 1 auto; min-width: 0; }
+      .insp-item__cat { font-size: 11.5px; color: var(--muted); }
+      .insp-item__word { font-size: 15px; margin-top: 2px; }
+      .insp-lock {
+        flex: 0 0 auto; width: 40px; height: 34px; border-radius: 9px;
+        border: 1px solid var(--border); background: transparent; color: var(--muted);
+        font: inherit; font-size: 13px;
+      }
+      .insp-lock.is-on { background: var(--accent); color: var(--accent-on); border-color: var(--accent); font-weight: 600; }
+      .insp-actions { display: flex; gap: 8px; padding: 4px 12px 90px; }
+      .insp-actions button { flex: 1 1 auto; padding: 11px 0; font-size: 14px; }
+      /* 收藏列表 */
+      .insp-save {
+        display: flex; align-items: center; gap: 10px;
+        padding: 11px 12px; border-bottom: 1px solid var(--border);
+      }
+      .insp-save__head { flex: 0 0 auto; font-size: 11.5px; color: var(--muted); width: 74px; }
+      .insp-save__body { flex: 1 1 auto; min-width: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
       /* 世界地图：容器吃掉手势，自己缩放/平移（第二百三十一轮）。
          不能让它 overflow: auto —— 浏览器会把双指当页面缩放，连 UI 一起放大。 */
       .mapwrap {
