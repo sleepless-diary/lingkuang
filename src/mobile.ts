@@ -1206,7 +1206,6 @@ function renderColor(body: HTMLElement): void {
   })();
   let mode = String(st.mode || 'mix');
   let style = String(st.style || '日系软涂');
-  let styleOpen = false;
   let bias = Number(st.bias) || 0;                 /* 0..100，越右越往中心收 */
   let hueLock: number | null = st.hue === '' || st.hue === undefined ? null : Number(st.hue);
   let colors: Col[] = Array.isArray(st.colors) && (st.colors as Col[]).length === 5
@@ -1262,9 +1261,10 @@ function renderColor(body: HTMLElement): void {
       </div>
       <div class="col-row">
         <span class="col-lab">风格</span>
-        <button class="plain col-picker" id="col-style-btn">${escapeHtml(style)}<span class="col-picker__caret">▾</span></button>
+        <div class="col-picker-wrap">
+          <button class="plain col-picker" id="col-style-btn">${escapeHtml(style)}<span class="col-picker__caret">▾</span></button>
+        </div>
       </div>
-      ${styleOpen ? `<div class="col-list">${Object.keys(COL_STYLES).map((k) => `<button class="col-list__item${k === style ? ' is-on' : ''}" data-style="${escapeHtml(k)}">${escapeHtml(k)}</button>`).join('')}</div>` : ''}
       <div class="col-row">
         <span class="col-lab">偏向</span>
         <input id="col-bias" type="range" min="0" max="100" step="5" value="${bias}" class="col-range" />
@@ -1292,17 +1292,28 @@ function renderColor(body: HTMLElement): void {
         paint();
       });
     });
-    document.getElementById('col-style-btn')?.addEventListener('click', () => {
-      styleOpen = !styleOpen;
-      paint();
-    });
-    body.querySelectorAll<HTMLElement>('[data-style]').forEach((b) => {
-      b.addEventListener('click', () => {
-        style = b.dataset.style || '自由';
-        styleOpen = false;
-        locked.clear();
-        rollNow();
-        paint();
+    /* 风格下拉：点按钮**只插入/移除那个浮层**，不重建整块 ——
+       重建会把刚绑上的事件一起换掉，表现就是「点了没反应」。 */
+    const styleBtn = document.getElementById('col-style-btn');
+    const styleWrap = body.querySelector('.col-picker-wrap');
+    styleBtn?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!styleWrap) return;
+      if (styleWrap.querySelector('.col-list')) { styleWrap.querySelector('.col-list')?.remove(); return; }
+      const list = document.createElement('div');
+      list.className = 'col-list';
+      list.innerHTML = Object.keys(COL_STYLES)
+        .map((k) => `<button class="col-list__item${k === style ? ' is-on' : ''}" data-style="${escapeHtml(k)}">${escapeHtml(k)}</button>`)
+        .join('');
+      styleWrap.appendChild(list);
+      list.querySelectorAll<HTMLElement>('[data-style]').forEach((b) => {
+        b.addEventListener('click', (e2) => {
+          e2.stopPropagation();
+          style = b.dataset.style || '自由';
+          locked.clear();
+          rollNow();
+          paint();
+        });
       });
     });
     (document.getElementById('col-bias') as HTMLInputElement | null)?.addEventListener('change', (e) => {
