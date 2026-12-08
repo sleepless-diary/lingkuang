@@ -4518,3 +4518,19 @@ Capacitor 6 + 仓库内自带的 JDK 17 / Android SDK（`.tools/`，不进仓库
 `capacitor.config.ts` 在 Node 24 下加载会崩（改用 `.json`）。
 
 还没做：应用图标（现在是 Capacitor 默认蓝图标）、安卓返回键接管、release 签名、真机验证。
+
+## 2026-12-08 · APK 应用图标 + 安卓返回键（第三百三十一轮）
+
+- **图标复用桌面端那张**（`build/source-icon.png`，electron-builder 用的同一张）：
+  `tools/make-android-icons.py`（Pillow）生成 5 档 mipmap 的 `ic_launcher.png`（48/72/96/144/192）、
+  圆形 `ic_launcher_round.png`、以及自适应前景 `ic_launcher_foreground.png`（108dp 画布里画 66%）。
+  自适应图标背景色从 `#FFFFFF` 改成 `#E6F4FF`（跟图标边缘同色，圆角不会被白底衬托出来）。
+- **安卓返回键**（`initBackButton()`，只在原生壳里注册 `@capacitor/app` 的 `backButton`）：
+  按当前层从外往里退，顺序跟界面上的「返回/关闭」一致 ——
+  **设置面板 → 会话抽屉 → 文档（有双链栈先退一层）→ AI 抽屉 → 退出应用**。
+  退到底调 `App.exitApp()`（`canGoBack` 是 WebView 历史，不能用它判断）。
+  浏览器里 `Capacitor.isNativePlatform()` 为 false，直接不注册，网页行为不变。
+
+构建：`npm run apk` → `app-debug.apk` 19.8MB；`aapt2 dump resources` 里
+`mipmap/ic_launcher`、`ic_launcher_foreground`、`ic_launcher_round` 都在。
+⚠️ 返回键的**真机行为**没验（本机没模拟器/真机）：只验了编译通过 + 事件注册代码路径。

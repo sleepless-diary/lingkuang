@@ -99,10 +99,10 @@
   },
   "dependencies": {
     "@capacitor/android": "^6.2.4",
+    "@capacitor/app": "^6.0.3",
     "@capacitor/core": "^6.2.4",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "d3-force": "^3.0.1",
     "zod": "^4.4.3"
   }
 }
-
