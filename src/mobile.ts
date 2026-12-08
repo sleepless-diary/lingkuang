@@ -2259,6 +2259,120 @@ function msHistoryBlock(id: string): string {
 /** 直连模式：手机自己调 API，不经过电脑（第一百九十八轮）。
  *  ⚠️ 这条路上**没有工具** —— 只能问答和解释，改不了库。
  *     要改库还是得让电脑那一轮跑（工具全在桌面渲染进程里）。 */
+
+/* ── 工具调用（第二百七十轮）──
+   目标：正文不再每次塞给 AI，只告诉它「用户在看哪个文件」，它想看就自己调。
+   工具全部**本地执行**（数据本来就在 state 里），不依赖电脑。 */
+
+const AI_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'read',
+      description: '读一个条目的正文。path 用 search / children 拿到的那个路径。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '形如「第一世界/_设定/地理/气候区/07-xxx.md」' },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search',
+      description: '按关键词搜全库，返回命中的条目路径和一行摘要。',
+      parameters: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', description: '关键词' },
+          limit: { type: 'number', description: '最多返回几条，默认 12' },
+        },
+        required: ['q'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'children',
+      description: '列某个目录下的条目（世界名可以是空的，表示全库）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '目录路径，空字符串 = 全库根' },
+        },
+        required: [],
+      },
+    },
+  },
+];
+
+/** 所有条目摊平成一维（带世界名） */
+function allEntries(): (Entry & { world: string })[] {
+  const out: (Entry & { world: string })[] = [];
+  for (const w of state?.worlds || []) {
+    for (const e of w.entries || []) out.push({ ...e, world: w.name });
+  }
+  return out;
+}
+
+/** 一行摘要：去掉 markdown 记号，取前 70 字 */
+function summaryOf(e: Entry): string {
+  const t = String(e.text || '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_`>\-]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.slice(0, 70);
+}
+
+/** 执行一个工具，返回给 AI 的字符串（出错也返回文字，别抛） */
+function runTool(name: string, args: Record<string, unknown>): string {
+  const all = allEntries();
+  if (name === 'read') {
+    const p = String(args.path || '');
+    const hit = all.find((e) => (e.path || '') === p) || all.find((e) => (e.path || '').endsWith(p));
+    if (!hit) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
+    return `【${hit.name}】${hit.world}/${hit.path || ''}\n\n${String(hit.text || '（空）').slice(0, 6000)}`;
+  }
+  if (name === 'search') {
+    const q = String(args.q || '').trim();
+    if (!q) return '关键词是空的。';
+    const lim = Math.min(30, Number(args.limit) || 12);
+    const low = q.toLowerCase();
+    const hits = all
+      .filter((e) => e.name.toLowerCase().includes(low) || String(e.text || '').toLowerCase().includes(low))
+      .slice(0, lim);
+    if (!hits.length) return `没搜到「${q}」。`;
+    return hits.map((e) => `- ${e.world}/${e.path || e.name}：${summaryOf(e)}`).join('\n');
+  }
+  if (name === 'children') {
+    const p = String(args.path || '').replace(/\/+$/, '');
+    const kids = new Set<string>();
+    for (const e of all) {
+      const full = `${e.world}/${e.path || ''}`;
+      if (p && !full.startsWith(p)) continue;
+      const rest = p ? full.slice(p.length).replace(/^\/+/, '') : full;
+      if (!rest) continue;
+      const head = rest.split('/')[0];
+      kids.add(rest.includes('/') ? `${head}/` : head);
+    }
+    const list = [...kids].sort().slice(0, 120);
+    return list.length ? list.join('\n') : '这个目录是空的。';
+  }
+  return `没有叫 ${name} 的工具。`;
+}
+
+/**
+ * 带工具的对话循环。最多 MAX_ROUND 轮，防止 AI 一直要工具要不停。
+ * 注意：工具调用那几轮**不流式渲染**（边流边解析 tool_calls 太容易出错），
+ *      最后一轮纯文本时才走流式。
+ */
+const MAX_ROUND = 3;
+
 async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Promise<void> {
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
@@ -2267,10 +2381,15 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     return;
   }
   const cur = curDoc as Entry | null;
-  const body = cur ? String(cur.text || '').slice(0, 4000) : '';
+  /* 正文**不再**每次都塞进来（原来塞前 4000 字，长文档还是撑爆、短文档又浪费）。
+     只告诉 AI「用户在看哪一条」，它想读哪个就用 read / search / children 自己调。
+     ⚠️ 别再改回塞正文 —— 用户明确要求：正文不发，AI 按需自己调。 */
+  const watching = cur ? `${cur.name}（路径 ${cur.path || '无'}）` : '没打开任何条目';
   const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
-    + '用户正在看哪条设定会附在下面，**只给你自己参考，不要在回答里复述**（别说"你现在正在看…"）。'
-    + (body ? `\n\n【当前这条设定】${cur?.name}\n${body}` : '');
+    + '\n\n你有三个工具可以读这个世界的资料：read(path) 读一条正文、search(q) 搜关键词、children(path) 列目录。'
+    + '需要具体内容就调，别猜、别编。'
+    + '\n\n用户当前在看：' + watching
+    + '（**别在回答里复述这句**，别说"你现在正在看…"）。';
   const sid = ensureMsSession();
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
@@ -2291,19 +2410,42 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     pending = window.setTimeout(() => { pending = 0; paint(); }, 60) as unknown as number;
   };
 
+  const base = cfg.baseUrl.replace(/\/+$/, '');
+  const msgs: Record<string, unknown>[] = [
+    { role: 'system', content: sys },
+    ...past.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
+  ];
+
+  /* ── 工具阶段：AI 要先读文件就让它读，最多 MAX_ROUND 轮 ── */
   try {
-    const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+    for (let round = 0; round < MAX_ROUND; round++) {
+      const r = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify({ model: cfg.model, messages: msgs, tools: AI_TOOLS, stream: false }),
+      });
+      if (!r.ok) break;                    /* 工具阶段失败就直接落到纯文本请求，别卡住 */
+      const j = (await r.json()) as {
+        choices?: { message?: { content?: string; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason?: string }[];
+      };
+      const m = j.choices?.[0]?.message;
+      if (!m || !m.tool_calls || !m.tool_calls.length) break;   /* 没要工具，进流式 */
+
+      msgs.push({ role: 'assistant', content: m.content || '', tool_calls: m.tool_calls });
+      for (const tc of m.tool_calls) {
+        let args: Record<string, unknown> = {};
+        try { args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch (e) { /* 参数不是合法 JSON */ }
+        msgs.push({ role: 'tool', tool_call_id: tc.id, content: runTool(tc.function.name, args) });
+      }
+    }
+  } catch (e) { /* 工具阶段网络失败，继续按纯文本走 */ }
+
+  try {
+    const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify({
-        model: cfg.model,
-        messages: [
-          { role: 'system', content: sys },
-          ...past.map((m) => ({ role: m.role, content: m.content })),
-          { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
-        ],
-        stream: true,
-      }),
+      body: JSON.stringify({ model: cfg.model, messages: msgs, stream: true }),
     });
     if (!res.ok || !res.body) {
       const t = await res.text().catch(() => '');
