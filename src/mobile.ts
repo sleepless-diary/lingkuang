@@ -624,8 +624,12 @@ const MAP_LAYERS: { tag: string; label: string }[] = [
 
 /** 图层 → 图片地址。base 是无字 4K 底图（2026-12-08 用 p8_render 从 h_m.npy 重渲的），
  *  其余是旧的 2048 带字缩略图。 */
+const MAP_FILES: Record<string, string> = {
+  base: 'base-4096.jpg',            /* 无字地形（p8_render 从 h_m.npy 重渲） */
+  'v20-regions': 'base-regions.jpg', /* 无字区域图（按 regions.npy 上色） */
+};
 function mapSrc(tag: string): string {
-  return tag === 'base' ? './worldmap/base-4096.jpg' : `./worldmap/world-${tag}-2048.jpg`;
+  return `./worldmap/${MAP_FILES[tag] || `world-${tag}-2048.jpg`}`;
 }
 
 /** 当前看的是哪一层（记在 localStorage，下次进来接着看） */
