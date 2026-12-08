@@ -2414,9 +2414,8 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   };
 
   const base = cfg.baseUrl.replace(/\/+$/, '');
-  /* 别按模型名猜支不支持 tools —— 名字早不是当年的意思了。
-     做法：**试**。发一次带 tools 的请求，失败（4xx 或返回里没 tool_calls 且报错）就记下来，
-     这个模型以后不再发 tools。记在 localStorage，只试一次。 */
+  /* 别按模型名猜支不支持 tools —— DeepSeek 现在的模型名是 deepseek-flash / deepseek-v4-pro，
+     而且**思考模式下也支持工具调用**（V3.2 起）。做法：**试**，4xx 就记下来不再发。 */
   const noToolsKey = 'lk-ai-notools-' + String(cfg.model || '');
   let noTools = false;
   try { noTools = localStorage.getItem(noToolsKey) === '1'; } catch (e) { /* 无痕 */ }
@@ -2432,7 +2431,15 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       const r = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify(noTools ? { model: cfg.model, messages: msgs, stream: false } : { model: cfg.model, messages: msgs, tools: AI_TOOLS, stream: false }),
+        body: JSON.stringify({
+          model: cfg.model,
+          messages: msgs,
+          /* 默认关思考：思考模式下正文要等思考完才整块出来，流式就是一大段一大段蹦。
+             想要更深思的答案，把下面这行删掉（会慢，但质量可能更好）。 */
+          thinking: { type: 'disabled' },
+          ...(noTools ? {} : { tools: AI_TOOLS }),
+          stream: false,
+        }),
       });
       if (!r.ok) {
         /* 4xx 基本就是「这模型不认 tools」⇒ 记下来，以后不再发 */
@@ -2460,7 +2467,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify({ model: cfg.model, messages: msgs, stream: true }),
+      body: JSON.stringify({ model: cfg.model, messages: msgs, thinking: { type: 'disabled' }, stream: true }),
     });
     if (!res.ok || !res.body) {
       const t = await res.text().catch(() => '');
