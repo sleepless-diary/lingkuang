@@ -1235,7 +1235,7 @@ function renderColor(body: HTMLElement): void {
         <input id="col-bias" type="range" min="0" max="100" step="5" value="${bias}" class="col-range" />
         <button class="plain${hueLock !== null ? ' is-on' : ''}" id="col-hue-t">${hueLock === null ? '色相:自动' : `色相:${Math.round(hueLock)}°`}</button>
       </div>
-      ${hueLock !== null ? `<div class="col-row"><input id="col-hue" type="range" min="0" max="360" step="5" value="${Math.round(hueLock)}" class="col-range" /></div>` : ''}
+      ${hueLock !== null ? `<div class="col-row"><input id="col-hue" type="range" min="0" max="360" step="1" value="${Math.round(hueLock)}" class="col-hue-range" /></div>` : ''}
       <div class="col-swatches">
         ${colors.map((c, i) => `
           <div class="swatch" data-copy="${c.hex}">
