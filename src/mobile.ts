@@ -607,6 +607,11 @@ const MAP_LAYERS: { tag: string; label: string }[] = [
      再叠一次矢量就是两条线、又粗又糊 —— 全部撤掉（用户 2026-12-08 确认）。 */
   { tag: 'base', label: '地形' },
   { tag: 'v20-regions', label: '区域' },
+  { tag: 'layer-temp', label: '温度' },
+  { tag: 'layer-precip', label: '降水' },
+  { tag: 'layer-climate', label: '气候带' },
+  { tag: 'layer-bathy', label: '海底地形' },
+  { tag: 'layer-water', label: '水系与冰盖' },
 ];
 
 
@@ -664,7 +669,7 @@ const MAP_FILES: Record<string, string> = {
   'v20-regions': 'base-regions.jpg', /* 无字区域图（按 regions.npy 上色） */
 };
 function mapSrc(tag: string): string {
-  return `./worldmap/${MAP_FILES[tag] || `world-${tag}-2048.jpg`}`;
+  return `./worldmap/${MAP_FILES[tag] || `${tag}.jpg`}`;
 }
 
 
