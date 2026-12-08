@@ -2943,7 +2943,14 @@ function renderMsgs(): void {
   const box = document.getElementById('msgs');
   if (!box) return;
   box.innerHTML = '';
-  const arr = (msHist()[sessionId] || []);
+  /* 去重：历史里万一存了相邻两条一样的（重试 / 兜底那次重复 push），只画一条。
+     用户 2026-12-08 报「切屏后消息显示两遍」。 */
+  const raw = (msHist()[sessionId] || []);
+  const arr = raw.filter((m, i) => {
+    if (i === 0) return true;
+    const prev = raw[i - 1];
+    return !(prev.role === m.role && prev.content === m.content);
+  });
   for (const m of arr) {
     if (m.role === 'user') { pushMsg('is-user', m.content); continue; }
     if (m.role === 'tools') {

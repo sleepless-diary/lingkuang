@@ -342,7 +342,8 @@
         display: flex; align-items: center; justify-content: center;
         background: var(--accent); color: var(--accent-on); font: inherit; padding: 0;
       }
-      .say button svg { width: 20px; height: 20px; }
+      /* 纸飞机的视觉重心偏右上，往左下挪一点点才看着居中（几何中心不是视觉中心） */
+      .say button svg { width: 19px; height: 19px; transform: translate(-1px, 1px); }
       .say button[disabled] { opacity: .45; }
       .login { padding: 28px 20px; display: flex; flex-direction: column; gap: 12px; }
       .login input { border: 1px solid var(--border); border-radius: 10px; padding: 12px; font: inherit; background: var(--surface); color: var(--fg); }
