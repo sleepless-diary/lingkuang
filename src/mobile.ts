@@ -2396,6 +2396,8 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   let acc = '';
 
   /* 流式：边收边渲染。markdown 每来一小段就整段重渲染一次太费，攒到 60ms 一次。 */
+  /* 每来一段就画一次。原来是攒 60ms 再画 —— 加上服务端本身就成块吐，
+     两下一叠加就变成「一大段一大段蹦」。改成按帧画。 */
   let pending = 0;
   const paint = (): void => {
     if (!el) return;
@@ -2407,7 +2409,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   };
   const schedule = (): void => {
     if (pending) return;
-    pending = window.setTimeout(() => { pending = 0; paint(); }, 60) as unknown as number;
+    pending = requestAnimationFrame(() => { pending = 0; paint(); }) as unknown as number;
   };
 
   const base = cfg.baseUrl.replace(/\/+$/, '');
@@ -2477,7 +2479,13 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         nl = buf.indexOf('\n');
       }
     }
-    if (pending) { clearTimeout(pending); pending = 0; }
+    if (pending) { cancelAnimationFrame(pending); pending = 0; }
+    /* 有些供应商不支持 tools，会把 {"name":"read","arguments":...} 当正文吐出来。
+       这种情况把那坨东西剥掉，别让用户看见。 */
+    acc = acc
+      .replace(/```(?:json)?\s*\{[\s\S]*?"(?:name|arguments)"[\s\S]*?\}\s*```/g, '')
+      .replace(/\{\s*"name"\s*:\s*"(?:read|search|children)"[\s\S]*?\}\s*\}/g, '')
+      .trim();
     if (!acc.trim()) acc = '（模型没返回内容）';
     paint();
     msHistPush(sid, 'assistant', acc);
