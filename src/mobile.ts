@@ -14,6 +14,7 @@
 
 import MarkdownIt from 'markdown-it';
 import { parseVault, type LocalFile } from './mobile/vault-parse';
+import * as idb from './mobile/idb';
 import { forceSimulation, forceLink, forceManyBody, forceCollide, forceCenter } from 'd3-force';
 
 /** 正文渲染器。复用灵框桌面那份依赖（package.json 里已有 markdown-it），不另引库。 */
@@ -549,7 +550,7 @@ async function renderRecon(): Promise<void> {
                 }
               }
             }
-            localStorage.setItem(BASE_KEY, JSON.stringify(merged));
+            setBaseState(merged);
           }
         } catch (e) { /* 拉不到就算了，下次对账会重新算 */ }
         window.setTimeout(() => { void renderRecon(); }, 900);
@@ -3058,6 +3059,8 @@ function closeChat(): void {
 async function load(force = false): Promise<void> {
   if (!force && state) return;
 
+  await hydratePhoneStore();
+
   /* 手机上有自己的一份（AI 在手机上写过东西）⇒ 就用它，不再去拉电脑的。
      两边本来就是独立的世界，见 docs/OFFLINE-2026-12-07.md。 */
   const own = loadOwnState();
@@ -3575,43 +3578,49 @@ const OWN_KEY = 'lk-phone-own-v1';
    有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */
 const BASE_KEY = 'lk-phone-base-v1';
 
+/** 启动时把两份数据从 IndexedDB 灌进内存（顺便把旧的 localStorage 数据搬过来）。
+ *  第三百二十九轮：以前整份 JSON 塞 localStorage（500KB、每次写都要 stringify 一遍），
+ *  换成 IndexedDB 后**直接存对象**，写入量小、上限也大。 */
+async function hydratePhoneStore(): Promise<void> {
+  await idb.hydrate([OWN_KEY, BASE_KEY]);
+}
+
+function validState(v: unknown): State | null {
+  const s = v as State | null;
+  return s && Array.isArray(s.worlds) ? s : null;
+}
+
 function loadBaseState(): State | null {
-  try {
-    const raw = localStorage.getItem(BASE_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as State;
-    return s && Array.isArray(s.worlds) ? s : null;
-  } catch (e) { return null; }
+  return validState(idb.get<State>(BASE_KEY));
+}
+
+function setBaseState(st: State | null): void {
+  if (!st) { void idb.del(BASE_KEY); return; }
+  void idb.put(BASE_KEY, st);
 }
 
 /** 第一次写之前把"分家那一刻"记下来（已经有了就不动） */
 function ensureBase(pre: State): void {
-  try { if (!localStorage.getItem(BASE_KEY)) localStorage.setItem(BASE_KEY, JSON.stringify(pre)); } catch (e) { /* 算了 */ }
+  if (idb.has(BASE_KEY)) return;
+  setBaseState(pre);
 }
 
 function loadOwnState(): State | null {
-  try {
-    const raw = localStorage.getItem(OWN_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as State;
-    return s && Array.isArray(s.worlds) ? s : null;
-  } catch (e) { return null; }
+  return validState(idb.get<State>(OWN_KEY));
 }
 
 function saveOwnState(): void {
   if (!state) return;
-  try {
-    localStorage.setItem(OWN_KEY, JSON.stringify({ ...state, generatedAt: Date.now() }));
-  } catch (e) { /* 存不下就算了（无痕 / 配额满） */ }
+  void idb.put(OWN_KEY, { ...state, generatedAt: Date.now() });
 }
 
 function hasOwnState(): boolean {
-  try { return !!localStorage.getItem(OWN_KEY); } catch (e) { return false; }
+  return idb.has(OWN_KEY);
 }
 
 function dropOwnState(): void {
-  try { localStorage.removeItem(OWN_KEY); } catch (e) { /* 算了 */ }
-  try { localStorage.removeItem(BASE_KEY); } catch (e) { /* 算了 */ }
+  void idb.del(OWN_KEY);
+  void idb.del(BASE_KEY);
 }
 
 /** 写完一件事之后统一的收尾：标成"手机自己那份"、存本机、重画 */

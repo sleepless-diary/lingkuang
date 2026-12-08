@@ -4480,3 +4480,19 @@ deepseek-chat 收到的是纯文本（内联 md + 看不了图的提示）；把
 实测：deepseek-chat + 手动「能读图」→ `content` 是 `[text, image_url]`；
 qwen3-vl-72b + 手动「不能读图」→ 只发文字 + 提示；deepseek-chat + 自动 → 只发文字；
 设置页里 picker 显示「自动（按模型名猜）」。
+
+## 2026-12-08 · 手机持久层换成 IndexedDB（第三百二十九轮）
+
+以前"手机自己那份"整份 JSON 塞 `localStorage['lk-phone-own-v1']`（这份库 ~500KB）：
+上限 5MB、每次写都要 `JSON.stringify` 一整份，库一大就卡。
+
+- 新模块 `src/mobile/idb.ts`：`lk-mobile` 库 / `kv` 表，**直接存结构化对象**（不用 stringify）。
+  读是同步的（启动时 `hydrate()` 灌进内存缓存），写是"先更新内存、再串行落库"（`writeChain`
+  保证不乱序）；没有 IndexedDB 的环境（无痕/老浏览器）自动退回 localStorage。
+- `mobile.ts` 里 `loadOwnState / saveOwnState / hasOwnState / dropOwnState / loadBaseState`
+  全部改成走 idb 缓存，调用处一行没改（都是同步语义）。
+- **迁移**：`hydratePhoneStore()` 在 `load()` 开头 await 一次 —— IndexedDB 里没有、localStorage 里有的，
+  搬过去并**删掉 localStorage** 那份，避免两份数据打架。实测迁移后 `localOwn/localBase` 都是 false，
+  IndexedDB 里各有 1 个世界 / 1 个标记，地图上照常显示「迁移点」。
+
+实测：写一个新标记 → IndexedDB 里 markers 从 1 变 2；刷新后地图上「迁移点 / IDB点」都在。无报错。
