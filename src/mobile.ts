@@ -763,8 +763,8 @@ async function renderMap(box: HTMLElement): Promise<void> {
       const el = document.createElementNS(NS, 'path');
       el.setAttribute('d', data.merged);
       el.setAttribute('fill', 'none');
-      el.setAttribute('stroke', '#2a2018');
-      el.setAttribute('stroke-width', '1.1');
+      el.setAttribute('stroke', '#4a3c2c');
+      el.setAttribute('stroke-width', '0.7');
       el.setAttribute('vector-effect', 'non-scaling-stroke');
       el.setAttribute('stroke-linecap', 'round');
       el.setAttribute('stroke-linejoin', 'round');
