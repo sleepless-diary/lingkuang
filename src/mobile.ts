@@ -2572,6 +2572,10 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       .replace(/\{\s*"name"\s*:\s*"(?:read|search|children)"[\s\S]*?\}\s*\}/g, '')
       /* 「调用 read(...)」「tool_call: ...」这类行 */
       .replace(/^.*(?:tool_call|调用\s*(?:read|search|children)\s*\()[^\n]*$/gim, '')
+      /* DeepSeek 的 DSML 文本协议（<||DSML||calls> … </||DSML||calls>）—— 整段扔掉 */
+      .replace(/<\|\|DSML\|\|[\s\S]*?(?:<\/\|\|DSML\|\|calls>|$)/gi, '')
+      /* 剩下的单行 DSML 标记 */
+      .replace(/<\/?\|\|DSML\|\|[^>\n]*>?/gi, '')
       .trim();
     if (!acc.trim()) acc = '（模型没返回内容）';
     paint();
