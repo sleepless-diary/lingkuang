@@ -2422,6 +2422,20 @@ const DEBUG_SSE = (() => { try { return new URLSearchParams(location.search).get
  *  返回 [] 表示这段文本里没有工具调用。 */
 function parseDsml(text: string): { name: string; args: Record<string, unknown> }[] {
   const out: { name: string; args: Record<string, unknown> }[] = [];
+
+  /* 格式二：<tool-call><name>children</name><arguments><path>总览/</path></arguments></tool-call>
+     （模型有时不用 DSML，改用这种 XML） */
+  const xmlRe = /<tool-call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool-call>/gi;
+  let x: RegExpExecArray | null;
+  while ((x = xmlRe.exec(text))) {
+    const args: Record<string, unknown> = {};
+    const aRe = /<([A-Za-z_][\w-]*)>([\s\S]*?)<\/\1>/g;
+    let a: RegExpExecArray | null;
+    while ((a = aRe.exec(x[2]))) args[a[1]] = a[2].trim();
+    out.push({ name: x[1].trim(), args });
+  }
+  if (out.length) return out;
+
   if (!/<[|｜]{2}DSML[|｜]{2}/i.test(text)) return out;
   const blockRe = /<[|｜]{2}DSML[|｜]{2}\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/[|｜]{2}DSML[|｜]{2}\s*invoke\s*>/gi;
   let m: RegExpExecArray | null;
@@ -2446,6 +2460,8 @@ function stripToolNoise(t: string): string {
     .replace(/^.*(?:tool_call|调用\s*(?:read|search|children)\s*\()[^\n]*$/gim, '')
     .replace(/<[|｜]{2}DSML[|｜]{2}[\s\S]*?(?:<\/[|｜]{2}DSML[|｜]{2}calls>|$)/gi, '')
     .replace(/<\/?[|｜]{2}DSML[|｜]{2}[^>\n]*>?/gi, '')
+    /* <tool-call> XML 格式整块扔掉 */
+    .replace(/<tool-call>[\s\S]*?<\/tool-call>/gi, '')
     .trim();
 }
 
@@ -2487,7 +2503,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       : '';
     /* 流式过程中 DSML 是一点点吐出来的 —— 中间态会露成正文。
        一旦检测到工具调用标记，就只显示状态，别把标签/工具结果糊到脸上。 */
-    const callingTool = /<\s*[|｜]{2}\s*DSML/i.test(acc);
+    const callingTool = /<\s*[|｜]{2}\s*DSML/i.test(acc) || /<tool-call>\s*<name>/i.test(acc);
     el.innerHTML = thinkHtml + (callingTool
       ? '<span class="tool-calling">调用工具中…</span>'
       : renderAi(acc || (think ? '' : '…')));
