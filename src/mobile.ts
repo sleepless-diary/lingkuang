@@ -718,10 +718,9 @@ async function renderMap(box: HTMLElement): Promise<void> {
         const el = document.createElementNS(NS, 'path');
         /* path 是 0..1 归一化的方形坐标，viewBox 是 2×1 —— 把 x 拉一倍对齐，
            否则纵向会被压扁、横竖线粗细不一致（「白板笔」那种）。 */
-        el.setAttribute('transform', 'scale(2,1)');
         el.setAttribute('d', rg.path);
         el.setAttribute('fill', 'none');
-        el.setAttribute('stroke', 'rgba(40,30,20,.55)');
+        el.setAttribute('stroke', '#2a2018');
         el.setAttribute('stroke-width', '0.0022');   /* viewBox 是 0..1，所以这是「图宽的 0.22%」，随缩放变粗 */
         
         el.setAttribute('stroke-linejoin', 'round');
