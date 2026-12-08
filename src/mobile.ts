@@ -2581,6 +2581,9 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       }
       if (r.think) think = r.think;
       if (!r.calls.length) { acc = r.text; break; }
+      /* 已经调了好几轮还在要工具 ⇒ 这一轮的文本先存着当底，下面是最后一轮 */
+      if (r.text.trim()) acc = stripToolNoise(r.text);
+      if (round === MAX_ROUND - 1) break;
 
       /* 要工具：报个状态，跑掉，把结果塞回对话 */
       if (el) {
@@ -2595,7 +2598,16 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       }
       msgs.push({ role: 'user', content: outs.join('\n\n') });
     }
-    if (!acc.trim()) acc = '（模型没返回内容）';
+    if (!acc.trim()) {
+      /* 模型一直要工具、不肯直接答 —— 那就**不给工具**再问一次，逼它出正文。 */
+      msgs.push({ role: 'user', content: '（资料已经查到了，不要再调用任何工具，直接回答上面的问题。）' });
+      try {
+        const fin = await call(false);
+        if (fin.think) think = fin.think;
+        acc = stripToolNoise(fin.text);
+      } catch (e) { /* 这一步失败就保持空 */ }
+    }
+    if (!acc.trim()) acc = '（模型一直要调工具，没给出正文。换个说法再问一次试试。）';
     acc = stripToolNoise(acc);
 
     /* ── 逐字打出来（有打字感，不靠 SSE）── */
