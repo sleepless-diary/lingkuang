@@ -2491,8 +2491,10 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         body: JSON.stringify({
           model: cfg.model,
           messages: msgs,
-          /* 思考模式开着（用户要看思考过程）。开启后正文要等思考完才出来，
-             所以思考内容走**单独一条折叠**显示，正文照常流式。 */
+          /* ⚠️ 实测：不显式传 thinking 时 API **不返回 reasoning_content**（文档说默认开，实测没有）。
+             必须显式 enabled，才会先吐思考、再吐正文。 */
+          thinking: { type: 'enabled' },
+          reasoning_effort: 'high',
 
           ...(noTools ? {} : { tools: AI_TOOLS }),
           stream: false,
@@ -2537,7 +2539,14 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify({ model: cfg.model, messages: msgs, thinking: { type: 'disabled' }, stream: true }),
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: msgs,
+        thinking: { type: 'enabled' },     /* 显式开：不传的话 API 不返回 reasoning_content */
+        reasoning_effort: 'high',
+        ...(noTools ? {} : { tools: AI_TOOLS }),
+        stream: true,
+      }),
     });
     if (!res.ok || !res.body) {
       const t = await res.text().catch(() => '');
