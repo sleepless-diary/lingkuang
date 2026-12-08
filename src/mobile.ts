@@ -1134,8 +1134,26 @@ const COL_MODES: [string, string][] = [
   ['mix', '混合'], ['mono', '单色'], ['analog', '邻近'],
   ['comp', '互补'], ['split', '分裂'], ['triad', '三角'],
 ];
-/** 预设风格：决定饱和/明度怎么取（远控台用 Palette.PRESETS，手机这边先用两组等效的） */
-const COL_STYLES: [string, boolean][] = [['日系软涂', true], ['浓烈', false]];
+/** 风格预设：从远控台的 `palette.js` 原文搬过来的 15 组（s=饱和度区间，l=明度区间，
+ *  lStep=明度阶梯，lJitter=每档抖动量，h=限定色相区间）。 */
+interface ColStyle { s: [number, number]; l: [number, number]; lStep?: number; lJitter?: number; h?: [number, number] }
+const COL_STYLES: Record<string, ColStyle> = {
+  '自由': { s: [55, 85], l: [32, 76], lStep: 11, lJitter: 0 },
+  '日系软涂': { s: [26, 46], l: [64, 92], lStep: 5, lJitter: 8 },
+  '莫兰迪': { s: [10, 25], l: [55, 75] },
+  '赛博霓虹': { s: [70, 100], l: [45, 65] },
+  '复古胶片': { s: [30, 50], l: [40, 60] },
+  '水彩': { s: [15, 35], l: [80, 93] },
+  '暗夜': { s: [40, 60], l: [20, 40] },
+  '森系': { s: [35, 55], l: [45, 65], h: [70, 150] },
+  '大地色': { s: [25, 45], l: [35, 60], h: [15, 50] },
+  '黑白灰': { s: [0, 8], l: [15, 85], lStep: 14, lJitter: 8 },
+  '暖阳': { s: [35, 60], l: [60, 85], h: [25, 60] },
+  '冷雾': { s: [15, 35], l: [55, 80], h: [170, 230] },
+  '奶油粉彩': { s: [20, 40], l: [80, 93] },
+  '高饱和POP': { s: [85, 100], l: [50, 70] },
+  '厚涂油画': { s: [45, 70], l: [30, 60] },
+};
 
 function hsl2hex(h: number, s: number, l: number): string {
   h = ((h % 360) + 360) % 360;
@@ -1187,7 +1205,8 @@ function renderColor(body: HTMLElement): void {
     try { return JSON.parse(localStorage.getItem(K) || '{}') as Record<string, unknown>; } catch (e) { return {}; }
   })();
   let mode = String(st.mode || 'mix');
-  let soft = st.soft !== false;
+  let style = String(st.style || '日系软涂');
+  let styleOpen = false;
   let bias = Number(st.bias) || 0;                 /* 0..100，越右越往中心收 */
   let hueLock: number | null = st.hue === '' || st.hue === undefined ? null : Number(st.hue);
   let colors: Col[] = Array.isArray(st.colors) && (st.colors as Col[]).length === 5
@@ -1198,21 +1217,36 @@ function renderColor(body: HTMLElement): void {
   const save = (): void => {
     try {
       localStorage.setItem(K, JSON.stringify({
-        mode, soft, bias, hue: hueLock === null ? '' : hueLock,
+        mode, style, bias, hue: hueLock === null ? '' : hueLock,
         colors, locked: [...locked],
       }));
     } catch (e) { /* 无痕 */ }
   };
 
   const rollNow = (): void => {
-    const base = hueLock === null ? Math.random() * 360 : hueLock;
+    const preset = COL_STYLES[style] || COL_STYLES['自由'];
+    /* 色相：锁了就固定；预设限定了区间就落在区间里；否则全随机 */
+    let base: number;
+    if (hueLock !== null) {
+      base = hueLock;
+    } else if (preset.h) {
+      base = preset.h[0] + Math.random() * (preset.h[1] - preset.h[0]);
+    } else {
+      base = Math.random() * 360;
+    }
     const hs = colHues(mode, base);
+    const [sLo, sHi] = preset.s;
+    const [lLo, lHi] = preset.l;
+    const step = preset.lStep ?? (lHi - lLo) / 5;
+    const jit = preset.lJitter ?? step;
     colors = hs.map((h, i) => {
-      const s = soft ? 26 + Math.random() * 20 : 55 + Math.random() * 30;
-      let l = soft ? 64 + i * 5 + Math.random() * 8 : 32 + i * 11;
-      /* 偏向：把明度往 60% 收 */
-      l = l + (60 - l) * (bias / 100) * 0.6;
-      const hex = hsl2hex(h, s, Math.min(93, l));
+      const s = sLo + Math.random() * (sHi - sLo);
+      const baseL = lLo + i * step;
+      let l = baseL + Math.random() * jit;
+      /* 偏向：明度往区间中心收 */
+      const mid = (lLo + lHi) / 2;
+      l = l + (mid - l) * (bias / 100) * 0.7;
+      const hex = hsl2hex(h, s, Math.min(lHi, Math.max(lLo, l)));
       const c = hex2hsl(hex);
       return { hex, h: Math.round(c.h), s: Math.round(c.s), l: Math.round(c.l) };
     });
@@ -1228,8 +1262,9 @@ function renderColor(body: HTMLElement): void {
       </div>
       <div class="col-row">
         <span class="col-lab">风格</span>
-        ${COL_STYLES.map(([t, sf]) => `<button class="plain${soft === sf ? ' is-on' : ''}" data-soft="${sf ? 1 : 0}">${t}</button>`).join('')}
+        <button class="plain col-picker" id="col-style-btn">${escapeHtml(style)}<span class="col-picker__caret">▾</span></button>
       </div>
+      ${styleOpen ? `<div class="col-list">${Object.keys(COL_STYLES).map((k) => `<button class="col-list__item${k === style ? ' is-on' : ''}" data-style="${escapeHtml(k)}">${escapeHtml(k)}</button>`).join('')}</div>` : ''}
       <div class="col-row">
         <span class="col-lab">偏向</span>
         <input id="col-bias" type="range" min="0" max="100" step="5" value="${bias}" class="col-range" />
@@ -1257,9 +1292,15 @@ function renderColor(body: HTMLElement): void {
         paint();
       });
     });
-    body.querySelectorAll<HTMLElement>('[data-soft]').forEach((b) => {
+    document.getElementById('col-style-btn')?.addEventListener('click', () => {
+      styleOpen = !styleOpen;
+      paint();
+    });
+    body.querySelectorAll<HTMLElement>('[data-style]').forEach((b) => {
       b.addEventListener('click', () => {
-        soft = b.dataset.soft === '1';
+        style = b.dataset.style || '自由';
+        styleOpen = false;
+        locked.clear();
         rollNow();
         paint();
       });
