@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   onRemoteUndo: (cb) => { ipcRenderer.on('remote:undo', (_e, msg) => cb(msg)); },
   onRemoteSessions: (cb) => { ipcRenderer.on('remote:sessions', (_e, msg) => cb(msg)); },
   remoteEmit: (payload) => ipcRenderer.send('remote:event', payload),
+  /* 沙箱里跑 AI 写的纯函数脚本（算一张网格）；没有文件/网络 */
+  simRun: (job) => ipcRenderer.invoke('sim:run', job),
   remoteInfo: () => ipcRenderer.invoke('remote:info'),
   setRemoteTheme: (id) => ipcRenderer.send('remote:theme', id),
   /* 「帮助」面板：打开使用手册 / 打开数据目录 / 版本信息 */

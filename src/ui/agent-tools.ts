@@ -75,6 +75,7 @@ const READ_TOOLS: ToolSpec[] = [
   { name: 'open_entity', title: '带创作者去看', desc: '把创作者当前的界面直接跳到某条设定（手机端会翻到那一条；桌面端不抢焦点）。创作者问「打开/看看/带我去 X」时用它，比只报名字好', args: '{ name: 名字 }' },
   { name: 'list_maps', title: '列出地图', desc: '列出这个世界的每张地图：名字、尺寸、有几个标记 / 区域 / 路径', args: '{}' },
   { name: 'read_map', title: '看一张地图', desc: '读一张地图的元数据：尺寸、地形参数摘要、每个标记的名字和坐标、区域名、路径条数', args: '{ name?: 地图名（不给就看第一张） }' },
+  { name: 'run_sim', title: '跑一段算法', desc: '在沙箱里跑一段纯函数脚本（`function run(input){…}` 返回 `{grid: 数字数组}`，长度 = width*height），用来做扩散/侵蚀这类定制算法。没有文件、没有网络、8 秒超时；只回统计量和缩略网格', args: '{ code: 脚本, width?: 宽, height?: 高, seed?: 种子, params?: 参数 }' },
   /* ⭐ 片 1（2026-09-28）：灵框**外**的文件 —— 只读三件，白名单由主进程把关（`src/ui/agent-fs.ts`） */
   { name: 'list_files', title: '列文件夹', desc: '列出某个文件夹里有什么（目录 / 名字 / 大小 / 改动时间）', args: '{ path: 文件夹绝对路径 }', needsFs: true },
   { name: 'read_file', title: '读文件', desc: '读一个文本文件的内容（2 MB 以内）', args: '{ path: 文件绝对路径 }', needsFs: true },
@@ -1010,6 +1011,26 @@ export async function runReadTool(call: ToolCall, store: Store): Promise<string>
       const ps = m.paths ?? [];
       out.push(ps.length ? `路径（${ps.length}）：` + ps.slice(0, 12).map((x) => `轨迹(${(x.points ?? []).length} 点)`).join('、') : '路径：没有');
       return out.join('\n');
+    }
+    case 'run_sim': {
+      const api = (window as unknown as { lingkuangAPI?: { simRun?: (job: unknown) => Promise<unknown> } }).lingkuangAPI;
+      if (!api?.simRun) return '这个宿主没有计算通道（桌面端才有）。';
+      const code = str(a.code);
+      if (!code.trim()) return '脚本是空的：给我一段 `function run(input){…}`。';
+      const width = Number(a.width) || 64;
+      const height = Number(a.height) || 64;
+      const r = (await api.simRun({
+        code,
+        input: { width, height, seed: Number(a.seed) || 1, params: a.params || {} },
+      })) as { ok?: boolean; error?: string; ms?: number; min?: number; max?: number; mean?: number; legacyUnknown?: never; preview?: { width: number; height: number; grid: number[] } };
+      if (!r || !r.ok) return '算失败了：' + ((r && r.error) || '没有结果');
+      const pv = r.preview;
+      return [
+        `算完了：${width}×${height}，${r.ms} ms`,
+        `数值范围 ${(r.min ?? 0).toFixed(3)} ～ ${(r.max ?? 0).toFixed(3)}，平均 ${(r.mean ?? 0).toFixed(3)}`,
+        pv ? `缩略网格 ${pv.width}×${pv.height}（只给前 8 行）：` : '',
+        pv ? pv.grid.slice(0, pv.width * 8).map((v) => v.toFixed(2)).join(' ') : '',
+      ].filter(Boolean).join('\n');
     }
     case 'list_nodes': {
       const tl = timelineOf(store, ws);

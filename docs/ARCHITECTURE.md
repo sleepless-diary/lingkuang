@@ -4272,3 +4272,28 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
 实测（真实数据，`元设定/默认地图 900×500`，空的）：
 `list_maps` → `元设定 / 默认地图（900×500）：标记 0 · 区域 0 · 路径 0`；
 `read_map` → 尺寸 + 「标记：没有 / 区域：没有 / 路径：没有」；`read_map {world:'不存在的世界'}` → 明确说没有。
+
+## 2026-12-08 · 沙箱里跑 AI 写的算法（第三百一十八轮）
+
+用户：「加个定制算法还有复杂计算什么的就够了」—— 不挑具体模型，先把**能力**铺好。
+
+- **跑在哪**：`main.js` 的 `sim:run` → `worker_threads` 起 `tools/sim-worker.cjs`
+  （独立线程，`resourceLimits.maxOldGenerationSizeMb = 256`，超时 `worker.terminate()`）。
+  ⚠️ 不在渲染进程里跑：脚本死循环也不能冻住界面。
+- **沙箱**：`vm.createContext()` 里**只给** Math / JSON / Number / 若干 TypedArray / 一个空 console；
+  **没有** require / process / fetch / fs / 定时器。脚本只能写 `function run(input) { … }`，
+  返回 `{ grid: 数字数组 }`（长度 = width*height），可选 `legend`。
+- **回来什么**：`{ ok, ms, min, max, mean, preview:{width,height,grid} }` ——
+  preview 是缩略到 ≤64×64 的网格，**不把整张几千×几千的数组通过 IPC 塞回来**。
+- **AI 怎么用**：桌面助手的只读工具 `run_sim({ code, width?, height?, seed?, params? })`，
+  回给模型的是统计量 + 缩略网格前 8 行（够它判断"长出来了没有"，不烧上下文）。
+- **失败也说清楚**：脚本空 / 没有 `run` / grid 长度不对 / 出现 NaN / 超时，各有明确报错，
+  AI 拿到错误自己改脚本重试。
+
+守卫 `node tools/e2e/sim.cjs`（隔离实例 + CDP）：
+扩散脚本 48×48 → 3ms，max 5.66 / mean 0.043，缩略网格 48×48；
+隔离探针 `typeof require/process/fetch` → 三个都是 undefined；
+`grid` 长度不对 → 「grid 长度不对：3，应该是 8×8=64」；
+`while(true){}` → 8.5 秒被拦，且界面还在（`#app` 还在）。
+
+> 还没做（本来就在设计里）：结果落成地图图层、进度条与中断按钮、脚本存取与复现记录。

@@ -4,6 +4,9 @@
  * user-data/worldbuilding.json —— 世界观数据真正物理存储。
  */
 const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron');
+/* 沙箱里跑 AI 写的纯函数脚本（第三百一十八轮，见 docs/SIMULATION-2026-12-08.md） */
+let WorkerCtor = null;
+try { WorkerCtor = require('worker_threads').Worker; } catch (e) { WorkerCtor = null; }
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -1429,6 +1432,39 @@ function startRemote() {
   });
   return remote;
 }
+
+/** 跑一段 AI 写的纯函数脚本（沙箱线程 + 超时；见 tools/sim-worker.cjs）。
+ *  ⚠️ 只给"算一张网格"用：没有文件、没有网络、没有 require。 */
+function runSimJob(job) {
+  return new Promise((resolve) => {
+    if (!WorkerCtor) { resolve({ ok: false, error: '这个运行环境没有 worker_threads' }); return; }
+    const timeoutMs = Math.max(500, Math.min(30000, Number(job && job.timeoutMs) || 8000));
+    let done = false;
+    let worker = null;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { if (worker) worker.terminate(); } catch (e) { /* 已经退了 */ }
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: `算太久了（超过 ${Math.round(timeoutMs / 1000)} 秒），先停下` }), timeoutMs + 500);
+    try {
+      worker = new WorkerCtor(path.join(__dirname, 'tools', 'sim-worker.cjs'), {
+        workerData: { code: String((job && job.code) || ''), input: (job && job.input) || {}, timeoutMs },
+        resourceLimits: { maxOldGenerationSizeMb: 256 },
+      });
+    } catch (e) {
+      finish({ ok: false, error: '起不了计算线程：' + (e && e.message ? e.message : String(e)) });
+      return;
+    }
+    worker.on('message', (msg) => finish(msg && typeof msg === 'object' ? msg : { ok: false, error: '线程没回东西' }));
+    worker.on('error', (e) => finish({ ok: false, error: (e && e.message ? e.message : String(e)) }));
+    worker.on('exit', (code) => { if (!done) finish({ ok: false, error: '计算线程退了（' + code + '）' }); });
+  });
+}
+
+ipcMain.handle('sim:run', (e, job) => runSimJob(job));
 
 ipcMain.handle('remote:info', () => {
   try {
