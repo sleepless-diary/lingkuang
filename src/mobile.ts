@@ -2422,14 +2422,14 @@ const DEBUG_SSE = (() => { try { return new URLSearchParams(location.search).get
  *  返回 [] 表示这段文本里没有工具调用。 */
 function parseDsml(text: string): { name: string; args: Record<string, unknown> }[] {
   const out: { name: string; args: Record<string, unknown> }[] = [];
-  if (!/<\|\|DSML\|\|/i.test(text)) return out;
-  const blockRe = /<\|\|DSML\|\|\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/\|\|DSML\|\|\s*invoke\s*>/gi;
+  if (!/<[|｜]{2}DSML[|｜]{2}/i.test(text)) return out;
+  const blockRe = /<[|｜]{2}DSML[|｜]{2}\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/[|｜]{2}DSML[|｜]{2}\s*invoke\s*>/gi;
   let m: RegExpExecArray | null;
   while ((m = blockRe.exec(text))) {
     const name = m[1];
     const body = m[2];
     const args: Record<string, unknown> = {};
-    const pRe = /<\|\|DSML\|\|\s*parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/\|\|DSML\|\|\s*parameter\s*>/gi;
+    const pRe = /<[|｜]{2}DSML[|｜]{2}\s*parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[|｜]{2}DSML[|｜]{2}\s*parameter\s*>/gi;
     let p: RegExpExecArray | null;
     while ((p = pRe.exec(body))) args[p[1]] = p[2].trim();
     out.push({ name, args });
@@ -2444,8 +2444,8 @@ function stripToolNoise(t: string): string {
     .replace(/```(?:json)?\s*\{[\s\S]*?"(?:name|arguments)"[\s\S]*?\}\s*```/g, '')
     .replace(/\{\s*"name"\s*:\s*"(?:read|search|children)"[\s\S]*?\}\s*\}/g, '')
     .replace(/^.*(?:tool_call|调用\s*(?:read|search|children)\s*\()[^\n]*$/gim, '')
-    .replace(/<\|\|DSML\|\|[\s\S]*?(?:<\/\|\|DSML\|\|calls>|$)/gi, '')
-    .replace(/<\/?\|\|DSML\|\|[^>\n]*>?/gi, '')
+    .replace(/<[|｜]{2}DSML[|｜]{2}[\s\S]*?(?:<\/[|｜]{2}DSML[|｜]{2}calls>|$)/gi, '')
+    .replace(/<\/?[|｜]{2}DSML[|｜]{2}[^>\n]*>?/gi, '')
     .trim();
 }
 
