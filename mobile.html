@@ -76,6 +76,26 @@
       /* 顶栏里的按钮不许被搜索框挤出去（微信内置浏览器宽度算得比预期窄，会溢出） */
       .bar button.plain { flex: 0 0 auto; }
       .bar .searchbox { flex: 1 1 auto; min-width: 0; width: auto; }
+      /* 搜索框 + 里面的清空按钮（第三百零五轮）。
+         外壳吃 flex，输入框铺满；按钮绝对定位在胶囊右端，右侧留 38px 不让字钻到按钮底下。 */
+      .searchwrap { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+      .searchwrap .searchbox { width: 100%; padding-right: 40px; }
+      .searchclear {
+        position: absolute; right: 7px; top: 50%;
+        width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted);
+        opacity: 0; visibility: hidden; pointer-events: none;
+        transform: translateY(-50%) scale(.8);
+        transition: opacity var(--t-state) ease-out, transform var(--t-state) ease-out,
+                    visibility var(--t-state), background-color var(--t-state) ease-out;
+      }
+      .searchclear.is-on {
+        opacity: 1; visibility: visible; pointer-events: auto;
+        transform: translateY(-50%) scale(1);
+      }
+      .searchclear:active { background: color-mix(in srgb, var(--muted) 30%, transparent); }
+      .searchclear svg { width: 13px; height: 13px; display: block; }
       /* 原生 <select> 的样式规则已删（第二百六十三轮起全走自绘浮层 mountPicker） */
       .search {
         padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
@@ -800,8 +820,10 @@
       /* 空态（没搜到 / 这里还没有条目 / 连不上电脑）：不要"啪"地出现 */
       .empty { animation: lk-row-in var(--t-in) var(--ease-in) both; }
 
-      /* 输入框聚焦：边框颜色 120ms 过渡（原来是一瞬间变绿） */
+      /* 输入框聚焦：边框颜色 120ms 过渡（原来是一瞬间变绿）；默认那圈 outline 拿掉，
+         否则暗底上会看到一圈白边（比 accent 边框还粗，像多了一层） */
       .searchbox, .search input, .cfgin, .login input, .say input {
+        outline: none;
         transition: border-color var(--t-state) ease-out, background-color var(--t-state) ease-out;
       }
       .searchbox:focus, .search input:focus, .cfgin:focus, .login input:focus { border-color: var(--accent); }

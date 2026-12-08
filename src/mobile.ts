@@ -462,7 +462,12 @@ function renderShell(): void {
   app.innerHTML = `
     <div class="bar">
       <h1>灵框</h1>
-      <input id="q" class="searchbox codex-only" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
+      <span class="searchwrap codex-only">
+        <input id="q" class="searchbox" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
+        <button class="searchclear" id="qclear" aria-label="清空搜索" tabindex="-1">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18"/></svg>
+        </button>
+      </span>
       <button class="plain codex-only" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
       <div class="bar-picker other-only" id="w"></div>
       <div class="bar-picker map-only" id="lw"></div>
@@ -536,10 +541,34 @@ function renderShell(): void {
   (document.getElementById('say') as HTMLInputElement).addEventListener('keydown', (e) => {
     if ((e as KeyboardEvent).key === 'Enter') send();
   });
+  /* 搜索框里的清空按钮（第三百零五轮）：有字才露出来 */
+  const qIn = document.getElementById('q') as HTMLInputElement | null;
+  const qClr = document.getElementById('qclear') as HTMLElement | null;
+  if (qIn && qClr) {
+    qIn.addEventListener('input', syncSearchClear);
+    /* 按住按钮时别让输入框失焦 —— 否则键盘先收起来再弹出，会闪一下 */
+    qClr.addEventListener('pointerdown', (e) => e.preventDefault());
+    qClr.addEventListener('click', () => {
+      qIn.value = '';
+      query = '';
+      renderView();            /* 从「搜索」回到「浏览」，走那 140ms 淡入 */
+      syncSearchClear();
+      qIn.focus();             /* 键盘不收，方便接着打 */
+    });
+  }
+  syncSearchClear();
   syncTabs();
   /* 首屏直接对齐到当前页（不要动画）；转屏 / 改窗口宽之后重对齐，否则会停在两页中间 */
   slideTo(tab, true);
   window.addEventListener('resize', () => slideTo(tab, true));
+}
+
+/** 搜索框里有字 ⇒ 露出清空按钮（只切 class，进出场的动画交给 CSS） */
+function syncSearchClear(): void {
+  const q = document.getElementById('q') as HTMLInputElement | null;
+  const c = document.getElementById('qclear');
+  if (!q || !c) return;
+  c.classList.toggle('is-on', !!q.value.trim());
 }
 
 function syncTabs(): void {
@@ -1625,7 +1654,8 @@ function renderCodex(box: HTMLElement): void {
   if (q) {
     q.value = query;
     /* 用 oninput 覆盖式绑定：renderView 会反复进来，addEventListener 会越绑越多 */
-    q.oninput = () => { query = q.value.trim(); renderView(false); };
+    q.oninput = () => { query = q.value.trim(); renderView(false); syncSearchClear(); };
+    syncSearchClear();       /* 程序里改了 query（面包屑 / 清空）也要同步那个 × */
   }
   const vw = document.getElementById('vw') as HTMLElement | null;
   if (vw) vw.onclick = () => { codexView = codexView === 'list' ? 'graph' : 'list'; renderView(); };
