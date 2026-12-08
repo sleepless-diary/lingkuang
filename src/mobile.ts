@@ -615,13 +615,20 @@ function worldsWithEvents(): string[] {
 
 /* 世界下拉改成自绘浮层后（第二百六十三轮），这里不再往 div 里写 <option> ——
    选项由 syncTabs() 里的 mountPicker 负责。留着这个空调用点只为标记位置。 */
-function renderView(): void {
+function renderView(fade = true): void {
   const box = document.getElementById('view');
   if (!box) return;
   if (tab === 'timeline') renderTimeline(box);
   else if (tab === 'map') void renderMap(box);
   else if (tab === 'lab') renderLab(box);
   else renderCodex(box);
+  /* 切页 / 换世界：内容区 140ms 淡入（原来是硬切）。
+     重启动画要先摘类再强制 reflow，否则同一个类加回去不重播。
+     ⚠️ 搜索框每敲一个字都会重画，那种重画**不能**淡入（会一直闪），所以给了 fade=false。 */
+  if (!fade) return;
+  box.classList.remove('is-fade');
+  void box.offsetWidth;
+  box.classList.add('is-fade');
 }
 
 /* ── 世界地图（第一百七十七轮）：区域 / 开放线 / 标记照原数据画一遍 ──
@@ -762,12 +769,37 @@ async function renderMap(box: HTMLElement): Promise<void> {
   const subbar = document.querySelector('.bar') as HTMLElement | null;
   if (!wrap || !img) return;
 
+  /* 换图层：旧图盖在上面淡出、新图在下面直接换 = 交叉淡入 200ms。
+     ⚠️ 只动 opacity —— transform / width 是手势在管的，碰了拖起来会跟手打架。
+     换完不重置视野（原来整页重建会把缩放和平移清零，切一下图层又回到原点，很烦）。 */
+  const crossfadeLayer = (tag: string): void => {
+    const plane = document.getElementById('mapplane');
+    if (!plane || !img) return;
+    plane.querySelectorAll('.mapimg--fade').forEach((n) => n.remove());   /* 连点两次别叠层 */
+    const ghost = document.createElement('img');
+    ghost.className = 'mapimg mapimg--fade';
+    ghost.src = img.src;
+    ghost.alt = '';
+    ghost.setAttribute('draggable', 'false');
+    plane.insertBefore(ghost, img.nextSibling);          /* 盖在真图上面，轮廓仍在上层 */
+    const done = (): void => {
+      ghost.style.opacity = '0';
+      window.setTimeout(() => ghost.remove(), 240);
+    };
+    img.src = mapSrc(tag);
+    if (img.complete) done();
+    else img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', () => ghost.remove(), { once: true });
+  };
+
   /* 图层下拉在顶栏（不在页面里），这里负责填选项 */
   if (sel) {
-    mountPicker(sel as unknown as HTMLElement, MAP_LAYERS.map((l) => ({ value: l.tag, label: l.label })), cur, (v) => {
+    const onLayer = (v: string): void => {
       try { localStorage.setItem('lk-map-layer', v); } catch (e) { /* 无痕 */ }
-      void renderMap(box);
-    });
+      crossfadeLayer(v);
+      mountPicker(sel, MAP_LAYERS.map((l) => ({ value: l.tag, label: l.label })), v, onLayer);
+    };
+    mountPicker(sel, MAP_LAYERS.map((l) => ({ value: l.tag, label: l.label })), cur, onLayer);
   }
 
   /* 相机：世界(图片显示尺寸) → 屏幕。默认就放大到 2 倍（第二百三十一轮）。
@@ -972,11 +1004,11 @@ async function renderMap(box: HTMLElement): Promise<void> {
 function renderLab(box: HTMLElement): void {
   box.innerHTML = `
     <div class="fill">
-      <div class="labrow" data-lab="inspire"><b>灵感触发器</b><span>抽组合，看看能撞出什么</span></div>
-      <div class="labrow" data-lab="cfg"><b>AI 设置</b><span>供应商 / Key / 模型</span></div>
-      <div class="labrow" data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
-      <div class="labrow" data-lab="trash"><b>回收站</b><span>删掉的东西还在这儿（只读）</span></div>
-      <div class="labrow" data-lab="backups"><b>备份</b><span>数据文件的快照（只读）</span></div>
+      <div class="labrow${staggerCls(0)}"${staggerVar(0)} data-lab="inspire"><b>灵感触发器</b><span>抽组合，看看能撞出什么</span></div>
+      <div class="labrow${staggerCls(1)}"${staggerVar(1)} data-lab="cfg"><b>AI 设置</b><span>供应商 / Key / 模型</span></div>
+      <div class="labrow${staggerCls(2)}"${staggerVar(2)} data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
+      <div class="labrow${staggerCls(3)}"${staggerVar(3)} data-lab="trash"><b>回收站</b><span>删掉的东西还在这儿（只读）</span></div>
+      <div class="labrow${staggerCls(4)}"${staggerVar(4)} data-lab="backups"><b>备份</b><span>数据文件的快照（只读）</span></div>
     </div>`;
   box.querySelectorAll<HTMLElement>('.labrow').forEach((row) => {
     row.addEventListener('click', () => {
@@ -1004,7 +1036,11 @@ function openPanel(title: string): HTMLElement {
     <div class="sheet__head"><h2>${escapeHtml(title)}</h2><button class="plain" data-close>返回</button></div>
     <div class="sheet__body" id="panel-body"></div>`;
   document.body.appendChild(el);
-  el.querySelector('[data-close]')!.addEventListener('click', () => el.remove());
+  /* 退场也要过渡（160ms 干脆），不能直接 remove —— 那就是硬切 */
+  el.querySelector('[data-close]')!.addEventListener('click', () => {
+    el.classList.add('is-off');
+    window.setTimeout(() => el.remove(), 160);
+  });
   return el.querySelector('#panel-body') as HTMLElement;
 }
 
@@ -1016,9 +1052,9 @@ async function openList(title: string, path: string, line: (it: any) => [string,
     const data = await res.json();
     const items = (data && data.items) || [];
     if (!items.length) { body.innerHTML = `<div class="empty">空的</div>`; return; }
-    body.innerHTML = items.map((it: any) => {
+    body.innerHTML = items.map((it: any, i: number) => {
       const [a, b] = line(it);
-      return `<div class="row"><span class="row__name">${escapeHtml(a)}</span><span class="row__meta">${escapeHtml(b)}</span></div>`;
+      return `<div class="row${staggerCls(i)}"${staggerVar(i)}><span class="row__name">${escapeHtml(a)}</span><span class="row__meta">${escapeHtml(b)}</span></div>`;
     }).join('');
   } catch (e) {
     body.innerHTML = `<div class="empty">读不出来：${escapeHtml(e instanceof Error ? e.message : String(e))}</div>`;
@@ -1149,7 +1185,9 @@ async function openInspire(): Promise<void> {
     try { localStorage.setItem('lk-inspire-saves', JSON.stringify(list.slice(-200))); } catch (e) { /* 无痕 */ }
   };
 
-  const paint = (): void => {
+  /* `swap=true` ⇒ 整批词都是新的（换一批 / 换配方），让它们依次落位。
+     单换一项走下面的定向更新，不重建 DOM —— 重建会把 120ms 的颜色过渡顶掉。 */
+  const paint = (swap = false): void => {
     body.innerHTML = `
       <div class="insp-tabs">
         ${([['look', '外形'], ['story', '剧情'], ['item', '物品'], ['any', '全随机']] as const)
@@ -1162,7 +1200,7 @@ async function openInspire(): Promise<void> {
               <button class="insp-cat${locks.has(x.cat) ? ' is-locked' : ''}" data-catlock="${i}">
                 ${locks.has(x.cat) ? '🔒 ' : ''}${escapeHtml(x.group)} · ${escapeHtml(x.cat)}
               </button>
-              <div class="insp-item__word">${escapeHtml(x.word)}</div>
+              <div class="insp-item__word${swap ? ' is-in' : ''}"${swap ? ` style="animation-delay:${i * 18}ms"` : ''}>${escapeHtml(x.word)}</div>
             </div>
             <button class="insp-lock" data-one="${i}">换</button>
           </div>`).join('')}
@@ -1180,10 +1218,11 @@ async function openInspire(): Promise<void> {
         recipe = r;
         locks.clear();
         combo = r === 'any' ? rollAny() : roll(r);
-        paint();
+        paint(true);
       });
     });
-    /* 点分类标签 = 锁 / 解锁（锁住的项，别的操作都不会换它） */
+    /* 点分类标签 = 锁 / 解锁（锁住的项，别的操作都不会换它）
+       ⚠️ 只改这一个按钮，不整块重画：重画的话「鼓一下」和 120ms 颜色过渡都会被新元素顶掉 */
     body.querySelectorAll<HTMLElement>('[data-catlock]').forEach((b) => {
       b.addEventListener('click', () => {
         const idx = Number(b.dataset.catlock);
@@ -1191,10 +1230,14 @@ async function openInspire(): Promise<void> {
         if (!it) return;
         if (locks.has(it.cat)) locks.delete(it.cat);
         else locks.set(it.cat, it.word);
-        paint();
+        const on = locks.has(it.cat);
+        b.classList.toggle('is-locked', on);
+        b.innerHTML = `${on ? '🔒 ' : ''}${escapeHtml(it.group)} · ${escapeHtml(it.cat)}`;
+        popKey(b);
       });
     });
-    /* 右边那个「换」只换这一项；这一项锁住了就不换 */
+    /* 右边那个「换」只换这一项；这一项锁住了就不换。
+       旧词往下淡出 120ms → 换字 → 新词从上落位 160ms（docs/MOTION-2026-12-08.md §2） */
     body.querySelectorAll<HTMLElement>('[data-one]').forEach((b) => {
       b.addEventListener('click', () => {
         const idx = Number(b.dataset.one);
@@ -1207,12 +1250,22 @@ async function openInspire(): Promise<void> {
         let w = it.word;
         for (let t = 0; t < 12 && w === it.word; t++) w = words[Math.floor(Math.random() * words.length)];
         combo[idx] = { ...it, word: w };
-        paint();
+        const wordEl = b.closest('.insp-item')?.querySelector<HTMLElement>('.insp-item__word');
+        if (!wordEl) { paint(); return; }
+        wordEl.classList.remove('is-in');
+        wordEl.classList.add('is-out');
+        window.setTimeout(() => {
+          wordEl.textContent = w;
+          wordEl.classList.remove('is-out');
+          void wordEl.offsetWidth;
+          wordEl.classList.add('is-in');
+          window.setTimeout(() => wordEl.classList.remove('is-in'), 420);
+        }, 120);
       });
     });
     document.getElementById('insp-again')?.addEventListener('click', () => {
       combo = recipe === 'any' ? rollAny(combo, locks) : roll(recipe, locks);
-      paint();
+      paint(true);
     });
     document.getElementById('insp-save')?.addEventListener('click', () => { pushSave(); paint(); });
     document.getElementById('insp-open')?.addEventListener('click', () => { openInspireSaves(); });
@@ -1442,7 +1495,10 @@ function renderColor(body: HTMLElement): void {
         if (!colors[i]) return;
         if (locked.has(i)) locked.delete(i); else locked.add(i);
         save();
-        paint();
+        /* 只改这一个按钮：状态色过渡 + 鼓一下（整块重画会被新元素顶掉，什么都看不见） */
+        b.classList.toggle('is-on', locked.has(i));
+        b.textContent = locked.has(i) ? '锁' : '换';
+        popKey(b);
       });
     });
     body.querySelectorAll<HTMLElement>('[data-copy]').forEach((b) => {
@@ -1469,30 +1525,35 @@ function renderColor(body: HTMLElement): void {
 /** 收藏过的组合（点开看，可以再放回当前这把） */
 function openInspireSaves(): void {
   const body = openPanel('收藏的灵感');
-  const list = (() => {
-    try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
-  })() as { at: number; combo: { group: string; cat: string; word: string }[] }[];
-  if (!list.length) {
-    body.innerHTML = `<div class="empty">还没收藏过</div>`;
-    return;
-  }
-  body.innerHTML = list.slice().reverse().map((s, i) => `
-    <div class="insp-save">
-      <div class="insp-save__head">${new Date(s.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</div>
-      <div class="insp-save__body">${s.combo.map((x) => escapeHtml(x.word)).join(' · ')}</div>
-      <button class="plain" data-del="${list.length - 1 - i}">删</button>
-    </div>`).join('');
-  body.querySelectorAll<HTMLElement>('[data-del]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const idx = Number(b.dataset.del);
-      const all = (() => {
-        try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
-      })() as unknown[];
-      all.splice(idx, 1);
-      try { localStorage.setItem('lk-inspire-saves', JSON.stringify(all)); } catch (e) { /* 无痕 */ }
-      openInspireSaves();
+  /* 画一次装进 render()：删一条就地重画 —— 原来删一条又 openPanel 一层，
+     面板越叠越多（关掉最上面那层才露出下面那层，还会一起进场）。 */
+  const render = (): void => {
+    const list = (() => {
+      try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
+    })() as { at: number; combo: { group: string; cat: string; word: string }[] }[];
+    if (!list.length) {
+      body.innerHTML = `<div class="empty">还没收藏过</div>`;
+      return;
+    }
+    body.innerHTML = list.slice().reverse().map((s, i) => `
+      <div class="insp-save${staggerCls(i)}"${staggerVar(i)}>
+        <div class="insp-save__head">${new Date(s.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</div>
+        <div class="insp-save__body">${s.combo.map((x) => escapeHtml(x.word)).join(' · ')}</div>
+        <button class="plain" data-del="${list.length - 1 - i}">删</button>
+      </div>`).join('');
+    body.querySelectorAll<HTMLElement>('[data-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const idx = Number(b.dataset.del);
+        const all = (() => {
+          try { return JSON.parse(localStorage.getItem('lk-inspire-saves') || '[]'); } catch (e) { return []; }
+        })() as unknown[];
+        all.splice(idx, 1);
+        try { localStorage.setItem('lk-inspire-saves', JSON.stringify(all)); } catch (e) { /* 无痕 */ }
+        render();
+      });
     });
-  });
+  };
+  render();
 }
 
 /* ── 设定库 ── */
@@ -1505,7 +1566,7 @@ function renderCodex(box: HTMLElement): void {
   if (q) {
     q.value = query;
     /* 用 oninput 覆盖式绑定：renderView 会反复进来，addEventListener 会越绑越多 */
-    q.oninput = () => { query = q.value.trim(); renderView(); };
+    q.oninput = () => { query = q.value.trim(); renderView(false); };
   }
   const vw = document.getElementById('vw') as HTMLElement | null;
   if (vw) vw.onclick = () => { codexView = codexView === 'list' ? 'graph' : 'list'; renderView(); };
@@ -1572,7 +1633,7 @@ function listHtml(): string {
         ? '<div class="empty">连不上电脑，读不到设定<br />—— AI 还能问答，只是不能浏览和改库。<br />要离线看库：登录页的「选择 vault 文件夹」。</div>'
         : '<div class="empty">还没导入任何世界</div>';
     }
-    return names.map((n) => folderRow(n, n, `${countWorld(n)} 条`)).join('');
+    return names.map((n, i) => folderRow(n, n, `${countWorld(n)} 条`, '', i)).join('');
   }
 
   const list = filtered();
@@ -1584,7 +1645,7 @@ function listHtml(): string {
   /* 第一百八十七轮：列表最上面固定一个「…」返回上一级（只在非根层出现，搜索时不出现）。
      它是文件夹图标但名字就是三个点，位置固定不参与排序 —— 一眼就是「往上走」。 */
   const upRow = (!q && folder)
-    ? folderRow('...', folder.split('/').slice(0, -1).join('/'), '', 'up')
+    ? folderRow('...', folder.split('/').slice(0, -1).join('/'), '', 'up', 0)
     : '';
 
   /* 文件夹和文件混在一起，按名字统一排（就像打开一个文件夹看到的样子） */
@@ -1604,9 +1665,10 @@ function listHtml(): string {
     return an.localeCompare(bn, 'zh');
   });
 
-  return upRow + items.map((it) => (it.dir
-    ? folderRow(it.name, it.path, it.meta)
-    : q ? hitRow(it.e) : `<div class="row" data-id="${escapeHtml(it.e.id)}">
+  const base = upRow ? 1 : 0;
+  return upRow + items.map((it, i) => (it.dir
+    ? folderRow(it.name, it.path, it.meta, '', base + i)
+    : q ? hitRow(it.e) : `<div class="row${staggerCls(base + i)}"${staggerVar(base + i)} data-id="${escapeHtml(it.e.id)}">
       ${ICO_FILE}
       <span class="row__name">${escapeHtml(it.e.name)}</span>
       <span class="row__meta">${escapeHtml(entryMeta(it.e))}</span>
@@ -1621,9 +1683,22 @@ const ICO_FOLDER = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><pat
 
 const ICO_FILE = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.8" y="2.8" width="12.4" height="18.4" rx="1.7" fill="currentColor"/><g stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"><line x1="8.9" y1="7.8" x2="12.9" y2="7.8"/><line x1="8.9" y1="11.1" x2="15.1" y2="11.1"/><line x1="8.9" y1="14.4" x2="14.5" y2="14.4"/><line x1="8.9" y1="17.7" x2="12.4" y2="17.7"/></g></svg>`;
 
-function folderRow(name: string, path: string, meta: string, kind = ''): string {
+/** 列表行的入场：只给**前 12 行**加（再多一起动会拖慢，见 docs/MOTION-2026-12-08.md §3）。
+ *  `--i` 是错开序号，没有这个类 = 不播动画。 */
+function staggerCls(i: number): string { return i < 12 ? ' is-stagger' : ''; }
+function staggerVar(i: number): string { return i < 12 ? ` style="--i:${i}"` : ''; }
+
+/** 按一下鼓一下（160ms，见 docs/MOTION-2026-12-08.md §5）—— 锁 / 收藏这类切换按钮的触感反馈 */
+function popKey(el: HTMLElement): void {
+  el.classList.remove('is-pop');
+  void el.offsetWidth;                    /* 强制 reflow，同一个类加回去才会重播 */
+  el.classList.add('is-pop');
+  window.setTimeout(() => el.classList.remove('is-pop'), 220);
+}
+
+function folderRow(name: string, path: string, meta: string, kind = '', idx = 0): string {
   return `
-    <div class="folder${kind ? ' folder--' + kind : ''}" data-folder="${escapeHtml(path)}">
+    <div class="folder${kind ? ' folder--' + kind : ''}${staggerCls(idx)}"${staggerVar(idx)} data-folder="${escapeHtml(path)}">
       ${ICO_FOLDER}
       <span class="folder__name">${escapeHtml(name)}</span>
       ${meta ? `<span class="folder__meta">${escapeHtml(meta)}</span>` : ''}
@@ -1633,15 +1708,15 @@ function folderRow(name: string, path: string, meta: string, kind = ''): string 
 
 function bindRows(root: HTMLElement): void {
   const list = filtered();
-  const open = (id: string | undefined) => {
+  const open = (id: string | undefined, el?: Element) => {
     const e = list.find((x) => x.id === id);
-    if (e) openDoc(e, query.trim() || undefined);
+    if (e) openDoc(e, query.trim() || undefined, el);
   };
   root.querySelectorAll<HTMLElement>('.row').forEach((row) => {
-    row.addEventListener('click', () => open(row.dataset.id));
+    row.addEventListener('click', () => open(row.dataset.id, row));
   });
   root.querySelectorAll<HTMLElement>('.hit').forEach((hit) => {
-    hit.addEventListener('click', () => open(hit.dataset.id));
+    hit.addEventListener('click', () => open(hit.dataset.id, hit));
   });
   root.querySelectorAll<HTMLElement>('.folder').forEach((f) => {
     f.addEventListener('click', () => {
@@ -1930,7 +2005,11 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
     if (!best) { gsel = ''; draw(); return; }          /* 点空白 = 取消选中 */
     if (gsel !== best.id) { gsel = best.id; draw(); return; }   /* 第一下：只高亮它这一片 */
     const e = worldEntries().find((x2) => x2.id === best!.id);
-    if (e) openDoc(e);                                  /* 第二下：进去 */
+    if (e) {
+      /* 第二下：进去。锚点用点在画布上的位置（换算成视口坐标），文档从这里长出来 */
+      const cr = cv.getBoundingClientRect();
+      openDoc(e, undefined, { x: p.x + cr.left, y: p.y + cr.top });
+    }
   };
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', up);
@@ -1966,6 +2045,7 @@ function renderTimeline(box: HTMLElement): void {
     groups.set(y, arr);
   }
   const years = [...groups.keys()];
+  let cardIdx = 0;                       /* 跨年份的连续序号：错开只给前 12 张卡 */
   box.innerHTML = `
     <div class="tl">
       <div class="tl__rail">${years.map((y) => `<button class="tl__tick" data-y="${y}">${fmtYear(y)}</button>`).join('')}</div>
@@ -1974,7 +2054,7 @@ function renderTimeline(box: HTMLElement): void {
           <section class="tl__grp" data-y="${y}">
             <h3 class="tl__year">${fmtYear(y)}</h3>
             ${(groups.get(y) || []).map((n) => `
-              <article class="tl__card" data-id="${escapeHtml(n.id)}">
+              <article class="tl__card${staggerCls(cardIdx)}"${staggerVar(cardIdx++)} data-id="${escapeHtml(n.id)}">
                 <div class="tl__title">${escapeHtml(n.name)}</div>
                 <div class="tl__meta">${escapeHtml([n.timeline, n.type].filter(Boolean).join(' · '))}</div>
               </article>`).join('')}
@@ -1984,7 +2064,7 @@ function renderTimeline(box: HTMLElement): void {
   box.querySelectorAll<HTMLElement>('.tl__card').forEach((card) => {
     card.addEventListener('click', () => {
       const e = nodes.find((x) => x.id === card.dataset.id);
-      if (e) openDoc(e);
+      if (e) openDoc(e, undefined, card);
     });
   });
   box.querySelectorAll<HTMLElement>('.tl__tick').forEach((t) => {
@@ -2040,7 +2120,80 @@ function findByName(name: string): Entry | null {
   return null;
 }
 
-function showDoc(e: Entry): void {
+/* ── 文档页的进场 / 换条目（动效见 docs/MOTION-2026-12-08.md §4）── */
+
+type DocAnchor = { left: number; top: number; width: number; height: number } | null;
+
+/** 锚点：点的那一行（拿它的 rect）；画布上点选的节点只有一个坐标，就给它一撮 52×52 */
+function anchorRect(a?: Element | { x: number; y: number } | null): DocAnchor {
+  if (!a) return null;
+  if (!('getBoundingClientRect' in a)) {
+    const p = a as { x: number; y: number };
+    return { left: p.x - 26, top: p.y - 26, width: 52, height: 52 };
+  }
+  const r = (a as Element).getBoundingClientRect();
+  return { left: r.left, top: r.top, width: r.width, height: r.height };
+}
+
+/** 从点的那一行"放大到全屏"：先把整页压成那一行的大小，下一帧归位。
+ *  标题/正文直接藏起来（inline opacity 0，别用 CSS 类 —— 类会让它先在 1 上闪一帧再淡出），
+ *  等放大走完 120ms 再淡进来。 */
+function expandSheetFrom(rect: DocAnchor): void {
+  const sheet = document.getElementById('sheet') as HTMLElement | null;
+  if (!sheet || !rect || rect.width < 4 || rect.height < 4) return;   /* 没锚点 ⇒ 交给 CSS 默认进场 */
+  const W = Math.max(1, window.innerWidth);
+  const H = Math.max(1, window.innerHeight);
+  const sx = Math.max(0.04, rect.width / W);
+  const sy = Math.max(0.04, rect.height / H);
+  const parts = [
+    sheet.querySelector('.sheet__head') as HTMLElement | null,
+    sheet.querySelector('.sheet__body') as HTMLElement | null,
+  ].filter(Boolean) as HTMLElement[];
+  for (const n of parts) { n.style.transition = 'none'; n.style.opacity = '0'; }
+
+  sheet.style.opacity = '0.4';            /* 半透明地长出来：下面的列表透过去，不然中途会黑一屏 */
+  sheet.style.transition = 'none';
+  sheet.style.transformOrigin = '0 0';
+  sheet.style.transform = `translate(${rect.left}px, ${rect.top}px) scale(${sx}, ${sy})`;
+  /* 两帧：第一帧让浏览器先认下"压成一行"这个状态，第二帧再改成归位，否则会跳一帧 */
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      sheet.style.transition = 'transform var(--t-in) var(--ease-in), opacity var(--t-in) var(--ease-in)';
+      sheet.style.transform = 'none';
+      sheet.style.opacity = '1';
+      window.setTimeout(() => {
+        for (const n of parts) {
+          n.style.transition = 'opacity var(--t-in) var(--ease-in)';
+          n.style.opacity = '1';
+        }
+      }, 80);
+      window.setTimeout(() => {
+        sheet.style.transition = '';
+        sheet.style.transform = '';
+        sheet.style.transformOrigin = '';
+        sheet.style.opacity = '';
+        for (const n of parts) { n.style.transition = ''; n.style.opacity = ''; }
+      }, 400);
+    });
+  });
+}
+
+/** 文档已经开着、只是换了条目（点双链 / 返回）：正文淡一下，别硬切。 */
+function crossFadeDoc(): void {
+  const db = document.getElementById('db') as HTMLElement | null;
+  if (!db) return;
+  db.style.transition = 'none';
+  db.style.opacity = '0';
+  requestAnimationFrame(() => {
+    db.style.transition = 'opacity var(--t-in) var(--ease-in)';
+    db.style.opacity = '1';
+    window.setTimeout(() => { db.style.transition = ''; db.style.opacity = ''; }, 260);
+  });
+}
+
+function showDoc(e: Entry, anchor?: Element | { x: number; y: number } | null): void {
+  const sheet = document.getElementById('sheet') as HTMLElement;
+  const wasOpen = sheet.classList.contains('is-on');
   curDoc = e;
   (document.getElementById('dt') as HTMLElement).textContent = e.name;
   (document.getElementById('dm') as HTMLElement).textContent = entryMeta(e);
@@ -2081,13 +2234,20 @@ function showDoc(e: Entry): void {
       });
     });
   }
-  (document.getElementById('sheet') as HTMLElement).classList.add('is-on');
+  /* 进场：从列表行点进来 ⇒ 从那一行长到全屏；已经开着 ⇒ 正文淡一下 */
+  if (!wasOpen) {
+    sheet.classList.add('is-on');
+    expandSheetFrom(anchorRect(anchor));
+  } else {
+    crossFadeDoc();
+  }
 }
 
-/** 从列表点进来：栈清空。`hit` = 从搜索结果进来的话，把命中的词卷到眼前 */
-function openDoc(e: Entry, hit?: string): void {
+/** 从列表点进来：栈清空。`hit` = 从搜索结果进来的话，把命中的词卷到眼前；
+ *  `anchor` = 点的那一行（文档从这个位置放大到全屏）。 */
+function openDoc(e: Entry, hit?: string, anchor?: Element | { x: number; y: number } | null): void {
   docStack = [];
-  showDoc(e);
+  showDoc(e, anchor);
   if (hit) {
     const db = document.getElementById('db');
     if (db) setTimeout(() => highlightIn(db, hit), 60);   /* 等排版落定再量位置 */
@@ -2103,7 +2263,13 @@ function docUp(): void {
     return;
   }
   curDoc = null;
-  (document.getElementById('sheet') as HTMLElement).classList.remove('is-on');
+  const sheet = document.getElementById('sheet') as HTMLElement;
+  /* 万一是刚展开就关（内联 transform/opacity 还在），先清掉，否则退场过渡会被内联样式压住 */
+  sheet.style.transition = '';
+  sheet.style.transform = '';
+  sheet.style.transformOrigin = '';
+  sheet.style.opacity = '';
+  sheet.classList.remove('is-on');
 }
 
 /* ── AI 抽屉开关（第一百九十五／二百零五轮）── */
@@ -2230,11 +2396,12 @@ async function load(force = false): Promise<void> {
 /* ── 对话（SSE）── */
 let busy = false;
 
-function pushMsg(cls: string, text: string): HTMLElement | null {
+/** 往气泡区放一条。`fresh=false` 用于「整段历史重画」——重画是还原现场，不该再播一次进场。 */
+function pushMsg(cls: string, text: string, fresh = true): HTMLElement | null {
   const box = document.getElementById('msgs');
   if (!box) return null;
   const el = document.createElement('div');
-  el.className = 'msg ' + cls;
+  el.className = 'msg ' + cls + (fresh ? ' is-fresh' : '');
   el.textContent = text;
   box.appendChild(el);
   box.scrollTop = box.scrollHeight;
@@ -2948,18 +3115,19 @@ function renderMsgs(): void {
     return !(prev.role === m.role && prev.content === m.content);
   });
   for (const m of arr) {
-    if (m.role === 'user') { pushMsg('is-user', m.content); continue; }
+    if (m.role === 'user') { pushMsg('is-user', m.content, false); continue; }
     if (m.role === 'tools') {
       /* 工具调用那行小字（切屏回来也要在） */
       const note = document.createElement('div');
       note.className = 'toolnote toolnote--plain';
       note.textContent = m.content;
+      note.style.animation = 'none';      /* 重画历史不播进场（同一批一起闪很吵） */
       box.appendChild(note);
       continue;
     }
     const clean = stripToolNoise(m.content);
     if (!clean.trim()) continue;
-    const el = pushMsg('is-ai', '');
+    const el = pushMsg('is-ai', '', false);
     if (el) {
       el.classList.add('doc');
       /* 思考折叠条也要还原（切屏回来才跟刚说完时一样） */

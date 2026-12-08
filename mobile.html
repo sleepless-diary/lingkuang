@@ -24,6 +24,13 @@
         --danger: #833f24;
         --radius: 10px;
         --safe-b: env(safe-area-inset-bottom, 0px);
+        /* ── 动效（docs/MOTION-2026-12-08.md）：曲线与时长只走这四个变量 ──
+           进场略过冲、退场干脆、颜色/状态最快。别在别处另写曲线。 */
+        --ease-in: cubic-bezier(.22, 1.18, .36, 1);
+        --ease-out: cubic-bezier(.4, 0, 1, 1);
+        --t-in: 220ms;
+        --t-out: 160ms;
+        --t-state: 120ms;
       }
       :root[data-theme="night"] {
         --bg: #121214; --surface: #1e1e21; --surface-2: #26262b;
@@ -140,11 +147,26 @@
       .folder--up .ico { opacity: .6; }
       .folder--up .folder__go { transform: rotate(180deg); }
 
+      /* 正文 / 设置整页。原来用 display:none 切换——display 没法过渡，一定是硬切。
+         现在常驻 flex，靠 visibility + opacity + 一点点位移进场（零硬切）。 */
       .sheet {
-        position: fixed; inset: 0; z-index: 20; display: none;
+        position: fixed; inset: 0; z-index: 20;
+        display: flex; flex-direction: column;
         background: var(--bg);
+        opacity: 0; visibility: hidden; pointer-events: none;
+        transform: translateY(8px);
+        transition:
+          opacity var(--t-out) var(--ease-out),
+          transform var(--t-out) var(--ease-out),
+          visibility var(--t-out);
       }
-      .sheet.is-on { display: flex; flex-direction: column; }
+      .sheet.is-on {
+        opacity: 1; visibility: visible; pointer-events: auto; transform: none;
+        transition:
+          opacity var(--t-in) var(--ease-in),
+          transform var(--t-in) var(--ease-in),
+          visibility var(--t-in);
+      }
       /* 引用选择器要盖在 AI 抽屉（z-index 40）上面 */
       #pick { z-index: 60; }
       /* 设置面板同层 */
@@ -211,6 +233,9 @@
       button.plain {
         background: transparent; border: 1px solid var(--border); color: var(--fg);
         border-radius: 999px; padding: 7px 13px; font: inherit;
+        /* 状态色（选中 / 锁 / 边框）不再硬切 */
+        transition: background-color var(--t-state) ease-out, color var(--t-state) ease-out,
+                    border-color var(--t-state) ease-out, opacity var(--t-state) ease-out;
       }
       button.plain:active { background: var(--surface-2); }
 
@@ -234,11 +259,15 @@
         border-left: 1px solid var(--border);
         box-shadow: -12px 0 30px rgba(0,0,0,.22);
         transform: translateX(100%); visibility: hidden;
-        transition: transform .22s ease, visibility .22s;
+        /* 进场略过冲、退场干脆（docs/MOTION-2026-12-08.md §4） */
+        transition: transform var(--t-out) var(--ease-out), visibility var(--t-out);
         /* 会话抽屉滑入/滑出时不许露到右栏外面去（第二百零四轮） */
         overflow: hidden;
       }
-      .chat.is-on { transform: translateX(0); visibility: visible; }
+      .chat.is-on {
+        transform: translateX(0); visibility: visible;
+        transition: transform var(--t-in) var(--ease-in), visibility var(--t-in);
+      }
       /* 拖动把手：贴在右栏左边缘，按住往左拉 = 全屏，往右推 = 收回 */
       .chat__grip {
         position: absolute; left: 0; top: 0; bottom: 0; width: 18px; z-index: 6;
@@ -260,23 +289,28 @@
         background: var(--bg); border-right: 1px solid var(--border);
         box-shadow: 8px 0 24px rgba(0,0,0,.2);
         transform: translateX(-101%); visibility: hidden;
-        transition: transform .2s ease, visibility .2s;
+        transition: transform var(--t-out) var(--ease-out), visibility var(--t-out);
       }
-      .sdrawer.is-on { transform: translateX(0); visibility: visible; }
+      .sdrawer.is-on {
+        transform: translateX(0); visibility: visible;
+        transition: transform var(--t-in) var(--ease-in), visibility var(--t-in);
+      }
       /* AI 抽屉打开时，左边的主界面压暗当遮罩（点它收起抽屉） —— 第二百零五轮 */
       .cmask {
         position: fixed; inset: 0; z-index: 39;
         background: rgba(0,0,0,.45);
-        opacity: 0; visibility: hidden; transition: opacity .22s ease, visibility .22s;
+        opacity: 0; visibility: hidden;
+        transition: opacity var(--t-out) var(--ease-out), visibility var(--t-out);
       }
-      .cmask.is-on { opacity: 1; visibility: visible; }
+      .cmask.is-on { opacity: 1; visibility: visible; transition: opacity var(--t-in) var(--ease-in), visibility var(--t-in); }
       /* 会话抽屉打开时，下面那层 AI 右栏压暗当遮罩（点遮罩就关） */
       .smask {
         position: absolute; inset: 0; z-index: 4;
         background: rgba(0,0,0,.5);
-        opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s;
+        opacity: 0; visibility: hidden;
+        transition: opacity var(--t-out) var(--ease-out), visibility var(--t-out);
       }
-      .smask.is-on { opacity: 1; visibility: visible; }
+      .smask.is-on { opacity: 1; visibility: visible; transition: opacity var(--t-in) var(--ease-in), visibility var(--t-in); }
       .sdrawer__head {
         display: flex; align-items: center; gap: 8px; padding: 12px 12px;
         border-bottom: 1px solid var(--border); background: var(--surface);
@@ -288,6 +322,7 @@
       .srow {
         display: flex; align-items: center; gap: 8px;
         padding: 12px 12px; border-bottom: 1px solid var(--border);
+        transition: background-color var(--t-state) ease-out;
       }
       .srow:active { background: var(--surface-2); }
       .srow__main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
@@ -377,7 +412,7 @@
         border: none; background: transparent; color: var(--muted);
         font: inherit; font-size: 13px; line-height: 1;
         padding: 9px 11px; border-radius: 999px; cursor: pointer; white-space: nowrap;
-        transition: background .16s ease, color .16s ease;
+        transition: background-color var(--t-state) ease-out, color var(--t-state) ease-out;
       }
       .tabs button.is-on { background: var(--accent); color: var(--accent-on); font-weight: 600; }
       /* 球浮在胶囊上面，别压住它 */
@@ -414,6 +449,8 @@
         flex: 0 0 auto; width: 40px; height: 34px; border-radius: 999px;
         border: 1px solid var(--border); background: transparent; color: var(--muted);
         font: inherit; font-size: 13px;
+        transition: background-color var(--t-state) ease-out, color var(--t-state) ease-out,
+                    border-color var(--t-state) ease-out;
       }
       .insp-lock.is-on { background: var(--accent); color: var(--accent-on); border-color: var(--accent); font-weight: 600; }
       .insp-actions { display: flex; gap: 8px; padding: 4px 12px 90px; }
@@ -577,6 +614,8 @@
         width: 100%; margin-top: 4px; border-radius: 999px;
         border: 1px solid var(--border); background: transparent; color: var(--muted);
         font: inherit; font-size: 11.5px; padding: 4px 0;
+        transition: background-color var(--t-state) ease-out, color var(--t-state) ease-out,
+                    border-color var(--t-state) ease-out;
       }
       .swatch__lock.is-on { background: var(--accent); color: var(--accent-on); border-color: var(--accent); font-weight: 600; }
       .col-actions { display: flex; gap: 8px; }
@@ -614,6 +653,7 @@
         display: block; width: 100%; text-align: left; border: none; background: transparent;
         color: var(--fg); font: inherit; font-size: 13.5px; padding: 10px 14px;
         border-bottom: 1px solid var(--border);
+        transition: background-color var(--t-state) ease-out, color var(--t-state) ease-out;
       }
       .col-list__item:last-child { border-bottom: none; }
       .col-list__item.is-on { color: var(--accent); font-weight: 600; }
@@ -627,6 +667,7 @@
         display: block; width: 100%; border: none; background: transparent;
         color: var(--muted); font: inherit; font-size: 11.5px;
         padding: 2px 4px; margin-left: -4px; border-radius: 6px; text-align: left;
+        transition: color var(--t-state) ease-out, background-color var(--t-state) ease-out;
       }
       .insp-cat.is-locked { color: var(--accent); font-weight: 600; }
       .insp-item__word { font-size: 15px; margin-top: 2px; }
@@ -666,6 +707,87 @@
 
       /* 调用工具时的状态文字 */
       .tool-calling { color: var(--muted); font-size: 13px; opacity: .75; }
+
+      /* ══════════════════════════════════════════════════════════════════
+         动效（2026-12-08）—— 落地见 docs/MOTION-2026-12-08.md
+         三条原则：① 零硬切 ② 弹性只给"进场"，退场干脆 ③ 幅度小（过冲 2~4%）
+         曲线/时长只用 :root 里的 --ease-in / --ease-out / --t-*，别另写。
+         ⚠️ 手势层（.mapplane / 抽屉拖动）不加过渡，跟手会打架。
+         ══════════════════════════════════════════════════════════════════ */
+
+      /* ① 聊天气泡：唯一给 320ms + 更明显回弹的东西（用户点名） */
+      @keyframes lk-msg-in {
+        from { opacity: 0; transform: translateY(10px) scale(.94); }
+        to   { opacity: 1; transform: none; }
+      }
+      .msg.is-fresh { animation: lk-msg-in 320ms cubic-bezier(.34, 1.56, .64, 1) both; }
+
+      /* ② 列表行：前 12 行依次淡入（`is-stagger` + `--i` 都由渲染时写；
+         后面那些不加类 = 不播动画，几十行一起动会拖慢） */
+      @keyframes lk-row-in {
+        from { opacity: 0; transform: translateY(6px); }
+        to   { opacity: 1; transform: none; }
+      }
+      .is-stagger {
+        animation: lk-row-in var(--t-in) var(--ease-in) both;
+        animation-delay: calc(var(--i, 0) * 18ms);
+      }
+
+      /* ③ 换词（灵感触发器）：旧词往下淡出 120ms，新词从上落位 160ms */
+      @keyframes lk-word-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px); } }
+      @keyframes lk-word-in  { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+      .insp-item__word.is-out { animation: lk-word-out var(--t-state) ease-in both; }
+      .insp-item__word.is-in  { animation: lk-word-in var(--t-in) var(--ease-in) both; }
+
+      /* ④ 锁 / 收藏这类按钮：按一下鼓一下（160ms，只给进场） */
+      @keyframes lk-pop {
+        0% { transform: scale(1); } 45% { transform: scale(1.2); } 100% { transform: scale(1); }
+      }
+      .is-pop { animation: lk-pop var(--t-out) var(--ease-in); }
+
+      /* ⑤ 整页面板（实验室里的灵感 / 结构体 / 回收站…）：淡入 + 一点点升起。
+         ⚠️ 进场动画不要 `both` —— 它会把最终帧钉死，退场的 opacity 过渡就失效了（变硬切）。 */
+      @keyframes lk-panel-in {
+        from { opacity: 0; transform: translateY(10px) scale(.99); }
+        to   { opacity: 1; transform: none; }
+      }
+      .panel {
+        animation: lk-panel-in var(--t-in) var(--ease-in);
+        transition: opacity var(--t-out) var(--ease-out), transform var(--t-out) var(--ease-out);
+      }
+      .panel.is-off { opacity: 0; transform: translateY(8px); }
+
+      /* ⑥ 浮层（下拉 / 会话菜单）：从上边缘弹出来 */
+      @keyframes lk-pop-in {
+        from { opacity: 0; transform: translateY(-4px) scale(.97); }
+        to   { opacity: 1; transform: none; }
+      }
+      .col-list, .smenu { animation: lk-pop-in var(--t-out) var(--ease-in) both; transform-origin: top center; }
+
+      /* ⑦ 底部 tab 切页：内容区 140ms 淡入（原来直接换，硬切） */
+      @keyframes lk-view-in { from { opacity: 0; } to { opacity: 1; } }
+      #view.is-fade { animation: lk-view-in 140ms ease-out both; }
+
+      /* ⑧ 地图换图层：旧图盖在上面淡出（200ms），新图在下面直接换 —— 交叉淡入。
+           只做透明度，不碰 transform / width（那两个是手势在管的）。 */
+      .mapimg--fade {
+        position: absolute; left: 0; top: 0; width: 100%; height: auto;
+        opacity: 1; pointer-events: none;
+        transition: opacity 200ms var(--ease-out);
+      }
+
+      /* 工具调用那行小字：跟着气泡一起出来（切屏重画时由 JS 关掉） */
+      .toolnote { animation: lk-row-in var(--t-in) var(--ease-in) both; }
+      /* 「改了 N 处」卡：从下面轻轻落位 */
+      .msg.is-card { animation: lk-row-in var(--t-in) var(--ease-in) both; }
+
+      /* 用户明确要求过：减少动效的系统设置要尊重 */
+      @media (prefers-reduced-motion: reduce) {
+        .msg.is-fresh, .is-stagger, .panel,
+        .col-list, .smenu, #view.is-fade, .toolnote,
+        .insp-item__word.is-out, .insp-item__word.is-in, .is-pop { animation: none !important; }
+        .sheet, .chat, .sdrawer, .cmask, .smask, .mapimg--fade { transition-duration: 1ms !important; }
+      }
 </style>
   </head>
   <body>
