@@ -1,0 +1,7 @@
+{
+  "appId": "com.lingkuang.app",
+  "appName": "灵框",
+  "webDir": "cap-web",
+  "android": { "allowMixedContent": true },
+  "server": { "androidScheme": "http" }
+}

@@ -27,3 +27,12 @@ Thumbs.db
 
 # 自动化验收产物（CDP 夹具 / 截图 / 隔离实例的 Electron 缓存，单轮能到 1GB；只在本机留档）
 .review/
+
+# 安卓打包（第三百三十轮）
+cap-web/
+.tools/
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/

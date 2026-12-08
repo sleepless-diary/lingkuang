@@ -4496,3 +4496,25 @@ qwen3-vl-72b + 手动「不能读图」→ 只发文字 + 提示；deepseek-chat
   IndexedDB 里各有 1 个世界 / 1 个标记，地图上照常显示「迁移点」。
 
 实测：写一个新标记 → IndexedDB 里 markers 从 1 变 2；刷新后地图上「迁移点 / IDB点」都在。无报错。
+
+## 2026-12-08 · 手机打包成 APK（第三百三十轮）
+
+Capacitor 6 + 仓库内自带的 JDK 17 / Android SDK（`.tools/`，不进仓库）。细节见 `docs/BUILD-APK.md`。
+
+- **页面是本地打包的**：`cap-web/` = `app-dist/` 的副本，但把 `mobile.html` 改名成 `index.html`
+  （Capacitor 只认 index.html）。`tools/make-cap-web.cjs` 负责，`npm run apk` 一条命令跑完
+  `vite build → make-cap-web → cap sync → gradlew assembleDebug`。
+- **连电脑**：APK 里没有同源 `/api/*`，所以 `mobile.ts` 加了 `apiBase()`（`localStorage['lk-api-base']`），
+  `api()` 会拼前缀；设置页（只在这种"本地壳"里显示）多两项：**电脑地址 + 配对码**，
+  地址里带 `?t=` 会自动拆出 token。留空 = 纯离线用手机自己那份。
+- **明文 http**：`AndroidManifest.xml` 加 `android:usesCleartextTraffic="true"`
+  （不加的话 Android 9+ 直接拦 `http://192.168.x.x:8789`）；`capacitor.config.json` 里也开了
+  `android.allowMixedContent` + `server.androidScheme: http`。
+- **产物**：`android/app/build/outputs/apk/debug/app-debug.apk`（19.5 MB，debug 签名），
+  `aapt2 dump badging` 验过：`com.lingkuang.app` / label 灵框 / `INTERNET` 权限 / targetSdk 34；
+  `xmltree` 里 `usesCleartextTraffic=true`。
+
+⚠️ 两个环境坑记在 `docs/BUILD-APK.md`：`sdkmanager.bat` 过 cmd 时 `;` 会当分隔符（要写进 .bat 跑）；
+`capacitor.config.ts` 在 Node 24 下加载会崩（改用 `.json`）。
+
+还没做：应用图标（现在是 Capacitor 默认蓝图标）、安卓返回键接管、release 签名、真机验证。

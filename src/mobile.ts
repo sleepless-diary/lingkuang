@@ -85,9 +85,26 @@ function token(): string {
   return fromUrl || (() => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } })();
 }
 
+/* 打包成 APK 之后页面跑在 `http://localhost`（Capacitor 本地壳），同源下**没有** /api/* ——
+   所以要能配一个"电脑的地址"（例如 `http://192.168.1.5:8789`）。浏览器里跑就留空（同源）。
+   地址和 token 一起存：`lk-api-base` / `lk-token`（token 沿用原来的键）。 */
+const API_BASE_KEY = 'lk-api-base';
+
+function apiBase(): string {
+  try { return (localStorage.getItem(API_BASE_KEY) || '').replace(/\/+$/, ''); } catch (e) { return ''; }
+}
+
+function isLocalShell(): boolean {
+  /* Capacitor 的 WebView：origin 是 http://localhost 或 capacitor://localhost，且没有 :8789 这种端口语义 */
+  const h = location.hostname;
+  return (h === 'localhost' || h === '127.0.0.1') && !/^\d+$/.test(location.port) && location.port !== '8789';
+}
+
 function api(path: string, init: RequestInit = {}): Promise<Response> {
   const t = token();
-  return fetch(path, { ...init, headers: { ...(init.headers || {}), 'x-lk-token': t } });
+  const base = apiBase();
+  const url = base && path.startsWith('/') ? base + path : path;
+  return fetch(url, { ...init, headers: { ...(init.headers || {}), 'x-lk-token': t } });
 }
 
 /* ── AI 设置（第一百九十六轮）──
@@ -130,6 +147,12 @@ function openCfg(): void {
   pk.innerHTML = `
     <div class="sheet__head"><h2>AI 设置</h2><button class="plain" id="cfclose">关闭</button></div>
     <div class="sheet__body">
+      ${isLocalShell() || apiBase() ? `<div class="cfgrow">
+        <label class="cfglab">电脑地址</label>
+        <input id="cfbaseurl" class="cfgin" value="${escapeHtml(apiBase())}" placeholder="http://192.168.1.5:8789" autocapitalize="off" />
+        <input id="cftoken" class="cfgin" value="${escapeHtml(token())}" placeholder="配对码（也可以把整条地址带 ?t= 粘到上面）" autocapitalize="off" />
+        <p class="cfghint" style="margin:0">打包版（APK）里连电脑用；浏览器里跑留空就是同源。</p>
+      </div>` : ''}
       <div class="cfgrow">
         <label class="cfglab">供应商</label>
         <div class="bar-picker" id="cfprov"></div>
@@ -263,6 +286,21 @@ function openCfg(): void {
   /* 填完 Key 一失焦就自动拉一次 */
   q<HTMLInputElement>('cfkey').onchange = () => { void fetchModels(); };
   q<HTMLElement>('cfsave').onclick = () => {
+    /* 打包版：电脑地址 + 配对码（地址里带 ?t= 就顺手拆出来） */
+    const baseEl = document.getElementById('cfbaseurl') as HTMLInputElement | null;
+    const tokEl = document.getElementById('cftoken') as HTMLInputElement | null;
+    if (baseEl) {
+      let v = baseEl.value.trim();
+      const m = /[?&]t=([^&\s]+)/.exec(v);
+      if (m) {
+        v = v.replace(/[?&]t=[^&\s]+/, '').replace(/\/+$/, '');
+        if (tokEl) tokEl.value = m[1];
+      }
+      try { localStorage.setItem(API_BASE_KEY, v.replace(/\/+$/, '')); } catch (e) { /* 无痕 */ }
+    }
+    if (tokEl && tokEl.value.trim()) {
+      try { localStorage.setItem(TOKEN_KEY, tokEl.value.trim()); } catch (e) { /* 无痕 */ }
+    }
     const next: AiCfg = {
       /* picker 是自绘的，值在 curProv 里（原来读 div.value ⇒ 永远是 undefined） */
       provider: curProv,
