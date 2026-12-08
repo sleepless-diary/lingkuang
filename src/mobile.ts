@@ -753,31 +753,23 @@ async function renderMap(box: HTMLElement): Promise<void> {
     const svg = document.getElementById('mapvec') as unknown as SVGSVGElement | null;
     if (!svg) return;
     try {
-      const res = await fetch('./worldmap/regions.json');
-      const data = (await res.json()) as { regions: { r: number; name: string; qy: string; zone: string; prov: string; km2: number; T: string; Pm: string; path: string }[] };
+      const res = await fetch('./worldmap/boundaries.json');
+      const data = (await res.json()) as { outer?: string[]; inner?: string[] };
       const NS = 'http://www.w3.org/2000/svg';
-      for (const rg of data.regions || []) {
-        const el = document.createElementNS(NS, 'path');
-        /* path 是 0..1 归一化的方形坐标，viewBox 是 2×1 —— 把 x 拉一倍对齐，
-           否则纵向会被压扁、横竖线粗细不一致（「白板笔」那种）。 */
-        el.setAttribute('d', rg.path);
-        el.setAttribute('fill', 'none');
-        el.setAttribute('stroke', '#2a2018');
-        el.setAttribute('stroke-width', '0.0012');   /* viewBox 是 0..1，所以这是「图宽的 0.22%」，随缩放变粗 */
-        
-        el.setAttribute('stroke-linejoin', 'round');
-        el.style.pointerEvents = 'stroke';
-        el.style.cursor = 'pointer';
-        el.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          const tip = document.getElementById('maptip');
-          if (tip) {
-            tip.textContent = `${rg.r.toString().padStart(2, '0')} ${rg.name} · ${rg.qy || '未归郡'} · ${rg.zone} · ${rg.prov} · ${rg.km2.toLocaleString()} km² · ${rg.T}℃ · ${rg.Pm}mm`;
-            tip.style.display = 'block';
-          }
-        });
-        svg.appendChild(el);
-      }
+      /** 加一个 path。外轮廓粗、内部分界细 —— 每条边只画一次，不会两遍叠出粗细差。 */
+      const addPaths = (list: string[] | undefined, width: string, color: string): void => {
+        for (const d of list || []) {
+          const el = document.createElementNS(NS, 'path');
+          el.setAttribute('d', d);
+          el.setAttribute('fill', 'none');
+          el.setAttribute('stroke', color);
+          el.setAttribute('stroke-width', width);
+          el.setAttribute('stroke-linejoin', 'round');
+          svg.appendChild(el);
+        }
+      };
+      addPaths(data.inner, '0.0009', '#2a2018');   /* 区与区之间：细 */
+      addPaths(data.outer, '0.0016', '#1d160f');   /* 陆地外轮廓：稍粗、更深 */
     } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
   })();
 
