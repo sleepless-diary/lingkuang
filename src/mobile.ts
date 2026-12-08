@@ -471,7 +471,14 @@ function renderShell(): void {
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v0a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
-    <div id="view" class="view"></div>
+    <div class="stage" id="stage">
+      <div class="track" id="track">
+        <section class="vpage" data-tab="codex"></section>
+        <section class="vpage" data-tab="timeline"></section>
+        <section class="vpage" data-tab="map"></section>
+        <section class="vpage" data-tab="lab"></section>
+      </div>
+    </div>
     <nav class="tabs">
       <button data-tab="codex">设定库</button>
       <button data-tab="timeline">时间线</button>
@@ -507,13 +514,7 @@ function renderShell(): void {
   /* 刷新按钮已去掉（第一百八十五轮）：进页面会自动拉一次，需要时下拉或重开 */
   document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => {
     b.addEventListener('click', () => {
-      tab = (b.dataset.tab as Tab) || 'codex';
-      /* 切页面就等于「我不看这个文件了」—— 顺手关掉，不然新页面被 sheet 盖着看不见（第二百零九轮） */
-      (document.getElementById('sheet') as HTMLElement)?.classList.remove('is-on');
-      curDoc = null;
-      docStack = [];
-      syncTabs();
-      renderView();
+      setTab((b.dataset.tab as Tab) || 'codex');
     });
   });
   (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
@@ -536,6 +537,9 @@ function renderShell(): void {
     if ((e as KeyboardEvent).key === 'Enter') send();
   });
   syncTabs();
+  /* 首屏直接对齐到当前页（不要动画）；转屏 / 改窗口宽之后重对齐，否则会停在两页中间 */
+  slideTo(tab, true);
+  window.addEventListener('resize', () => slideTo(tab, true));
 }
 
 function syncTabs(): void {
@@ -617,19 +621,69 @@ function worldsWithEvents(): string[] {
    选项由 syncTabs() 里的 mountPicker 负责。留着这个空调用点只为标记位置。 */
 let lastSearchMode = false;
 
-function renderView(fade = true): void {
-  const box = document.getElementById('view');
+/* ── 四页并排 + 整条轨道平移（第三百零四轮，用户要"连续滑动"）──
+   原来是单块 #view 每次重画 + 淡入淡出；现在四个 tab 各占一条页，**都在 DOM 里**，
+   切换时把整条轨道滑过去（translateX），所以内容和手指看到的是同一张"纸"，不再是渐暗渐亮。
+   · 只有当前页会重画；切到别的页时才画它（数据变过就标脏，见 pageDirty）
+   · 页宽 = 视口宽，轨道宽 = 4 屏；translateX(-idx * 25%) 正好落一屏 */
+const TABS: Tab[] = ['codex', 'timeline', 'map', 'lab'];
+const pageDirty = new Set<Tab>(TABS);
+const SLIDE_MS = 300;
+
+function pageEl(t: Tab): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`.vpage[data-tab="${t}"]`);
+}
+function tabIdx(t: Tab): number { return Math.max(0, TABS.indexOf(t)); }
+
+/** 把轨道滑到某个 tab；`instant` 用于首屏 / 转屏后重新对齐（不要动画） */
+function slideTo(t: Tab, instant = false): void {
+  const track = document.getElementById('track') as HTMLElement | null;
+  if (!track) return;
+  track.style.transition = instant ? 'none' : `transform ${SLIDE_MS}ms var(--ease-in)`;
+  track.style.transform = `translateX(-${tabIdx(t) * 25}%)`;
+  if (instant) void track.offsetWidth;      /* 强制认下这个位置，下一次才算过渡 */
+}
+
+function renderPage(t: Tab): void {
+  const box = pageEl(t);
   if (!box) return;
+  if (t === 'timeline') renderTimeline(box);
+  else if (t === 'map') void renderMap(box);
+  else if (t === 'lab') renderLab(box);
+  else renderCodex(box);
+  pageDirty.delete(t);
+}
+
+/** 切 tab：先画好目标页（不然滑过去是空白），再滑轨道。 */
+function setTab(next: Tab): void {
+  const changed = next !== tab;
+  tab = next;
+  if (changed) {
+    /* 切页面就等于「我不看这个文件了」—— 顺手关掉，不然新页面被 sheet 盖着看不见（第二百零九轮） */
+    (document.getElementById('sheet') as HTMLElement)?.classList.remove('is-on');
+    curDoc = null;
+    docStack = [];
+  }
+  syncTabs();
+  /* 只有"脏了"或"还没画过"才重画 —— 画过的页保持原样（滚动位置、地图视野都还在），
+     这样滑回来才是"同一张纸"，而不是重新长出来一遍。 */
+  const page = pageEl(next);
+  if (pageDirty.has(next) || !page?.firstElementChild) renderPage(next);
+  if (changed) slideTo(next);
+}
+
+function renderView(fade = true): void {
+  const box = pageEl(tab);
+  if (!box) return;
+  /* 数据变了（换世界 / 进目录 / 搜索…）⇒ 别的页都过期了，等切过去再画 */
+  for (const t of TABS) if (t !== tab) pageDirty.add(t);
   /* 「在搜索」↔「在浏览」是一次界面切换，必须过渡；但同一次搜索里每敲一个字的重画不能淡入
      （否则一直在闪）—— 所以打字那条路传 fade=false，这里只在模式变了时强行补一次。 */
   const searching = tab === 'codex' && !!query.trim();
   const modeChanged = searching !== lastSearchMode;
   lastSearchMode = searching;
   if (tab !== 'codex' || !searching) lastHitIds = '';   /* 离开搜索就忘掉上一批命中 */
-  if (tab === 'timeline') renderTimeline(box);
-  else if (tab === 'map') void renderMap(box);
-  else if (tab === 'lab') renderLab(box);
-  else renderCodex(box);
+  renderPage(tab);
   if (!fade && !modeChanged) return;
   box.classList.remove('is-fade');
   void box.offsetWidth;
@@ -2100,7 +2154,8 @@ function renderTimeline(box: HTMLElement): void {
   box.querySelectorAll<HTMLElement>('.tl__tick').forEach((t) => {
     t.addEventListener('click', () => {
       const target = box.querySelector<HTMLElement>(`.tl__grp[data-y="${t.dataset.y}"]`);
-      target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      const flowEl = box.querySelector<HTMLElement>('#flow');
+      scrollWithin(flowEl, target, 'start', true);
     });
   });
   /* 滚到哪年，左边那列年份就亮哪年。
@@ -2121,7 +2176,8 @@ function renderTimeline(box: HTMLElement): void {
     const y = best.dataset.y;
     const ticks = Array.from(box.querySelectorAll<HTMLElement>('.tl__tick'));
     ticks.forEach((t) => t.classList.toggle('is-on', t.dataset.y === y));
-    (ticks.find((t) => t.dataset.y === y) ?? null)?.scrollIntoView({ block: 'nearest' });
+    const rail = box.querySelector<HTMLElement>('.tl__rail');
+    scrollWithin(rail, ticks.find((t) => t.dataset.y === y) ?? null, 'nearest');
   };
   flow?.addEventListener('scroll', setActiveYear, { passive: true });
   setActiveYear();
@@ -2383,7 +2439,7 @@ async function load(force = false): Promise<void> {
     state = local;
     graphCache = null;
     applyTheme(local.theme);
-    if (!document.getElementById('view')) renderShell();
+    if (!document.getElementById('stage')) renderShell();
     syncTabs();          /* 世界下拉由 mountPicker 画（换过数据源要重挂） */
     renderView();
     paintSessionName();
@@ -2415,7 +2471,7 @@ async function load(force = false): Promise<void> {
      切屏回来（visibilitychange）也会走 load() —— 那时候对话根本没变，
      重画一次不但没必要，还会跟正在进行的逐字输出抢同一个容器，看着就是「消息两遍」。
      用户 2026-12-08 报的就是这个。 */
-  const firstPaint = !document.getElementById('view');
+  const firstPaint = !document.getElementById('stage');
   if (firstPaint) renderShell();
   syncTabs();          /* 世界下拉由 mountPicker 画（换过数据源要重挂） */
   renderView();
@@ -3172,6 +3228,30 @@ function renderMsgs(): void {
   box.scrollTop = box.scrollHeight;
 }
 
+/** 在**指定的**滚动容器里把 `el` 滚到该在的位置。
+ *  ⚠️ 绝对不要用 `el.scrollIntoView()`：它会连**所有祖先**一起滚。第三百零四轮把四个 tab
+ *  放进一条 400% 宽的轨道后，时间线那边每滚一下都把整条轨道（以及 document）横着拱 59px ——
+ *  地图右边缺一条、卡片右侧被切就是这么来的。 */
+function scrollWithin(
+  scroller: HTMLElement | null,
+  el: HTMLElement | null,
+  block: 'start' | 'center' | 'nearest' = 'nearest',
+  smooth = false,
+): void {
+  if (!scroller || !el) return;
+  const sr = scroller.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  let top = 0;
+  if (block === 'start') top = er.top - sr.top;
+  else if (block === 'center') top = er.top - sr.top - (sr.height - er.height) / 2;
+  else {
+    if (er.top < sr.top) top = er.top - sr.top;
+    else if (er.bottom > sr.bottom) top = er.bottom - sr.bottom;
+    else return;                       /* 已经露出来了，别动 */
+  }
+  scroller.scrollTo({ top: scroller.scrollTop + top, behavior: smooth ? 'smooth' : 'auto' });
+}
+
 /** 等这块容器滚停（或它压根不用滚）再干下一件事。
  *  smooth 滚动是异步的，一插入就开始呼吸的话，人只来得及看见一次（第二百一十二轮）。 */
 function afterScrollSettled(el: HTMLElement, cb: () => void): void {
@@ -3211,8 +3291,8 @@ function highlightIn(root: HTMLElement, word: string): void {
       t.parentNode?.replaceChild(before, t);
       before.after(mark);
       mark.after(after);
-      mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
       const scroller = (document.querySelector('#sheet .sheet__body') as HTMLElement | null) || root;
+      scrollWithin(scroller, mark, 'center', true);
       afterScrollSettled(scroller, () => {
         mark.classList.add('pulse');
         /* 动画播完把类摘掉，下次再进来还能重新播 */

@@ -386,8 +386,25 @@
       .login input { border: 1px solid var(--border); border-radius: 999px; padding: 12px 16px; font: inherit; background: var(--surface); color: var(--fg); }
       .login p { color: var(--muted); font-size: 13px; margin: 0; }
 
-      /* ── 第一百七十五轮：底栏 + 两个视图 ── */
-      .view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+      /* ── 第一百七十五轮：底栏 + 视图 ──
+         第三百零四轮：四个 tab 变成**一条轨道上的四张纸**，切换时整条平移（不再是淡入淡出）。 */
+      .stage {
+        flex: 1 1 auto; min-height: 0; position: relative;
+        /* clip 不会把 .stage 变成"可被 scrollIntoView 滚动的容器"；老浏览器退回 hidden */
+        overflow: hidden; overflow: clip;
+      }
+      .track {
+        display: flex; width: 400%; height: 100%;
+        /* 时长 / 曲线用动效那套变量；`will-change` 让合成器提前分层，滑起来才不掉帧 */
+        transition: transform 300ms var(--ease-in);
+        will-change: transform;
+      }
+      .vpage {
+        flex: 0 0 25%; width: 25%; height: 100%; min-width: 0;
+        display: flex; flex-direction: column; overflow: hidden;
+        /* 离屏那几页别让浏览器一直合成：content 可见性交给浏览器自己判断 */
+        contain: paint;
+      }
       .subbar { display: flex; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
       .searchbox {
         flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 999px;
@@ -764,9 +781,9 @@
       }
       .col-list, .smenu { animation: lk-pop-in var(--t-out) var(--ease-in) both; transform-origin: top center; }
 
-      /* ⑦ 底部 tab 切页：内容区 140ms 淡入（原来直接换，硬切） */
+      /* ⑦ 底部 tab 切页：整条轨道平移（见上面 .track），这里只留"同页内换内容"的淡入 */
       @keyframes lk-view-in { from { opacity: 0; } to { opacity: 1; } }
-      #view.is-fade { animation: lk-view-in 140ms ease-out both; }
+      .vpage.is-fade { animation: lk-view-in 140ms ease-out both; }
 
       /* ⑧ 地图换图层：旧图盖在上面淡出（200ms），新图在下面直接换 —— 交叉淡入。
            只做透明度，不碰 transform / width（那两个是手势在管的）。 */
@@ -792,9 +809,9 @@
       /* 用户明确要求过：减少动效的系统设置要尊重 */
       @media (prefers-reduced-motion: reduce) {
         .msg.is-fresh, .is-stagger, .panel, .empty,
-        .col-list, .smenu, #view.is-fade, .toolnote,
+        .col-list, .smenu, .vpage.is-fade, .toolnote,
         .insp-item__word.is-out, .insp-item__word.is-in, .is-pop { animation: none !important; }
-        .sheet, .chat, .sdrawer, .cmask, .smask, .mapimg--fade { transition-duration: 1ms !important; }
+        .sheet, .chat, .sdrawer, .cmask, .smask, .mapimg--fade, .track { transition-duration: 1ms !important; }
       }
 </style>
   </head>
