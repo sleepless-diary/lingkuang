@@ -561,10 +561,15 @@ function modelCtxTokens(model: string): number {
   return 64000;
 }
 
-/** 原话最多占多少字（25% 上下文） */
+/** 原话最多占多少字：`上下文 × 25%`，但**封顶 16000 字**（约 10k token）。
+ *  为什么封顶：长上下文模型按比例留会变成几十万字（1M 上下文的 25% = 37 万字），
+ *  钱和延迟都按那个走，而模型对中间那截本来就容易忘 —— 见 ARCHITECTURE 第三百二十六轮。 */
+const MS_BUDGET_MAX = 16000;
+
 function keepBudgetChars(): number {
   const cfg = loadCfg();
-  return Math.round(modelCtxTokens(cfg.model) * MS_KEEP_RATIO * MS_CHARS_PER_TOKEN);
+  const byRatio = Math.round(modelCtxTokens(cfg.model) * MS_KEEP_RATIO * MS_CHARS_PER_TOKEN);
+  return Math.min(byRatio, MS_BUDGET_MAX);
 }
 
 /** 从后往前累加，返回"够预算"的那几条的起始下标 */
@@ -655,8 +660,10 @@ async function compactSession(sid: string): Promise<void> {
   const convo = dropped
     .map((m) => `${m.role === 'user' ? '我' : '你'}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 400)}`)
     .join('\n');
-  const prompt = '把下面的对话压成不超过 400 字的摘要，保留：设定事实、人物关系、已经做出的决定、还没定的事。'
-    + '只输出摘要正文，不要评论、不要客套、不要「好的」。\n\n'
+  /* 结构化摘要：比"泛泛的梗概"有用 —— 模型拿它来接话，一眼能看出"定了什么、还差什么" */
+  const prompt = '把下面的对话压成不超过 400 字的摘要，**按这四段写**，没有的就写「（无）」：\n'
+    + '【已定的设定】…\n【人物关系】…\n【未决问题】…\n【当前场景】…\n'
+    + '只输出这四段，不要评论、不要客套、不要「好的」。\n\n'
     + (prev ? `【已有摘要】\n${prev}\n\n` : '')
     + `【要并进去的】\n${convo}`;
   try {
