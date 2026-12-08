@@ -2425,7 +2425,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
   let acc = '';
-  let thinking = false;   /* R1 的思考阶段：正文还没来，先显示占位 */
+  let think = '';         /* 思考内容（reasoning_content），折成一条显示 */
 
   /* 流式：边收边渲染。markdown 每来一小段就整段重渲染一次太费，攒到 60ms 一次。 */
   /* 每来一段就画一次。原来是攒 60ms 再画 —— 加上服务端本身就成块吐，
@@ -2434,7 +2434,13 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const paint = (): void => {
     if (!el) return;
     el.classList.add('doc');
-    el.innerHTML = renderAi(acc || (thinking ? '思考中…' : '…'));
+    /* 思考内容折成一行：标题显示「思考」+ 首行，点开看全文。
+       正文还没来的时候整块就是这条折叠，来了就排在它下面。 */
+    const thinkHtml = think
+      ? `<details class="think"><summary>思考 · ${escapeHtml(think.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
+        + `<div class="think__body">${escapeHtml(think)}</div></details>`
+      : '';
+    el.innerHTML = thinkHtml + renderAi(acc || (think ? '' : '…'));
     bindAiLinks(el);
     const box = document.getElementById('msgs');
     if (box) box.scrollTop = box.scrollHeight;
@@ -2466,9 +2472,9 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         body: JSON.stringify({
           model: cfg.model,
           messages: msgs,
-          /* 默认关思考：思考模式下正文要等思考完才整块出来，流式就是一大段一大段蹦。
-             想要更深思的答案，把下面这行删掉（会慢，但质量可能更好）。 */
-          thinking: { type: 'disabled' },
+          /* 思考模式开着（用户要看思考过程）。开启后正文要等思考完才出来，
+             所以思考内容走**单独一条折叠**显示，正文照常流式。 */
+
           ...(noTools ? {} : { tools: AI_TOOLS }),
           stream: false,
         }),
@@ -2529,10 +2535,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
               /* R1 先吐一大段 reasoning_content（思考过程），**然后**才吐正文。
                  原来只接 content ⇒ 思考阶段屏幕上一直空白，正文一到就是整坨蹦出来。
                  现在思考也驱动重绘（用「想…」占位），打字感就连续了。 */
-              if (dl?.reasoning_content) {
-                thinking = true;
-                schedule();
-              }
+              if (dl?.reasoning_content) { think += dl.reasoning_content; schedule(); }
               if (dl?.content) { acc += dl.content; schedule(); }
             } catch (e) { /* 半截 JSON，跳过 */ }
           }

@@ -628,6 +628,21 @@
         width: 3px; border-radius: 0 3px 3px 0; background: var(--accent);
       }
       .srow { position: relative; }
+
+      /* 思考内容：折成一行，点开看全文 */
+      .think { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+      .think summary {
+        cursor: pointer; list-style: none; opacity: .8;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .think summary::-webkit-details-marker { display: none; }
+      .think summary::before { content: '◌ '; opacity: .6; }
+      .think__body {
+        margin-top: 6px; padding: 8px 10px; border-radius: 9px;
+        background: color-mix(in srgb, var(--muted) 10%, transparent);
+        white-space: pre-wrap; line-height: 1.6; max-height: 260px; overflow-y: auto;
+        font-size: 12px;
+      }
 </style>
   </head>
   <body>
