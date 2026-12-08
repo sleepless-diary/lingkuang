@@ -2408,6 +2408,35 @@ const MAX_ROUND = 3;
 const DEBUG_SSE = (() => { try { return new URLSearchParams(location.search).get('dbg') === '1'; } catch (e) { return false; } })();
 
 
+
+/** 解析 DeepSeek 的 DSML 文本工具调用。
+ *
+ *  这个端点（deepseek-flash + 流式 + tools）实测**不走原生 tool_calls**，
+ *  而是把调用写成文本：
+ *    <||DSML||calls>
+ *    <||DSML||invoke name="children">
+ *    <||DSML||parameter name="path" string="true">元设定</||DSML||parameter>
+ *    </||DSML||invoke>
+ *    </||DSML||calls>
+ *  与其跟它斗，不如**认这个格式**：解析出来照样执行。
+ *  返回 [] 表示这段文本里没有工具调用。 */
+function parseDsml(text: string): { name: string; args: Record<string, unknown> }[] {
+  const out: { name: string; args: Record<string, unknown> }[] = [];
+  if (!/<\|\|DSML\|\|/i.test(text)) return out;
+  const blockRe = /<\|\|DSML\|\|\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/\|\|DSML\|\|\s*invoke\s*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(text))) {
+    const name = m[1];
+    const body = m[2];
+    const args: Record<string, unknown> = {};
+    const pRe = /<\|\|DSML\|\|\s*parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/\|\|DSML\|\|\s*parameter\s*>/gi;
+    let p: RegExpExecArray | null;
+    while ((p = pRe.exec(body))) args[p[1]] = p[2].trim();
+    out.push({ name, args });
+  }
+  return out;
+}
+
 /** 把模型漏出来的工具调用痕迹全剥掉：DSML 文本协议、裸 JSON、工具调用行。
  *  历史里可能存着旧版本漏进去的内容，重画时也要过一遍。 */
 function stripToolNoise(t: string): string {
@@ -2600,6 +2629,33 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     /* 有些供应商不支持 tools，会把 {"name":"read","arguments":...} 当正文吐出来。
        这种情况把那坨东西剥掉，别让用户看见。 */
+    /* 流式这一轮模型可能又把工具调用写成 DSML 文本（这个端点流式下不走原生 tool_calls）。
+       解析出来跑掉，再补一次**非流式**请求拿真正的答案 —— 否则用户只看到一堆标签。 */
+    const dsml = parseDsml(acc);
+    if (dsml.length) {
+      acc = '';
+      think = '';
+      msgs.push({ role: 'assistant', content: '' });
+      for (const c of dsml) {
+        usedTools.push(c.name);
+        msgs.push({ role: 'user', content: `【工具 ${c.name} 的结果】\n${runTool(c.name, c.args)}` });
+      }
+      const r2 = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify({
+          model: cfg.model,
+          messages: msgs,
+          thinking: { type: 'enabled' },
+          reasoning_effort: 'high',
+          stream: false,
+        }),
+      });
+      if (r2.ok) {
+        const j2 = (await r2.json()) as { choices?: { message?: { content?: string } }[] };
+        acc = String(j2.choices?.[0]?.message?.content || '');
+      }
+    }
     acc = stripToolNoise(acc);
     if (!acc.trim()) acc = '（模型没返回内容）';
     paint();
