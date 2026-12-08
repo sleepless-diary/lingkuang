@@ -2895,9 +2895,15 @@ function endTurn(): void {
   showUndoToast(turnCount);
 }
 
-function hideUndoToast(): void {
+function hideUndoToast(fade = false): void {
   window.clearTimeout(undoTimer);
-  if (undoToastEl) { undoToastEl.remove(); undoToastEl = null; }
+  const el = undoToastEl;
+  if (!el) return;
+  undoToastEl = null;
+  if (!fade) { el.remove(); return; }
+  /* 自己收的时候淡出（退场 160ms），别"啪"地消失 */
+  el.classList.remove('is-on');
+  window.setTimeout(() => el.remove(), 220);
 }
 
 function showUndoToast(n: number): void {
@@ -2911,7 +2917,7 @@ function showUndoToast(n: number): void {
   undoToastEl = el;
   requestAnimationFrame(() => el.classList.add('is-on'));
   el.querySelector('#undoBtn')!.addEventListener('click', () => undoThisTurn());
-  undoTimer = window.setTimeout(() => { hideUndoToast(); }, 9000);
+  undoTimer = window.setTimeout(() => hideUndoToast(true), 6000);   /* 出现 6 秒自己收 */
 }
 
 function undoThisTurn(): void {

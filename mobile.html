@@ -463,23 +463,26 @@
       /* 时间线：左边一根年份尺，右边卡片流 */
 
       /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
-         AI 抽屉开着的时候它挂在抽屉里（贴着输入框上沿），否则贴页面底部（在胶囊和球上面）。 */
+         AI 抽屉开着的时候它挂在抽屉里（输入框上方留一段空），否则飘在页面偏下的位置 ——
+         不贴底、不占满宽，出现几秒自己淡出。 */
       .undo {
-        position: fixed; left: 14px; right: 14px; bottom: calc(136px + var(--safe-b)); z-index: 65;
-        display: flex; align-items: center; gap: 10px;
-        padding: 9px 10px 9px 16px;
+        position: fixed; left: 50%; bottom: calc(186px + var(--safe-b)); z-index: 65;
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 5px 5px 5px 12px;
         background: var(--surface); background: color-mix(in srgb, var(--surface) 96%, transparent);
         border: 1px solid var(--border); border-radius: 999px;
-        box-shadow: 0 10px 26px rgba(0, 0, 0, .26);
-        opacity: 0; visibility: hidden; transform: translateY(10px);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, .26);
+        white-space: nowrap;
+        opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
         transition: opacity var(--t-in) var(--ease-in), transform var(--t-in) var(--ease-in), visibility var(--t-in);
       }
-      .undo.is-on { opacity: 1; visibility: visible; transform: none; }
-      .undo__t { flex: 1 1 auto; min-width: 0; font-size: 13.5px; color: var(--fg); }
-      .undo__b { flex: 0 0 auto; font-size: 13px; padding: 6px 14px; }
+      .undo.is-on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+      .undo__t { flex: 0 0 auto; font-size: 12.5px; color: var(--fg); }
+      /* ⚠️ 必须比 `button.plain` 更具体，否则它那套 font:inherit / padding 会把尺寸顶回来 */
+      .undo .undo__b { flex: 0 0 auto; font-size: 12px; line-height: 1.2; padding: 4px 11px; }
       #chat .undo {
-        position: absolute; left: 12px; right: 12px; bottom: calc(72px + var(--safe-b)); z-index: 7;
-        box-shadow: 0 8px 20px rgba(0, 0, 0, .3);
+        position: absolute; left: 50%; right: auto; bottom: calc(112px + var(--safe-b)); z-index: 7;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, .3);
       }
 
 
