@@ -425,7 +425,9 @@ function renderShell(): void {
       <input id="q" class="searchbox codex-only" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
       <button class="plain codex-only" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
       <select id="w" class="other-only"></select>
-      <button class="plain" id="gear" aria-label="设置">
+      <select id="lw" class="map-only"></select>
+      <button class="plain map-only" id="vec" aria-label="矢量层">矢量</button>
+      <button class="plain" id="gear" aria-label="设置" style="display:none">
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v0a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
@@ -524,8 +526,12 @@ function syncTabs(): void {
   /* 顶栏下拉：设定库/地图/实验室 = 选**世界**；时间线页 = 选**时间线**（一条轴一个世界）
      （第二百二十五／二十七轮） */
   const sel = document.getElementById('w') as HTMLSelectElement | null;
-  /* 地图是**整个世界观一张**（不分世界），所以地图页不显示世界下拉 */
+  /* 顶栏三套控件：设定库=搜索框；时间线=世界·时间线；地图=图层+矢量开关；其余=世界 */
   if (sel) sel.style.display = tab === 'timeline' ? '' : 'none';
+  const lw = document.getElementById('lw');
+  if (lw) lw.style.display = tab === 'map' ? '' : 'none';
+  const vec = document.getElementById('vec');
+  if (vec) vec.style.display = tab === 'map' ? '' : 'none';
   if (sel && state) {
     if (tab === 'timeline') {
       /* 时间线的下拉是「世界 · 时间线」的组合（第二百二十九轮）：
@@ -677,11 +683,6 @@ function mapLayer(): string {
 async function renderMap(box: HTMLElement): Promise<void> {
   const cur = mapLayer();
   box.innerHTML = `
-    <div class="subbar">
-      <select id="lw" class="searchbox">
-        ${MAP_LAYERS.map((l) => `<option value="${l.tag}"${l.tag === cur ? ' selected' : ''}>${l.label}</option>`).join('')}
-      </select>
-    </div>
     <div class="maptip" id="maptip"></div>
     <div class="mapwrap" id="mapwrap">
       <div class="mapplane" id="mapplane">
@@ -692,8 +693,15 @@ async function renderMap(box: HTMLElement): Promise<void> {
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
   const sel = document.getElementById('lw') as HTMLSelectElement | null;
-  const subbar = box.querySelector('.subbar') as HTMLElement | null;
+  const subbar = document.querySelector('.bar') as HTMLElement | null;
   if (!wrap || !img) return;
+
+  /* 图层下拉在顶栏（不在页面里），这里负责填选项 */
+  if (sel) {
+    sel.innerHTML = MAP_LAYERS
+      .map((l) => `<option value="${l.tag}"${l.tag === cur ? ' selected' : ''}>${l.label}</option>`)
+      .join('');
+  }
 
   /* 相机：世界(图片显示尺寸) → 屏幕。默认就放大到 2 倍（第二百三十一轮）。
      钳制规则按创作者的说法：**图边缘最多拖到屏幕中心**，再远就拉不出去。 */
@@ -776,7 +784,25 @@ async function renderMap(box: HTMLElement): Promise<void> {
   /* 图片加载完才量得到尺寸 */
   if (img.complete) reset(); else img.addEventListener('load', reset);
 
-  /* 挂扩展示例按钮（没有扩展文件就什么也不做） */
+  /* 矢量层总开关（第二百四十三轮）：区域描边 + 点 + 线 + 闭合区，一次全开全关 */
+  let vecOn = true;
+  try { vecOn = localStorage.getItem('lk-map-vec') !== '0'; } catch (e) { /* 无痕 */ }
+  const vecBtn = document.getElementById('vec');
+  const applyVec = (): void => {
+    const v = document.getElementById('mapvec');
+    if (v) v.style.display = vecOn ? '' : 'none';
+    if (vecBtn) vecBtn.classList.toggle('is-on', vecOn);
+  };
+  applyVec();
+  if (vecBtn) {
+    vecBtn.onclick = () => {
+      vecOn = !vecOn;
+      try { localStorage.setItem('lk-map-vec', vecOn ? '1' : '0'); } catch (e) { /* 无痕 */ }
+      applyVec();
+    };
+  }
+
+  /* 挂扩展按钮（没有扩展文件就什么也不做） */
   if (subbar) {
     void loadMapExt(subbar, {
       layer: cur,
@@ -864,6 +890,7 @@ function renderLab(box: HTMLElement): void {
   box.innerHTML = `
     <div class="fill">
       <div class="labrow" data-lab="inspire"><b>灵感触发器</b><span>抽组合，看看能撞出什么</span></div>
+      <div class="labrow" data-lab="cfg"><b>AI 设置</b><span>供应商 / Key / 模型</span></div>
       <div class="labrow" data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
       <div class="labrow" data-lab="trash"><b>回收站</b><span>删掉的东西还在这儿（只读）</span></div>
       <div class="labrow" data-lab="backups"><b>备份</b><span>数据文件的快照（只读）</span></div>
@@ -872,6 +899,7 @@ function renderLab(box: HTMLElement): void {
     row.addEventListener('click', () => {
       const which = row.dataset.lab;
       if (which === 'inspire') void openInspire();
+      if (which === 'cfg') { openCfg(); return; }
       else if (which === 'schema') void openSchema();
       else if (which === 'trash') void openList('回收站', '/api/trash', (it: any) => [it.name, fmtDate(it.at)]);
       else if (which === 'backups') void openList('备份', '/api/backups', (it: any) => [it.label || it.name, fmtDate(it.at)]);
