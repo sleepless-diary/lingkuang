@@ -824,12 +824,46 @@ async function renderMap(box: HTMLElement): Promise<void> {
         <img class="mapbound" id="mapbound" src="./worldmap/bounds-inner.png?v=${Date.now()}" alt="" draggable="false" />
         <svg class="mapvec" id="mapvec" viewBox="0 0 2 1" preserveAspectRatio="none"></svg>
       </div>
+      <!-- 底图没下来之前先盖住：直接露着黑底很难看（第三百零七轮） -->
+      <div class="mapload" id="mapload" role="status">
+        <span class="mapload__ring" aria-hidden="true"></span>
+        <p id="maploadmsg">正在加载地图…</p>
+      </div>
     </div>`;
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
   const sel = document.getElementById('lw') as HTMLElement | null;
   const subbar = document.querySelector('.bar') as HTMLElement | null;
   if (!wrap || !img) return;
+
+  /* 加载遮罩：底图是 4096 的 jpg，经局域网过来要一会儿，这期间别让人对着黑屏。
+     · 100ms 内就加载完 ⇒ 连遮罩都不露（避免一闪）
+     · 加载完淡出、露出的就是地图（等于一次交叉淡入），然后从 DOM 里摘掉
+     · 失败就把文案换成能看懂的一句话，别一直转圈 */
+  const loadEl = document.getElementById('mapload');
+  const loadMsg = document.getElementById('maploadmsg');
+  let loadDone = false;
+  const showLoad = window.setTimeout(() => {
+    if (!loadDone) loadEl?.classList.add('is-on');
+  }, 100);
+  const hideLoad = (fail = false): void => {
+    if (loadDone) return;
+    loadDone = true;
+    window.clearTimeout(showLoad);
+    if (!loadEl) return;
+    if (fail) {
+      loadEl.classList.add('is-on', 'is-fail');
+      if (loadMsg) loadMsg.textContent = '地图没加载出来 —— 检查网络，或换个图层试试';
+      return;
+    }
+    loadEl.classList.remove('is-on');
+    window.setTimeout(() => loadEl.remove(), 260);
+  };
+  if (img.complete && img.naturalWidth) hideLoad();
+  else {
+    img.addEventListener('load', () => hideLoad(), { once: true });
+    img.addEventListener('error', () => hideLoad(true), { once: true });
+  }
 
   /* 换图层：旧图盖在上面淡出、新图在下面直接换 = 交叉淡入 200ms。
      ⚠️ 只动 opacity —— transform / width 是手势在管的，碰了拖起来会跟手打架。

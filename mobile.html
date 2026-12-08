@@ -509,6 +509,36 @@
       .mapbound { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 2 / 1; height: auto; pointer-events: none; }
       .mapvec { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 2 / 1; height: auto; pointer-events: none; }
       .mapvec path { pointer-events: stroke; }
+
+      /* 地图加载遮罩（第三百零七轮）：底图 4096 的 jpg 过来要一会儿，这期间先盖一层，
+         别让人对着黑底。淡出的时候正好"露"出地图，等于一次交叉淡入。 */
+      .mapload {
+        position: absolute; inset: 0; z-index: 3;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px;
+        /* 底下垫一层很淡的经纬网格：空着一大片纯色像坏了，有格子就像"画布在等图" */
+        background:
+          repeating-linear-gradient(0deg,
+            transparent 0 31px, color-mix(in srgb, var(--border) 26%, transparent) 31px 32px),
+          repeating-linear-gradient(90deg,
+            transparent 0 31px, color-mix(in srgb, var(--border) 26%, transparent) 31px 32px),
+          var(--surface);
+        opacity: 0; visibility: hidden; pointer-events: none;
+        transition: opacity 200ms var(--ease-out), visibility 200ms;
+      }
+      .mapload.is-on {
+        opacity: 1; visibility: visible; pointer-events: auto;
+        transition: opacity 160ms var(--ease-in), visibility 160ms;
+      }
+      .mapload__ring {
+        width: 22px; height: 22px; border-radius: 50%;
+        border: 2px solid color-mix(in srgb, var(--border) 65%, transparent);
+        border-top-color: var(--accent);
+        animation: lk-spin 820ms linear infinite;
+      }
+      .mapload p { margin: 0; font-size: 12.5px; color: var(--muted); text-align: center; padding: 0 24px; }
+      /* 加载失败：别一直转圈，停下来给一句话 */
+      .mapload.is-fail .mapload__ring { animation: none; border-top-color: var(--border); }
+      @keyframes lk-spin { to { transform: rotate(360deg); } }
       /* 点中某个气候区时，顶上一行显示它 */
       .maptip {
         display: none; font-size: 12px; color: var(--fg); background: var(--surface-2);
@@ -828,6 +858,8 @@
         .col-list, .smenu, #view.is-fade, .toolnote,
         .insp-item__word.is-out, .insp-item__word.is-in, .is-pop { animation: none !important; }
         .sheet, .chat, .sdrawer, .cmask, .smask, .mapimg--fade, .tabs__ink { transition-duration: 1ms !important; }
+        .mapload { transition-duration: 1ms !important; }
+        .mapload__ring { animation-duration: 2.4s; }
       }
 </style>
   </head>
