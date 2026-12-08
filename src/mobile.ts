@@ -2487,12 +2487,23 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         break;
       }
       const j = (await r.json()) as {
-        choices?: { message?: { content?: string; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason?: string }[];
+        choices?: { message?: {
+          content?: string;
+          /** 思考模式下的思维链。**带 tools 的请求必须原样回传**，否则 API 400。 */
+          reasoning_content?: string;
+          tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+        }; finish_reason?: string }[];
       };
       const m = j.choices?.[0]?.message;
       if (!m || !m.tool_calls || !m.tool_calls.length) break;   /* 没要工具，进流式 */
 
-      msgs.push({ role: 'assistant', content: m.content || '', tool_calls: m.tool_calls });
+      /* ⚠️ reasoning_content 必须一起回传 —— 官方文档：带 tools 的请求不回传会 400 */
+      msgs.push({
+        role: 'assistant',
+        content: m.content || '',
+        ...(m.reasoning_content ? { reasoning_content: m.reasoning_content } : {}),
+        tool_calls: m.tool_calls,
+      });
       for (const tc of m.tool_calls) {
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch (e) { /* 参数不是合法 JSON */ }
