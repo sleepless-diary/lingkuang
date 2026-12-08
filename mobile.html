@@ -202,6 +202,11 @@
       .cfghint { font-size: 12px; color: var(--muted); margin: 10px 0; line-height: 1.6; }
       .cfgbtn { width: 100%; padding: 11px; }
       .cfgmini { font-size: 12.5px; padding: 6px 10px; align-self: flex-start; margin-top: 2px; }
+      .cfgmini[disabled] { opacity: .45; }
+      /* 对账列表（第三百一十三轮）：一行一条，前面 + ~ − 标变化 */
+      .recon-row { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; color: var(--fg); padding: 2px 0; }
+      .recon-row .tag { flex: 0 0 auto; width: 10px; color: var(--muted); }
+      .recon-row .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .sheet__head {
         display: flex; align-items: center; gap: 10px; padding: 12px 14px;
         padding-top: calc(12px + env(safe-area-inset-top, 0px));
@@ -466,7 +471,7 @@
          AI 抽屉开着的时候它挂在抽屉里（输入框上方留一段空），否则飘在页面偏下的位置 ——
          不贴底、不占满宽，出现几秒自己淡出。 */
       .undo {
-        position: fixed; left: 50%; bottom: calc(186px + var(--safe-b)); z-index: 65;
+        position: fixed; left: 50%; bottom: calc(186px + var(--safe-b)); z-index: 55; /* 低于整页 sheet(60)：开着设置/文档时不该压在它上面 */
         display: inline-flex; align-items: center; gap: 8px;
         padding: 5px 5px 5px 12px;
         background: var(--surface); background: color-mix(in srgb, var(--surface) 96%, transparent);

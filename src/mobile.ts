@@ -135,6 +135,10 @@ function openCfg(): void {
         <p class="cfghint" style="margin:0">AI 在手机上改过东西，所以这份是手机自己的（不影响电脑那份）。</p>
         <button class="plain cfgmini" id="cfown">丢掉这份，重新跟电脑对齐</button>
       </div>` : ''}
+      <div class="cfgrow">
+        <label class="cfglab">对账（手机 ↔ 电脑）</label>
+        <div id="recon"><p class="cfghint" style="margin:0">正在看两边……</p></div>
+      </div>
       <button class="plain cfgbtn" id="cfsave">保存</button>
       <p class="cfghint" id="cfmsg"></p>
     </div>`;
@@ -238,6 +242,107 @@ function openCfg(): void {
       ownBtn.textContent = '已经丢掉，正在重新拉电脑那份…';
       void load(true);
       window.setTimeout(() => pk.classList.remove('is-on'), 700);
+    };
+  }
+  void renderRecon();
+}
+
+/* ── 对账（第三百一十三轮）──
+   用户：对账放在设置页里，两边显示更新的地方，然后决定手机推电脑还是电脑推手机，
+   或者让 AI 决定同步哪些数据。
+   做法：手机这份第一次跟电脑分家时记下"基线"（`lk-phone-base-v1`），
+   于是能算出**手机这边改了哪些**（手机 vs 基线）和**电脑那边改了哪些**（电脑 vs 基线），
+   两边都改了的单独标出来 —— 而不是只说"两边不一样"。 */
+interface ReconRow { id: string; name: string; tag: 'add' | 'change' | 'del' }
+
+function entryMapOf(s: State | null): Map<string, Entry> {
+  const m = new Map<string, Entry>();
+  for (const w of s?.worlds || []) for (const e of w.entries || []) m.set(String(e.id), e);
+  return m;
+}
+
+function sameEntry(a: Entry, b: Entry): boolean {
+  return a.name === b.name
+    && String(a.text || '') === String(b.text || '')
+    && (a.type || '') === (b.type || '')
+    && (a.timeline || '') === (b.timeline || '')
+    && (a.year ?? 0) === (b.year ?? 0);
+}
+
+/** base → cur 的变化：新增 / 改过 / 删掉 */
+function diffPair(base: Map<string, Entry>, cur: Map<string, Entry>): ReconRow[] {
+  const out: ReconRow[] = [];
+  for (const [id, e] of cur) {
+    const b = base.get(id);
+    if (!b) out.push({ id, name: e.name, tag: 'add' });
+    else if (!sameEntry(e, b)) out.push({ id, name: e.name, tag: 'change' });
+  }
+  for (const [id, e] of base) if (!cur.has(id)) out.push({ id, name: e.name, tag: 'del' });
+  return out;
+}
+
+function reconRowsHtml(rows: ReconRow[]): string {
+  if (!rows.length) return '';
+  const cap = rows.slice(0, 20);
+  const more = rows.length > cap.length ? `<p class="cfghint" style="margin:4px 0 0">…还有 ${rows.length - cap.length} 条</p>` : '';
+  const sign = { add: '+', change: '~', del: '−' } as const;
+  return cap.map((r) => `<div class="recon-row"><span class="tag">${sign[r.tag]}</span><span class="nm">${escapeHtml(r.name)}</span></div>`).join('') + more;
+}
+
+async function renderRecon(): Promise<void> {
+  const host = document.getElementById('recon');
+  if (!host) return;
+  if (!hasOwnState()) {
+    host.innerHTML = '<p class="cfghint" style="margin:0">手机现在看的还是电脑那份（手机还没有自己的改动），不用对账。</p>';
+    return;
+  }
+  const phone = loadOwnState();
+  const base = loadBaseState();
+  let desk: State | null = null;
+  try {
+    const res = await api('/api/state');
+    const d = (res.ok ? await res.json() : null) as State | null;
+    desk = d && d.ok ? d : null;
+  } catch (e) { desk = null; }
+  if (!host.isConnected) return;
+  const btns = `
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="plain cfgmini" id="reconDown">电脑 → 手机（整份）</button>
+      <button class="plain cfgmini" id="reconUp" disabled title="电脑侧还没开接收通道">手机 → 电脑</button>
+    </div>`;
+  if (!desk) {
+    host.innerHTML = `<p class="cfghint" style="margin:0">连不上电脑，现在只能看手机这份。</p>${btns}`;
+  } else if (!base) {
+    host.innerHTML = `<p class="cfghint" style="margin:0">这份是旧版本留下的，还没有基线 —— 只能整份比。</p>${btns}`;
+  } else {
+    const pm = entryMapOf(phone);
+    const dm = entryMapOf(desk);
+    const bm = entryMapOf(base);
+    const phoneRows = diffPair(bm, pm);
+    const deskRows = diffPair(bm, dm);
+    /* 两边都动过的：id 同时出现在两边的变化里 */
+    const pIds = new Set(phoneRows.filter((r) => r.tag !== 'del').map((r) => r.id));
+    const both = deskRows.filter((r) => pIds.has(r.id));
+    const bothIds = new Set(both.map((r) => r.id));
+    const pOnly = phoneRows.filter((r) => !bothIds.has(r.id));
+    const dOnly = deskRows.filter((r) => !bothIds.has(r.id));
+    host.innerHTML = `
+      <p class="cfghint" style="margin:0 0 6px">只有手机变了 ${pOnly.length} 条 · 只有电脑变了 ${dOnly.length} 条 · 两边都变了 ${both.length} 条</p>
+      ${pOnly.length ? `<p class="cfghint" style="margin:6px 0 0">手机这边：</p>${reconRowsHtml(pOnly)}` : ''}
+      ${dOnly.length ? `<p class="cfghint" style="margin:6px 0 0">电脑那边：</p>${reconRowsHtml(dOnly)}` : ''}
+      ${both.length ? `<p class="cfghint" style="margin:6px 0 0">两边都动过（要挑一个）：</p>${reconRowsHtml(both)}` : ''}
+      ${!pOnly.length && !dOnly.length && !both.length ? '<p class="cfghint" style="margin:0">两边一样，没什么要对。</p>' : ''}
+      ${btns}`;
+  }
+  const down = document.getElementById('reconDown') as HTMLButtonElement | null;
+  if (down) {
+    let armed = false;
+    down.onclick = () => {
+      if (!armed) { armed = true; down.textContent = '再点一次：手机会变成电脑那份'; return; }
+      dropOwnState();
+      void load(true);
+      const pk = document.getElementById('cfg');
+      if (pk) window.setTimeout(() => pk.classList.remove('is-on'), 500);
     };
   }
 }
@@ -2826,6 +2931,23 @@ function summaryOf(e: Entry): string {
    （`localStorage`），`load()` 以后优先用它 —— 这份就是手机自己的世界，不跟电脑自动对齐。
    想让手机重新跟电脑对齐：AI 设置里「丢掉手机这份」。 */
 const OWN_KEY = 'lk-phone-own-v1';
+/* 对账基线：手机这份**第一次**跟电脑分家时那一刻的样子。
+   有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */
+const BASE_KEY = 'lk-phone-base-v1';
+
+function loadBaseState(): State | null {
+  try {
+    const raw = localStorage.getItem(BASE_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as State;
+    return s && Array.isArray(s.worlds) ? s : null;
+  } catch (e) { return null; }
+}
+
+/** 第一次写之前把"分家那一刻"记下来（已经有了就不动） */
+function ensureBase(pre: State): void {
+  try { if (!localStorage.getItem(BASE_KEY)) localStorage.setItem(BASE_KEY, JSON.stringify(pre)); } catch (e) { /* 算了 */ }
+}
 
 function loadOwnState(): State | null {
   try {
@@ -2849,6 +2971,7 @@ function hasOwnState(): boolean {
 
 function dropOwnState(): void {
   try { localStorage.removeItem(OWN_KEY); } catch (e) { /* 算了 */ }
+  try { localStorage.removeItem(BASE_KEY); } catch (e) { /* 算了 */ }
 }
 
 /** 写完一件事之后统一的收尾：标成"手机自己那份"、存本机、重画 */
@@ -2886,6 +3009,8 @@ function beforeWrite(): void {
     state: JSON.parse(JSON.stringify(state)) as State,
     owned: hasOwnState(),
   };
+  /* 第一次跟电脑分家：这一份就是"分家那一刻"，对账要拿它当基线 */
+  ensureBase(turnSnapshot.state);
 }
 
 /** 一轮结束：有改动就浮撤销条 */
