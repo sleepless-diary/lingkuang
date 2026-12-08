@@ -1283,7 +1283,8 @@ function renderColor(body: HTMLElement): void {
   let colors: Col[] = Array.isArray(st.colors) && (st.colors as Col[]).length === 5
     ? (st.colors as Col[])
     : [];
-  const locked = new Set<string>(Array.isArray(st.locked) ? (st.locked as string[]) : []);
+  /* 锁按**槽位索引**记（0-4）。原来按 hex 记，重抽后锁住的会被塞回前面几个槽 ⇒ 位置乱跳。 */
+  const locked = new Set<number>(Array.isArray(st.locked) ? (st.locked as number[]) : []);
 
   const save = (): void => {
     try {
@@ -1294,7 +1295,9 @@ function renderColor(body: HTMLElement): void {
     } catch (e) { /* 无痕 */ }
   };
 
+  let prevColors: Col[] = [];
   const rollNow = (): void => {
+    prevColors = colors.slice();
     const preset = COL_STYLES[style] || COL_STYLES['自由'];
     /* 色相：锁了就固定；预设限定了区间就落在区间里；否则全随机 */
     let base: number;
@@ -1321,6 +1324,8 @@ function renderColor(body: HTMLElement): void {
       const c = hex2hsl(hex);
       return { hex, h: Math.round(c.h), s: Math.round(c.s), l: Math.round(c.l) };
     });
+    /* 锁住的槽原样保留 */
+    colors = colors.map((c, i) => (locked.has(i) && prevColors[i] ? prevColors[i] : c));
     save();
   };
 
@@ -1348,7 +1353,7 @@ function renderColor(body: HTMLElement): void {
           <div class="swatch" data-copy="${c.hex}">
             <div class="swatch__chip" style="background:${c.hex}"></div>
             <div class="swatch__hex">${c.hex}</div>
-            <button class="swatch__lock${locked.has(c.hex) ? ' is-on' : ''}" data-lock="${i}">${locked.has(c.hex) ? '锁' : '换'}</button>
+            <button class="swatch__lock${locked.has(i) ? ' is-on' : ''}" data-lock="${i}">${locked.has(i) ? '锁' : '换'}</button>
           </div>`).join('')}
       </div>
       <div class="col-actions">
@@ -1406,9 +1411,8 @@ function renderColor(body: HTMLElement): void {
       b.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const i = Number(b.dataset.lock);
-        const c = colors[i];
-        if (!c) return;
-        if (locked.has(c.hex)) locked.delete(c.hex); else locked.add(c.hex);
+        if (!colors[i]) return;
+        if (locked.has(i)) locked.delete(i); else locked.add(i);
         save();
         paint();
       });
@@ -1423,13 +1427,7 @@ function renderColor(body: HTMLElement): void {
       });
     });
     document.getElementById('col-roll')?.addEventListener('click', () => {
-      /* 锁住的色位保留 */
-      const keep = colors.filter((c) => locked.has(c.hex));
-      rollNow();
-      if (keep.length) {
-        colors = colors.map((c, i) => (i < keep.length ? keep[i] : c));
-      }
-      save();
+      rollNow();     /* 锁住的槽在 rollNow 里按索引保留，这里不用再管 */
       paint();
     });
     document.getElementById('col-copy')?.addEventListener('click', () => {
