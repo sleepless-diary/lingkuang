@@ -1131,10 +1131,12 @@ async function openInspire(): Promise<void> {
         ${combo.map((x, i) => `
           <div class="insp-item">
             <div class="insp-item__main">
-              <div class="insp-item__cat">${escapeHtml(x.group)} · ${escapeHtml(x.cat)}</div>
+              <button class="insp-cat${locks.has(x.cat) ? ' is-locked' : ''}" data-catlock="${i}">
+                ${locks.has(x.cat) ? '🔒 ' : ''}${escapeHtml(x.group)} · ${escapeHtml(x.cat)}
+              </button>
               <div class="insp-item__word">${escapeHtml(x.word)}</div>
             </div>
-            <button class="insp-lock${locks.has(x.cat) ? ' is-on' : ''}" data-lock="${i}" aria-label="锁定">${locks.has(x.cat) ? '锁' : '换'}</button>
+            <button class="insp-lock" data-one="${i}">换</button>
           </div>`).join('')}
       </div>
       <div class="insp-actions">
@@ -1153,13 +1155,30 @@ async function openInspire(): Promise<void> {
         paint();
       });
     });
-    body.querySelectorAll<HTMLElement>('[data-lock]').forEach((b) => {
+    /* 点分类标签 = 锁 / 解锁（锁住的项，别的操作都不会换它） */
+    body.querySelectorAll<HTMLElement>('[data-catlock]').forEach((b) => {
       b.addEventListener('click', () => {
-        const idx = Number(b.dataset.lock);
+        const idx = Number(b.dataset.catlock);
         const it = combo[idx];
         if (!it) return;
         if (locks.has(it.cat)) locks.delete(it.cat);
         else locks.set(it.cat, it.word);
+        paint();
+      });
+    });
+    /* 右边那个「换」只换这一项；这一项锁住了就不换 */
+    body.querySelectorAll<HTMLElement>('[data-one]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const idx = Number(b.dataset.one);
+        const it = combo[idx];
+        if (!it) return;
+        if (locks.has(it.cat)) return;          /* 锁住的不换 */
+        const lib = libCache || {};
+        const words = lib[it.cat];
+        if (!Array.isArray(words) || !words.length) return;
+        let w = it.word;
+        for (let t = 0; t < 12 && w === it.word; t++) w = words[Math.floor(Math.random() * words.length)];
+        combo[idx] = { ...it, word: w };
         paint();
       });
     });
