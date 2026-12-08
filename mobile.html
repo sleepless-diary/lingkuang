@@ -225,7 +225,9 @@
       /* AI 对话：从右侧滑入的抽屉（第一百九十三轮，原来是从底部升起的 68% 面板） */
       .chat {
         position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
-        width: min(88vw, 430px); display: flex; flex-direction: column;
+        /* 宽度可变：拖左边那条把手拉宽/收窄，拉满就是全屏（第二百二十二轮） */
+        width: var(--chatw, min(88vw, 430px));
+        display: flex; flex-direction: column;
         background: var(--surface);
         border-left: 1px solid var(--border);
         box-shadow: -12px 0 30px rgba(0,0,0,.22);
@@ -235,6 +237,19 @@
         overflow: hidden;
       }
       .chat.is-on { transform: translateX(0); visibility: visible; }
+      /* 拖动把手：贴在右栏左边缘，按住往左拉 = 全屏，往右推 = 收回 */
+      .chat__grip {
+        position: absolute; left: 0; top: 0; bottom: 0; width: 18px; z-index: 6;
+        touch-action: none; cursor: ew-resize;
+      }
+      /* 全屏时把手要能看见，不然不知道能往回推 */
+      .chat__grip::after {
+        content: ''; position: absolute; left: 5px; top: 50%; transform: translateY(-50%);
+        width: 3px; height: 46px; border-radius: 3px;
+        background: var(--border);
+      }
+      /* 拖动中不要过渡，否则跟手会飘 */
+      .chat.is-drag { transition: none; }
       /* 会话抽屉：从 AI 抽屉的左边再滑一层出来（第二百零二轮）。
          比全屏跳转顺手 —— 关掉会话就回到刚才那段对话，上下文不丢。 */
       .sdrawer {

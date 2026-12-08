@@ -428,6 +428,7 @@ function renderShell(): void {
     <button class="ball" id="ball">AI</button>
     <div class="cmask" id="cmask"></div>
     <div class="chat" id="chat">
+      <div class="chat__grip" id="grip"></div>
       <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
       <div class="say">
@@ -474,6 +475,7 @@ function renderShell(): void {
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => { openChat(); });
   (document.getElementById('cx') as HTMLElement).addEventListener('click', () => { closeChat(); });
   (document.getElementById('cmask') as HTMLElement).addEventListener('click', () => { closeChat(); });
+  bindChatGrip();
   /* 引用按钮已去掉（第一百九十四轮）：发消息时自动带「我在看什么」，不用手动挑 */
   (document.getElementById('sname') as HTMLElement).addEventListener('click', () => { openSessDrawer(); });
   document.getElementById('msgs')?.addEventListener('click', (ev) => {
@@ -1388,6 +1390,63 @@ function docUp(): void {
 }
 
 /* ── AI 抽屉开关（第一百九十五／二百零五轮）── */
+/* ── 右栏拖动把手（第二百二十二轮）──
+   左边缘那条把手按住往左拖 = 逐渐全屏，松手吸附；全屏后在标题栏上右滑 = 退回 88vw。
+   ⚠️ 非全屏时**右滑不关闭** —— 浏览器从边缘右滑是「后退」，会直接把页面退掉，
+      那个手势留到套壳（Capacitor）之后再做。 */
+function bindChatGrip(): void {
+  const chat = document.getElementById('chat');
+  const grip = document.getElementById('grip');
+  if (!chat || !grip) return;
+  const HOME = 'min(88vw, 430px)';
+  const minW = (): number => Math.min(window.innerWidth * 0.55, 320);
+
+  let startX = 0, startW = 0, dragging = false;
+  grip.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    grip.setPointerCapture(ev.pointerId);
+    startX = ev.clientX;
+    startW = chat.getBoundingClientRect().width;
+    dragging = true;
+    chat.classList.add('is-drag');
+  });
+  grip.addEventListener('pointermove', (ev) => {
+    if (!dragging) return;
+    const w = startW - (ev.clientX - startX);          /* 往左拖 = 变宽 */
+    chat.style.setProperty('--chatw', Math.max(minW(), Math.min(window.innerWidth, w)) + 'px');
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    chat.classList.remove('is-drag');
+    const w = chat.getBoundingClientRect().width;
+    const full = w > window.innerWidth * 0.92;
+    chat.classList.toggle('is-full', full);
+    chat.style.setProperty('--chatw', full ? '100vw' : HOME);
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+
+  /* 全屏时：标题栏右滑退回（只在这一种情况下用右滑，避开浏览器后退） */
+  const head = chat.querySelector('.chat__head') as HTMLElement | null;
+  if (!head) return;
+  let hx = 0, hy = 0, armed = false;
+  head.addEventListener('pointerdown', (ev) => {
+    if ((ev.target as HTMLElement).closest('button')) return;
+    hx = ev.clientX; hy = ev.clientY; armed = true;
+  });
+  head.addEventListener('pointerup', (ev) => {
+    if (!armed) return;
+    armed = false;
+    const dx = ev.clientX - hx, dy = ev.clientY - hy;
+    if (!chat.classList.contains('is-full')) return;
+    if (dx > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      chat.classList.remove('is-full');
+      chat.style.setProperty('--chatw', HOME);
+    }
+  });
+}
+
 function openChat(): void {
   document.getElementById('chat')?.classList.add('is-on');
   document.getElementById('cmask')?.classList.add('is-on');
