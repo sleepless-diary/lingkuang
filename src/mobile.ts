@@ -1088,7 +1088,8 @@ async function openInspire(): Promise<void> {
         <button class="plain" id="insp-again">换一批</button>
         <button class="plain" id="insp-save">收藏这组</button>
         <button class="plain" id="insp-open">收藏 ${saves().length}</button>
-      </div>`;
+      </div>
+      <div class="colsec" id="colsec"></div>`;
 
     body.querySelectorAll<HTMLElement>('[data-recipe]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1115,6 +1116,202 @@ async function openInspire(): Promise<void> {
     });
     document.getElementById('insp-save')?.addEventListener('click', () => { pushSave(); paint(); });
     document.getElementById('insp-open')?.addEventListener('click', () => { openInspireSaves(); });
+    /* 配色区（从远控台搬过来的），跟灵感触发器共用这一页 */
+    const colsec = document.getElementById('colsec');
+    if (colsec) { try { renderColor(colsec); } catch (e) { console.error('[col]', e); } }
+  };
+  paint();
+}
+
+
+/* ── 配色（第二百五十八轮，从远控台搬过来）──
+   远控台那版有「模式 / 预设风格 / 偏向 / 色相 / 逐色锁 / 存风格」六件事，
+   手机这版保留前五件（存风格先不做，等有需要再说）。 */
+
+type Col = { hex: string; h: number; s: number; l: number };
+
+const COL_MODES: [string, string][] = [
+  ['mix', '混合'], ['mono', '单色'], ['analog', '邻近'],
+  ['comp', '互补'], ['split', '分裂'], ['triad', '三角'],
+];
+/** 预设风格：决定饱和/明度怎么取（远控台用 Palette.PRESETS，手机这边先用两组等效的） */
+const COL_STYLES: [string, boolean][] = [['日系软涂', true], ['浓烈', false]];
+
+function hsl2hex(h: number, s: number, l: number): string {
+  h = ((h % 360) + 360) % 360;
+  s = Math.max(0, Math.min(100, s)) / 100;
+  l = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+  const f = (v: number): string => {
+    const n = Math.max(0, Math.min(255, Math.round((v + m) * 255)));
+    return ('0' + n.toString(16)).slice(-2);
+  };
+  return ('#' + f(r) + f(g) + f(b)).toUpperCase();
+}
+
+function hex2hsl(hex: string): { h: number; s: number; l: number } {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  if (!m) return { h: 0, s: 0, l: 0 };
+  const r = parseInt(m[1], 16) / 255, g = parseInt(m[2], 16) / 255, b = parseInt(m[3], 16) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0, s = 0;
+  if (d > 1e-9) {
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return { h, s: s * 100, l: l * 100 };
+}
+
+/** 模式决定 5 个色位的色相关系 */
+function colHues(mode: string, base: number): number[] {
+  if (mode === 'mono') return [base, base, base, base, base];
+  if (mode === 'analog') return [base - 40, base - 20, base, base + 20, base + 40];
+  if (mode === 'comp') return [base, base, base + 180, base + 180, base];
+  if (mode === 'split') return [base, base + 150, base + 210, base + 165, base + 195];
+  if (mode === 'triad') return [base, base + 120, base + 240, base + 60, base + 180];
+  return [base, base + 28, base + 56, base + 180, base + 208];
+}
+
+function renderColor(body: HTMLElement): void {
+  const K = 'lk-col';
+  const st = (() => {
+    try { return JSON.parse(localStorage.getItem(K) || '{}') as Record<string, unknown>; } catch (e) { return {}; }
+  })();
+  let mode = String(st.mode || 'mix');
+  let soft = st.soft !== false;
+  let bias = Number(st.bias) || 0;                 /* 0..100，越右越往中心收 */
+  let hueLock: number | null = st.hue === '' || st.hue === undefined ? null : Number(st.hue);
+  let colors: Col[] = Array.isArray(st.colors) && (st.colors as Col[]).length === 5
+    ? (st.colors as Col[])
+    : [];
+  const locked = new Set<string>(Array.isArray(st.locked) ? (st.locked as string[]) : []);
+
+  const save = (): void => {
+    try {
+      localStorage.setItem(K, JSON.stringify({
+        mode, soft, bias, hue: hueLock === null ? '' : hueLock,
+        colors, locked: [...locked],
+      }));
+    } catch (e) { /* 无痕 */ }
+  };
+
+  const rollNow = (): void => {
+    const base = hueLock === null ? Math.random() * 360 : hueLock;
+    const hs = colHues(mode, base);
+    colors = hs.map((h, i) => {
+      const s = soft ? 26 + Math.random() * 20 : 55 + Math.random() * 30;
+      let l = soft ? 64 + i * 5 + Math.random() * 8 : 32 + i * 11;
+      /* 偏向：把明度往 60% 收 */
+      l = l + (60 - l) * (bias / 100) * 0.6;
+      const hex = hsl2hex(h, s, Math.min(93, l));
+      const c = hex2hsl(hex);
+      return { hex, h: Math.round(c.h), s: Math.round(c.s), l: Math.round(c.l) };
+    });
+    save();
+  };
+
+  if (!colors.length) rollNow();
+
+  const paint = (): void => {
+    body.innerHTML = `
+      <div class="col-modes">
+        ${COL_MODES.map(([k, t]) => `<button class="plain${mode === k ? ' is-on' : ''}" data-mode="${k}">${t}</button>`).join('')}
+      </div>
+      <div class="col-row">
+        <span class="col-lab">风格</span>
+        ${COL_STYLES.map(([t, sf]) => `<button class="plain${soft === sf ? ' is-on' : ''}" data-soft="${sf ? 1 : 0}">${t}</button>`).join('')}
+      </div>
+      <div class="col-row">
+        <span class="col-lab">偏向</span>
+        <input id="col-bias" type="range" min="0" max="100" step="5" value="${bias}" class="col-range" />
+        <button class="plain${hueLock !== null ? ' is-on' : ''}" id="col-hue-t">${hueLock === null ? '色相:自动' : `色相:${Math.round(hueLock)}°`}</button>
+      </div>
+      ${hueLock !== null ? `<div class="col-row"><input id="col-hue" type="range" min="0" max="360" step="5" value="${Math.round(hueLock)}" class="col-range" /></div>` : ''}
+      <div class="col-swatches">
+        ${colors.map((c, i) => `
+          <div class="swatch" data-copy="${c.hex}">
+            <div class="swatch__chip" style="background:${c.hex}"></div>
+            <div class="swatch__hex">${c.hex}</div>
+            <button class="swatch__lock${locked.has(c.hex) ? ' is-on' : ''}" data-lock="${i}">${locked.has(c.hex) ? '锁' : '换'}</button>
+          </div>`).join('')}
+      </div>
+      <div class="col-actions">
+        <button class="plain" id="col-roll">换一组</button>
+        <button class="plain" id="col-copy">复制整组</button>
+      </div>`;
+
+    body.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        mode = b.dataset.mode || 'mix';
+        locked.clear();
+        rollNow();
+        paint();
+      });
+    });
+    body.querySelectorAll<HTMLElement>('[data-soft]').forEach((b) => {
+      b.addEventListener('click', () => {
+        soft = b.dataset.soft === '1';
+        rollNow();
+        paint();
+      });
+    });
+    (document.getElementById('col-bias') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      bias = Number((e.target as HTMLInputElement).value) || 0;
+      rollNow();
+      paint();
+    });
+    document.getElementById('col-hue-t')?.addEventListener('click', () => {
+      hueLock = hueLock === null ? Math.round(colors[0]?.h || 200) : null;
+      paint();
+    });
+    (document.getElementById('col-hue') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+      hueLock = Number((e.target as HTMLInputElement).value);
+      rollNow();
+      paint();
+    });
+    body.querySelectorAll<HTMLElement>('[data-lock]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const i = Number(b.dataset.lock);
+        const c = colors[i];
+        if (!c) return;
+        if (locked.has(c.hex)) locked.delete(c.hex); else locked.add(c.hex);
+        save();
+        paint();
+      });
+    });
+    body.querySelectorAll<HTMLElement>('[data-copy]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const hex = b.dataset.copy || '';
+        void navigator.clipboard?.writeText(hex).then(() => {
+          const tip = document.getElementById('maptip');
+          if (tip) { tip.textContent = `已复制 ${hex}`; tip.style.display = 'block'; }
+        }).catch(() => { /* 没剪贴板就静默 */ });
+      });
+    });
+    document.getElementById('col-roll')?.addEventListener('click', () => {
+      /* 锁住的色位保留 */
+      const keep = colors.filter((c) => locked.has(c.hex));
+      rollNow();
+      if (keep.length) {
+        colors = colors.map((c, i) => (i < keep.length ? keep[i] : c));
+      }
+      save();
+      paint();
+    });
+    document.getElementById('col-copy')?.addEventListener('click', () => {
+      const all = colors.map((c) => c.hex).join(' ');
+      void navigator.clipboard?.writeText(all).catch(() => { /* 忽略 */ });
+    });
   };
   paint();
 }
