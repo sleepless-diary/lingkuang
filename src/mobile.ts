@@ -763,7 +763,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
         el.setAttribute('d', rg.path);
         el.setAttribute('fill', 'none');
         el.setAttribute('stroke', '#2a2018');
-        el.setAttribute('stroke-width', '0.0022');   /* viewBox 是 0..1，所以这是「图宽的 0.22%」，随缩放变粗 */
+        el.setAttribute('stroke-width', '0.0012');   /* viewBox 是 0..1，所以这是「图宽的 0.22%」，随缩放变粗 */
         
         el.setAttribute('stroke-linejoin', 'round');
         el.style.pointerEvents = 'stroke';
