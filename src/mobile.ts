@@ -267,7 +267,7 @@ function openCfg(): void {
    做法：手机这份第一次跟电脑分家时记下"基线"（`lk-phone-base-v1`），
    于是能算出**手机这边改了哪些**（手机 vs 基线）和**电脑那边改了哪些**（电脑 vs 基线），
    两边都改了的单独标出来 —— 而不是只说"两边不一样"。 */
-interface ReconRow { id: string; name: string; tag: 'add' | 'change' | 'del' }
+interface ReconRow { id: string; name: string; tag: 'add' | 'change' | 'del'; kind?: 'entry' | 'marker' }
 
 /** 对账按「世界 + 种类 + 名字」认人 —— **不能按 id**：
    手机上新建的条目 id 是本机生成的，推到电脑后电脑会分配自己的 uid，按 id 比会当成两条不同的东西。 */
@@ -297,6 +297,32 @@ function sameEntry(a: Entry, b: Entry): boolean {
     && (a.year ?? 0) === (b.year ?? 0);
 }
 
+/** 地图标记：按「世界 / 地图 / 标记名」认（标记本身没有 id 概念） */
+function markedSet(s: State | null): Set<string> {
+  const out = new Set<string>();
+  for (const w of s?.worlds || []) {
+    for (const m of w.maps || []) {
+      for (const k of m.markers || []) out.add(`${w.name}\u0000${m.name}\u0000${k.label}`);
+    }
+  }
+  return out;
+}
+
+/** base → cur 里多出来的标记 */
+function diffMarkers(base: State | null, cur: State | null): ReconRow[] {
+  const b = markedSet(base);
+  const out: ReconRow[] = [];
+  for (const w of cur?.worlds || []) {
+    for (const m of w.maps || []) {
+      for (const k of m.markers || []) {
+        const key = `${w.name}\u0000${m.name}\u0000${k.label}`;
+        if (!b.has(key)) out.push({ id: key, name: k.label, tag: 'add', kind: 'marker' });
+      }
+    }
+  }
+  return out;
+}
+
 /** base → cur 的变化：新增 / 改过 / 删掉 */
 function diffPair(base: Map<string, Entry>, cur: Map<string, Entry>): ReconRow[] {
   const out: ReconRow[] = [];
@@ -314,7 +340,7 @@ function reconRowsHtml(rows: ReconRow[]): string {
   const cap = rows.slice(0, 20);
   const more = rows.length > cap.length ? `<p class="cfghint" style="margin:4px 0 0">…还有 ${rows.length - cap.length} 条</p>` : '';
   const sign = { add: '+', change: '~', del: '−' } as const;
-  return cap.map((r) => `<div class="recon-row"><span class="tag">${sign[r.tag]}</span><span class="nm">${escapeHtml(r.name)}</span></div>`).join('') + more;
+  return cap.map((r) => `<div class="recon-row"><span class="tag">${sign[r.tag]}</span><span class="nm">${escapeHtml(r.name)}${r.kind === 'marker' ? '<i class="recon-mark">标记</i>' : ''}</span></div>`).join('') + more;
 }
 
 /** 对账那一块最后一句回执（推完之后重画会把它冲掉，所以记在外面，重画时补回去） */
@@ -339,7 +365,8 @@ async function renderRecon(): Promise<void> {
   const phoneChanges = ((): ReconRow[] => {
     if (!base || !phone) return [];
     const rows = diffPair(entryMapOf(base), entryMapOf(phone));
-    return rows.filter((r) => r.tag !== 'del');      /* 手机上删掉的先不推（电脑那边删了文件进回收站，不可逆） */
+    /* 标记也一起算（第三百二十二轮）：手机上标的点要出现在"手机这边"，推的时候也带上 */
+    return rows.filter((r) => r.tag !== 'del').concat(diffMarkers(base, phone));
   })();
   const upLabel = phoneChanges.length ? `手机 → 电脑（${phoneChanges.length} 条）` : '手机 → 电脑';
   const btns = `
@@ -356,8 +383,8 @@ async function renderRecon(): Promise<void> {
     const pm = entryMapOf(phone);
     const dm = entryMapOf(desk);
     const bm = entryMapOf(base);
-    const phoneRows = diffPair(bm, pm);
-    const deskRows = diffPair(bm, dm);
+    const phoneRows = diffPair(bm, pm).concat(diffMarkers(base, phone));
+    const deskRows = diffPair(bm, dm).concat(diffMarkers(base, desk));
     /* 两边都动过的：id 同时出现在两边的变化里 */
     const pIds = new Set(phoneRows.filter((r) => r.tag !== 'del').map((r) => r.id));
     const both = deskRows.filter((r) => pIds.has(r.id));
@@ -395,7 +422,7 @@ async function renderRecon(): Promise<void> {
       if (!phoneChanges.length) return;
       if (!armed) { armed = true; up.textContent = '再点一次：推到电脑上'; return; }
       const pm = entryMapOf(loadOwnState());
-      const items = phoneChanges.map((r) => {
+      const items = phoneChanges.filter((r) => r.kind !== 'marker').map((r) => {
         const e = pm.get(r.id);
         return {
           world: e?.world || '',

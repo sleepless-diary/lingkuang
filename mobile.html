@@ -477,7 +477,7 @@
 
       /* 区域/开放线（第三百二十轮）：跟底图同层，归一化坐标直接贴 */
       .mapshapes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-      .mapmark { cursor: pointer; }      /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
+      .mapmark { cursor: pointer; }      .recon-mark { margin-left: 6px; font-size: 10px; font-style: normal; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 5px; }      /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
          AI 抽屉开着的时候它挂在抽屉里（输入框上方留一段空），否则飘在页面偏下的位置 ——
          不贴底、不占满宽，出现几秒自己淡出。 */
       .undo {
