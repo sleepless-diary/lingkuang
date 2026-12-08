@@ -610,21 +610,11 @@ export interface MapLine { id: string; kind: string; points: [number, number][];
  *  ⭐ 这是「把 B（world-map 的图层）整合进 A（灵框地图页）」的第一步：先能看。
  *     之后再把 regions / markers / paths 叠上去，以及多层叠加。 */
 const MAP_LAYERS: { tag: string; label: string }[] = [
+  /* 只留「干净」的图层：无字、4096、且**不带区界**。
+     旧的 12 张（v8/v9/v19…）当年出图时就把文字和区界画进去了，
+     再叠一次矢量就是两条线、又粗又糊 —— 全部撤掉（用户 2026-12-08 确认）。 */
   { tag: 'base', label: '地形' },
-  { tag: 'v8-hypsometric', label: '地形分层' },
-  { tag: 'v8-class', label: '生物群系' },
-  { tag: 'v9-terrain-ice', label: '地形与冰盖' },
-  { tag: 'v9-climate', label: '气候带' },
-  { tag: 'v9-precip', label: '降水' },
-  { tag: 'v9-temp', label: '温度' },
-  { tag: 'v28-bathy', label: '海底地形' },
-  { tag: 'v33-currents', label: '洋流' },
-  { tag: 'v33-sst', label: '海表温度' },
-  { tag: 'v25-plates', label: '板块' },
-  { tag: 'v19-sites', label: '遗址' },
   { tag: 'v20-regions', label: '区域' },
-  { tag: 'v22-routes', label: '路线' },
-  { tag: 'v25-caverns', label: '洞窟' },
 ];
 
 
