@@ -110,7 +110,7 @@ function openCfg(): void {
     <div class="sheet__body">
       <div class="cfgrow">
         <label class="cfglab">供应商</label>
-        <div class="bar-picker cfgin" id="cfprov"></div>
+        <div class="bar-picker" id="cfprov"></div>
       </div>
       <div class="cfgrow">
         <label class="cfglab">Base URL</label>
@@ -122,12 +122,12 @@ function openCfg(): void {
       </div>
       <div class="cfgrow">
         <label class="cfglab">模型</label>
-        <div class="bar-picker cfgin" id="cfmodel"></div>
+        <div class="bar-picker" id="cfmodel"></div>
         <button class="plain cfgmini" id="cfreload">重新获取列表</button>
       </div>
       <div class="cfgrow">
         <label class="cfglab">用谁的 AI</label>
-        <div class="bar-picker cfgin" id="cfwhere"></div>
+        <div class="bar-picker" id="cfwhere"></div>
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
       <button class="plain cfgbtn" id="cfsave">保存</button>
@@ -138,13 +138,14 @@ function openCfg(): void {
 
   /* 当前选中的模型（picker 是自绘的，得自己拿住这个值） */
   let curModel = c.model || '';
+  let curProv = c.provider || Object.keys(PRESETS)[0];
   /** 用 Key 去拉模型列表（OpenAI 兼容的 GET /models）。回来之前先放当前值。 */
   const fillModels = (list: string[], keep: string) => {
     const host = q<HTMLElement>('cfmodel');
     const all = keep && !list.includes(keep) ? [keep, ...list] : list;
     curModel = keep || all[0] || '';
     if (!all.length) {
-      host.innerHTML = '<div class="col-picker"><span style="opacity:.5">先填 Key 再获取</span><span class="col-picker__caret">▾</span></div>';
+      host.innerHTML = '<div class="plain col-picker"><span style="opacity:.5">先填 Key 再获取</span><span class="col-picker__caret">▾</span></div>';
       return;
     }
     mountPicker(host, all.map((m) => ({ value: m, label: m })), curModel, (v) => { curModel = v; });
@@ -155,8 +156,9 @@ function openCfg(): void {
   mountPicker(
     q<HTMLElement>('cfprov'),
     provNames.map((k) => ({ value: k, label: k })),
-    c.provider || provNames[0],
+    curProv,
     (v) => {
+      curProv = v;
       const p = PRESETS[v];
       if (p && p.baseUrl) {
         q<HTMLInputElement>('cfbase').value = p.baseUrl;
@@ -208,7 +210,8 @@ function openCfg(): void {
   q<HTMLInputElement>('cfkey').onchange = () => { void fetchModels(); };
   q<HTMLElement>('cfsave').onclick = () => {
     const next: AiCfg = {
-      provider: q<HTMLSelectElement>('cfprov').value,
+      /* picker 是自绘的，值在 curProv 里（原来读 div.value ⇒ 永远是 undefined） */
+      provider: curProv,
       baseUrl: q<HTMLInputElement>('cfbase').value.trim(),
       apiKey: q<HTMLInputElement>('cfkey').value.trim(),
       model: curModel,
@@ -547,7 +550,7 @@ function syncTabs(): void {
   if (vw) vw.textContent = codexView === 'list' ? '图' : '列表';
   /* 顶栏下拉：设定库/地图/实验室 = 选**世界**；时间线页 = 选**时间线**（一条轴一个世界）
      （第二百二十五／二十七轮） */
-  const sel = document.getElementById('w') as HTMLSelectElement | null;
+  const sel = document.getElementById('w') as HTMLElement | null;
   /* 顶栏三套控件：设定库=搜索框；时间线=世界·时间线；地图=图层+矢量开关；其余=世界 */
   if (sel) sel.style.display = tab === 'timeline' ? '' : 'none';
   const lw = document.getElementById('lw');
@@ -610,12 +613,8 @@ function worldsWithEvents(): string[] {
     .map((w) => w.name);
 }
 
-function renderWorlds(): void {
-  const sel = document.getElementById('w') as HTMLSelectElement | null;
-  if (!sel || !state) return;
-  sel.innerHTML = state.worlds.map((w, i) => `<option value="${i}"${i === activeWorld ? ' selected' : ''}>${escapeHtml(w.name)}</option>`).join('');
-}
-
+/* 世界下拉改成自绘浮层后（第二百六十三轮），这里不再往 div 里写 <option> ——
+   选项由 syncTabs() 里的 mountPicker 负责。留着这个空调用点只为标记位置。 */
 function renderView(): void {
   const box = document.getElementById('view');
   if (!box) return;
@@ -759,7 +758,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
     </div>`;
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
-  const sel = document.getElementById('lw') as HTMLSelectElement | null;
+  const sel = document.getElementById('lw') as HTMLElement | null;
   const subbar = document.querySelector('.bar') as HTMLElement | null;
   if (!wrap || !img) return;
 
@@ -900,16 +899,8 @@ async function renderMap(box: HTMLElement): Promise<void> {
     });
   }
 
-  let sel2 = sel;
-  if (sel2) {
-    sel2.addEventListener('change', () => {
-      const t = sel2.value;
-      try { localStorage.setItem('lk-map-layer', t); } catch (e) { /* 无痕 */ }
-      img.src = mapSrc(t);
-      /* 换图层保持当前视野 */
-      img.addEventListener('load', () => { measure(); clamp(); paint(); }, { once: true });
-    });
-  }
+  /* 图层切换走 mountPicker 的回调（换图层 = 重新 renderMap）。
+     原来这里还挂着 `change` 监听读 div.value —— 自绘浮层根本没有这个事件，是旧 select 的残留。 */
 
   /* ── 手势：单指拖 / 双指缩放（自己算，浏览器已经不让缩页面了）── */
   const pts = new Map<number, { x: number; y: number }>();
@@ -2197,7 +2188,7 @@ async function load(force = false): Promise<void> {
     graphCache = null;
     applyTheme(local.theme);
     if (!document.getElementById('view')) renderShell();
-    renderWorlds();
+    syncTabs();          /* 世界下拉由 mountPicker 画（换过数据源要重挂） */
     renderView();
     paintSessionName();
     return;
@@ -2230,7 +2221,7 @@ async function load(force = false): Promise<void> {
      用户 2026-12-08 报的就是这个。 */
   const firstPaint = !document.getElementById('view');
   if (firstPaint) renderShell();
-  renderWorlds();
+  syncTabs();          /* 世界下拉由 mountPicker 画（换过数据源要重挂） */
   renderView();
   paintSessionName();
   if (firstPaint) renderMsgs();
