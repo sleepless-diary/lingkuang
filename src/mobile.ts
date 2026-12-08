@@ -255,15 +255,29 @@ function openCfg(): void {
    两边都改了的单独标出来 —— 而不是只说"两边不一样"。 */
 interface ReconRow { id: string; name: string; tag: 'add' | 'change' | 'del' }
 
-function entryMapOf(s: State | null): Map<string, Entry> {
-  const m = new Map<string, Entry>();
-  for (const w of s?.worlds || []) for (const e of w.entries || []) m.set(String(e.id), e);
+/** 对账按「世界 + 种类 + 名字」认人 —— **不能按 id**：
+   手机上新建的条目 id 是本机生成的，推到电脑后电脑会分配自己的 uid，按 id 比会当成两条不同的东西。 */
+function entryKey(world: string, kind: string, name: string): string {
+  return `${world}\u0000${kind}\u0000${name}`;
+}
+
+function entryMapOf(s: State | null): Map<string, Entry & { world: string }> {
+  const m = new Map<string, Entry & { world: string }>();
+  for (const w of s?.worlds || []) {
+    for (const e of w.entries || []) m.set(entryKey(w.name, e.kind || 'entity', e.name), { ...e, world: w.name });
+  }
   return m;
+}
+
+/** 正文比对前先归一：电脑那边的 `text` 是"frontmatter 之后原样"（带 `#正文：` 那行），
+    手机这边只有正文 —— 不比归一的话，推过去之后会显示成"两边都改过"。 */
+function normDoc(t: string): string {
+  return String(t || '').replace(/^\s*#正文[：:]\s*/, '').replace(/\r\n/g, '\n').trim();
 }
 
 function sameEntry(a: Entry, b: Entry): boolean {
   return a.name === b.name
-    && String(a.text || '') === String(b.text || '')
+    && normDoc(String(a.text || '')) === normDoc(String(b.text || ''))
     && (a.type || '') === (b.type || '')
     && (a.timeline || '') === (b.timeline || '')
     && (a.year ?? 0) === (b.year ?? 0);
@@ -289,6 +303,9 @@ function reconRowsHtml(rows: ReconRow[]): string {
   return cap.map((r) => `<div class="recon-row"><span class="tag">${sign[r.tag]}</span><span class="nm">${escapeHtml(r.name)}</span></div>`).join('') + more;
 }
 
+/** 对账那一块最后一句回执（推完之后重画会把它冲掉，所以记在外面，重画时补回去） */
+let reconNote = '';
+
 async function renderRecon(): Promise<void> {
   const host = document.getElementById('recon');
   if (!host) return;
@@ -305,11 +322,18 @@ async function renderRecon(): Promise<void> {
     desk = d && d.ok ? d : null;
   } catch (e) { desk = null; }
   if (!host.isConnected) return;
+  const phoneChanges = ((): ReconRow[] => {
+    if (!base || !phone) return [];
+    const rows = diffPair(entryMapOf(base), entryMapOf(phone));
+    return rows.filter((r) => r.tag !== 'del');      /* 手机上删掉的先不推（电脑那边删了文件进回收站，不可逆） */
+  })();
+  const upLabel = phoneChanges.length ? `手机 → 电脑（${phoneChanges.length} 条）` : '手机 → 电脑';
   const btns = `
     <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
       <button class="plain cfgmini" id="reconDown">电脑 → 手机（整份）</button>
-      <button class="plain cfgmini" id="reconUp" disabled title="电脑侧还没开接收通道">手机 → 电脑</button>
-    </div>`;
+      <button class="plain cfgmini" id="reconUp"${phoneChanges.length ? '' : ' disabled'}>${upLabel}</button>
+    </div>
+    <p class="cfghint" id="reconMsg" style="margin:6px 0 0"></p>`;
   if (!desk) {
     host.innerHTML = `<p class="cfghint" style="margin:0">连不上电脑，现在只能看手机这份。</p>${btns}`;
   } else if (!base) {
@@ -343,6 +367,81 @@ async function renderRecon(): Promise<void> {
       void load(true);
       const pk = document.getElementById('cfg');
       if (pk) window.setTimeout(() => pk.classList.remove('is-on'), 500);
+    };
+  }
+
+  /* 手机 → 电脑：把手机这边改过的条目推过去（正文 + 名字 + 类型/年份）。
+     推完把基线挪到手机现在这份 —— 再对账时这边就算"已经同步过了"。 */
+  const up = document.getElementById('reconUp') as HTMLButtonElement | null;
+  const msg = document.getElementById('reconMsg');
+  if (msg && reconNote) msg.textContent = reconNote;      /* 重画之后把上一条回执补回去 */
+  if (up && msg) {
+    let armed = false;
+    up.onclick = async () => {
+      if (!phoneChanges.length) return;
+      if (!armed) { armed = true; up.textContent = '再点一次：推到电脑上'; return; }
+      const pm = entryMapOf(loadOwnState());
+      const items = phoneChanges.map((r) => {
+        const e = pm.get(r.id);
+        return {
+          world: e?.world || '',
+          kind: e?.kind || 'entity',
+          name: e?.name || r.name,
+          type: e?.type,
+          timeline: e?.timeline,
+          year: e?.year,
+          doc: e?.text || '',
+        };
+      });
+      up.disabled = true;
+      msg.textContent = '正在推……';
+      reconNote = msg.textContent;
+      try {
+        const res = await api('/api/apply', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        const data = (await res.json()) as { ok?: boolean; applied?: number; created?: number; updated?: number; skipped?: string[]; error?: string };
+        if (!data.ok) {
+          msg.textContent = '没推过去：' + (data.error || '电脑那边拒绝了');
+          reconNote = msg.textContent;
+          up.disabled = false;
+          return;
+        }
+        const skipped = data.skipped && data.skipped.length ? `；跳过 ${data.skipped.length} 条（${data.skipped.slice(0, 2).join('；')}）` : '';
+        msg.textContent = `推过去 ${data.applied || 0} 条（新建 ${data.created || 0} / 更新 ${data.updated || 0}）${skipped}`;
+        reconNote = msg.textContent;
+        /* 基线 = 手机这份 ∪ 电脑独有的条目。
+           ⚠️ 不能直接拿刚拉的 /api/state 当基线：派生索引要等 vault 落盘才刷新，
+           刚推过去的那条可能还不在里面 ⇒ 下次对账会把它算成"两边都改过"。
+           手机这份是刚推出去的内容，以它为准，再补上电脑那边有、手机没有的。 */
+        try {
+          const fresh = await api('/api/state');
+          const d2 = (fresh.ok ? await fresh.json() : null) as State | null;
+          const own = loadOwnState();
+          if (own) {
+            const merged = JSON.parse(JSON.stringify(own)) as State;
+            if (d2 && d2.ok) {
+              const have = new Set<string>();
+              for (const w of merged.worlds) for (const e of w.entries) have.add(entryKey(w.name, e.kind || 'entity', e.name));
+              for (const w of d2.worlds) {
+                let tw = merged.worlds.find((x) => x.name === w.name);
+                if (!tw) { tw = { name: w.name, entries: [] }; merged.worlds.push(tw); }
+                for (const e of w.entries) {
+                  if (!have.has(entryKey(w.name, e.kind || 'entity', e.name))) tw.entries.push({ ...e });
+                }
+              }
+            }
+            localStorage.setItem(BASE_KEY, JSON.stringify(merged));
+          }
+        } catch (e) { /* 拉不到就算了，下次对账会重新算 */ }
+        window.setTimeout(() => { void renderRecon(); }, 900);
+      } catch (e) {
+        msg.textContent = '没推过去：' + (e instanceof Error ? e.message : String(e));
+        reconNote = msg.textContent;
+        up.disabled = false;
+      }
     };
   }
 }

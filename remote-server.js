@@ -62,7 +62,7 @@ function readBody(req, limit = 200 * 1024) {
  * @returns {{ server: import('http').Server, close: () => void }}
  */
 function createRemoteServer(opts) {
-  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo, onSessions } = opts;
+  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo, onSessions, onApply } = opts;
   const bind = String(opts.bind || '0.0.0.0');   /* 桌面应用只给回环；对外那一层交给 remote-service.js */
 
   const authed = (req, url) => {
@@ -139,6 +139,24 @@ function createRemoteServer(opts) {
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch (e) { body = {}; }
         const r = onUndo ? await onUndo(String(body.id || '')) : { ok: false, error: '没接' };
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(r));
+        return;
+      }
+
+      if (url.pathname === '/api/apply' && req.method === 'POST') {
+        /* 手机把「手机这边改过的条目」推给电脑（第三百一十四轮）。
+           这里**不写文件** —— 跟 /api/say 一样转给渲染进程，由它走 store/actions 落盘。 */
+        const raw = await readBody(req);
+        let body = {};
+        try { body = JSON.parse(raw || '{}'); } catch (e) { body = {}; }
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (!items.length) {
+          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: '没有要推的条目' }));
+          return;
+        }
+        const r = onApply ? await onApply({ items }) : { ok: false, error: '桌面版本太旧，没有接收通道' };
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(r));
         return;

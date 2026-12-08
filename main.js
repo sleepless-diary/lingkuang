@@ -1205,6 +1205,7 @@ let remote = null;
 let remoteTheme = '';            /* 桌面当前主题（渲染进程上报）—— 手机跟着用同一套 */
 const remotePending = new Map();
 const undoPending = new Map();
+const applyPending = new Map();
 
 ipcMain.on('remote:theme', (e, id) => { remoteTheme = String(id || ''); });
 
@@ -1256,6 +1257,22 @@ function remoteSay(text, emit, session) {
   });
 }
 
+/** 手机把「它那边改过的条目」推过来（第三百一十四轮）。
+ *  ⚠️ 这里**不碰文件**：只转给渲染进程，由它走 store/actions 落库（写盘仍然只有那一条路）。 */
+function remoteApply(payload) {
+  const win = mainWin;
+  if (!win || win.isDestroyed()) return Promise.resolve({ ok: false, error: '桌面窗口没开着' });
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => {
+      applyPending.delete(id);
+      resolve({ ok: false, error: '桌面没响应（30 秒）' });
+    }, 30 * 1000);
+    applyPending.set(id, { resolve, timer });
+    win.webContents.send('remote:apply', { id, items: payload && payload.items ? payload.items : [] });
+  });
+}
+
 ipcMain.on('remote:event', (e, msg) => {
   /* 撤回的回执走另一张表（它挂在 /api/undo 那次请求上，不挂在某一问上） */
   const u = msg && undoPending.get(msg.id);
@@ -1263,6 +1280,16 @@ ipcMain.on('remote:event', (e, msg) => {
     clearTimeout(u.timer);
     undoPending.delete(msg.id);
     u.resolve(msg.event === 'undone' ? { ok: true } : { ok: false, error: (msg.data || {}).message || '撤回失败' });
+    return;
+  }
+  /* 手机推过来的条目：一条回执（第三百一十四轮） */
+  const a = msg && applyPending.get(msg.id);
+  if (a && (msg.event === 'applied' || msg.event === 'apply-fail')) {
+    clearTimeout(a.timer);
+    applyPending.delete(msg.id);
+    a.resolve(msg.event === 'applied'
+      ? Object.assign({ ok: true }, msg.data || {})
+      : { ok: false, error: (msg.data || {}).message || '推不过去' });
     return;
   }
   const p = msg && remotePending.get(msg.id);
@@ -1360,7 +1387,7 @@ function remoteSessions(op) {
 
 /* 对外那一层已经挪到独立进程（remote-service.js）：桌面应用只监听回环，
    手机连的是 node 那个进程 —— Windows 防火墙里放行的是 node.exe，不是 electron.exe。 */
-const APP_REMOTE_PORT = 8788;
+const APP_REMOTE_PORT = Number(process.env.LK_APP_PORT || 8788);   /* 测试实例可以用环境变量错开端口 */
 const PUBLIC_REMOTE_PORT = 8789;
 
 function startRemote() {
@@ -1380,6 +1407,7 @@ function startRemote() {
     onUndo: remoteUndo,
     onSessions: remoteSessions,
     onSay: remoteSay,
+    onApply: remoteApply,
   });
   return remote;
 }

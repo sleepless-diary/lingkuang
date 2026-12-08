@@ -16,6 +16,7 @@ import { ensureAgentStore, isAgentRunning, pushAgentMessage, runTurn, setAgentSe
 import { setNavigateHandler } from './agent-tools';
 import { listSessions, createSession, renameSession } from './ai-sessions';
 import { diffWorldsets, changeLabel } from './agent-diff';
+import { applyRemoteItems, type RemoteApplyItem } from './remote-apply';
 import { removeEntity, removeNode } from '../store/actions';
 import type { Store } from '../store/store';
 import type { ChatMsg } from './ai';
@@ -24,6 +25,7 @@ interface RemoteApi {
   onRemoteSessions?: (cb: (msg: { id: string; op?: { kind: string; name?: string; id?: string } }) => void) => void;
   onRemoteSay?: (cb: (msg: { id: string; text: string; session?: string }) => void) => void;
   onRemoteUndo?: (cb: (msg: { id: string }) => void) => void;
+  onRemoteApply?: (cb: (msg: { id: string; items: RemoteApplyItem[] }) => void) => void;
   remoteEmit?: (payload: { id: string; event: string; data?: unknown }) => void;
 }
 
@@ -83,8 +85,18 @@ export function mountRemoteBridge(store: Store): void {
     }
   });
 
-  api.onRemoteSessions?.(({ id, op }) => {
-    const emit2 = (data: unknown) => emit({ id, event: 'sessions', data });
+  /* 手机在对账里点「手机 → 电脑」：把那边改过的条目写到这边（第三百一十四轮）。
+     走 store.update（= 一次撤销步），不碰文件 —— 落盘还是 src/main.ts 那套。 */
+  api.onRemoteApply?.(({ id, items }) => {
+    try {
+      const r = applyRemoteItems(store, Array.isArray(items) ? items : []);
+      emit({ id, event: 'applied', data: r });
+    } catch (e) {
+      emit({ id, event: 'apply-fail', data: { message: e instanceof Error ? e.message : String(e) } });
+    }
+  });
+
+  api.onRemoteSessions?.(({ id, op }) => {    const emit2 = (data: unknown) => emit({ id, event: 'sessions', data });
     try {
       if (op && op.kind === 'new') {
         createSession(String(op.name || '新会话'), 'character');

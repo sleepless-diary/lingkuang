@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   /* 手机远端（第一百七十四轮）：主进程把手机说的那句转进来，这一侧把过程/回复转回去；
      `remoteInfo` 用来在桌面显示"手机地址 + 配对码" */
   onRemoteSay: (cb) => { ipcRenderer.on('remote:say', (_e, msg) => cb(msg)); },
+  onRemoteApply: (cb) => { ipcRenderer.on('remote:apply', (_e, msg) => cb(msg)); },
   onRemoteUndo: (cb) => { ipcRenderer.on('remote:undo', (_e, msg) => cb(msg)); },
   onRemoteSessions: (cb) => { ipcRenderer.on('remote:sessions', (_e, msg) => cb(msg)); },
   remoteEmit: (payload) => ipcRenderer.send('remote:event', payload),

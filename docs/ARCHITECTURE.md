@@ -4228,3 +4228,29 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
 - **手机**：聊天头右侧显示会话名，点开是列表（切 / 新建 / 改名），选中记在 localStorage。
 
 守卫：`/api/sessions` 三件套（列 / 新建 / 改名）实测通过。
+
+## 2026-12-08 · 手机：对账 + 「手机 → 电脑」通道（第三百一十三～十四轮）
+
+手机是一份**独立的世界**（`docs/OFFLINE-2026-12-07.md`），跟电脑互不影响，需要时对账。
+
+- **基线**：`src/mobile.ts` 在手机第一次写之前把当时那份 state 存进 `lk-phone-base-v1`；
+  之后「手机 vs 基线」= 手机这边改了什么，「电脑 vs 基线」= 电脑那边改了什么，两边都动过的单独列出。
+  认人按**世界 + 种类 + 名字**（不能按 id：手机新建的条目推过去后电脑会分配自己的 uid）；
+  正文比对前先 `normDoc()`（电脑那边的 text 带 `#正文：` 那行，不比归一永远"两边都不同"）。
+- **设置页**（AI 设置 →「对账（手机 ↔ 电脑）」）：N/N/N 一行汇总 + 逐条 `+ ~ −`；
+  「电脑 → 手机（整份）」= 清掉 own/base 再 `load(true)`；「手机 → 电脑（N 条）」把手机这边的增改推过去。
+- **接收通道**（写盘仍然只有一条路，远端不碰文件）：
+  `POST /api/apply {items:[{world,kind,name,type,timeline,year,doc}]}`
+  → `remote-server.js` → `main.js` 的 `remoteApply()`（`applyPending` + 45s 兜底）
+  → `webContents.send('remote:apply')` → `src/ui/remote-apply.ts` 的 `applyRemoteItems()`
+  在**一次 `store.update`** 里建/改（= 一步撤销）→ 回 `remote:event {event:'applied'}`。
+  按名字认人：同名实体/同标题节点改正文，没有就新建；实体挂到同名类型上（没有就用第一个类型）；
+  时间线找不到就**跳过并报出来**，不替用户凭空造时间线。
+- **推完基线**：= 手机这份 ∪ 电脑独有的条目（不能直接用刚拉的 `/api/state`：派生索引要等 vault
+  落盘才刷新，刚推过去那条可能还不在里面，会被算成"两边都改过"）。
+
+守卫：`node tools/e2e/remote-apply.cjs` —— 起隔离实例（`LK_APP_PORT=8798` + 独立 userData/vault），
+推一条 → `created:1`；再推同名改了正文 → `updated:1`、vault 里的 md 也换成新版；
+没有的时间线 → `skipped` 说清楚。整页链路另用 8799 的 remote-service 实跑过：
+手机上建条目 → 推 → 桌面 vault 出现 `第一世界/_设定/角色/全链路xxxxx.md`，对账归零。
+⚠️ 起测试实例前必须 `delete env.ELECTRON_RUN_AS_NODE`（这个环境里带着它，electron 会当纯 node 跑）。
