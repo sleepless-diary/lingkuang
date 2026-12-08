@@ -685,8 +685,14 @@ async function renderMap(box: HTMLElement): Promise<void> {
   };
 
   const plane = document.getElementById('mapplane') as HTMLElement | null;
+  /* ⚠️ 这里**不能**用 transform: scale()：那会把 mapplane（含 SVG 轮廓）
+     合成成一个图层再放大，整个图层被光栅化 ⇒ 连矢量边缘都会糊（用户 2026-12-08 报的正是这个）。
+     改成直接设宽度 —— 浏览器按新尺寸重新采样，SVG 也按 viewBox 重新绘制，才是真矢量。 */
   const paint = (): void => {
-    if (plane) plane.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+    if (!plane) return;
+    plane.style.width = `${iw * z}px`;
+    plane.style.left = `${tx}px`;
+    plane.style.top = `${ty}px`;
   };
 
   const reset = (): void => {
