@@ -2549,7 +2549,17 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
                 content?: string; reasoning_content?: string; reasoning?: string; thinking?: string;
               };
               /* 调试：打开 ?dbg=1 就能在控制台看到原始 SSE 行，用来查思考内容到底在哪个字段 */
-              if (DEBUG_SSE) console.log('[sse]', d.slice(0, 200));
+              if (DEBUG_SSE) {
+                /* 只看 delta 里有哪些字段 —— 完整 JSON 太长，关键就是字段名 */
+                const dd = (j.choices?.[0]?.delta || {}) as Record<string, unknown>;
+                const keys = Object.keys(dd);
+                const preview: Record<string, string> = {};
+                for (const k of keys) {
+                  const v = dd[k];
+                  preview[k] = typeof v === 'string' ? v.slice(0, 60) : JSON.stringify(v).slice(0, 60);
+                }
+                console.log('[sse] keys=' + JSON.stringify(keys), preview);
+              }
               /* R1 先吐一大段 reasoning_content（思考过程），**然后**才吐正文。
                  原来只接 content ⇒ 思考阶段屏幕上一直空白，正文一到就是整坨蹦出来。
                  现在思考也驱动重绘（用「想…」占位），打字感就连续了。 */
