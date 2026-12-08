@@ -424,8 +424,8 @@ function renderShell(): void {
       <h1>灵框</h1>
       <input id="q" class="searchbox codex-only" placeholder="搜名字或正文" autocomplete="off" value="${escapeHtml(query)}" />
       <button class="plain codex-only" id="vw">${codexView === 'list' ? '图' : '列表'}</button>
-      <select id="w" class="other-only"></select>
-      <select id="lw" class="map-only"></select>
+      <div class="bar-picker other-only" id="w"></div>
+      <div class="bar-picker map-only" id="lw"></div>
       <button class="plain map-only" id="vec" aria-label="矢量层">矢量</button>
       <button class="plain" id="gear" aria-label="设置" style="display:none">
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v0a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
@@ -464,21 +464,6 @@ function renderShell(): void {
     </div>
     <div class="sheet" id="cfg"></div>`;
   /* 设定库页没有下拉框（世界走面包屑）；时间线页的下拉选的是**时间线**，其余三格选世界 */
-  document.getElementById('w')?.addEventListener('change', (e) => {
-    const v = (e.target as HTMLSelectElement).value;
-    if (tab === 'timeline') {
-      const [w, t] = String(v).split('|');
-      tlWorld = w || '';
-      pickTimeline = t || '';
-      renderView();
-      return;
-    }
-    activeWorld = Number(v) || 0;
-    graphCache = null;
-    folder = '';          /* 换世界回根，别停在上一个世界的同名文件夹里 */
-    query = '';
-    renderView();
-  });
   /* 刷新按钮已去掉（第一百八十五轮）：进页面会自动拉一次，需要时下拉或重开 */
   document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => {
     b.addEventListener('click', () => {
@@ -563,13 +548,20 @@ function syncTabs(): void {
         tlWorld = w;
         pickTimeline = t;
       }
-      sel.innerHTML = opts
-        .map((o) => `<option value="${escapeHtml(o.val)}"${o.val === shown ? ' selected' : ''}>${escapeHtml(o.label)}</option>`)
-        .join('');
+      mountPicker(sel as unknown as HTMLElement, opts.map((o) => ({ value: o.val, label: o.label })), shown, (v) => {
+        const [w, t] = v.split('|');
+        tlWorld = w || '';
+        pickTimeline = t || '';
+        renderView();
+      });
     } else {
+      /* 非时间线/地图页：这个世界下拉也走浮层 */
       const cur = codexWorld();
       const idx = state.worlds.findIndex((x) => x.name === cur);
-      if (idx >= 0) sel.value = String(idx);
+      mountPicker(sel as unknown as HTMLElement,
+        state.worlds.map((w, i) => ({ value: String(i), label: w.name })),
+        idx >= 0 ? String(idx) : '0',
+        (v) => { activeWorld = Number(v) || 0; graphCache = null; folder = ''; query = ''; renderView(); });
     }
   }
 }
@@ -617,6 +609,53 @@ const MAP_LAYERS: { tag: string; label: string }[] = [
   { tag: 'v20-regions', label: '区域' },
 ];
 
+
+
+/* ── 通用浮层选择器（第二百六十三轮）──
+   时间线的「世界·时间线」和地图的「图层」都换成这个，样式跟配色那个风格下拉一致，
+   不用浏览器原生 <select>。 */
+function mountPicker(
+  host: HTMLElement,
+  items: { value: string; label: string }[],
+  current: string,
+  onPick: (v: string) => void,
+): void {
+  host.innerHTML = '';
+  const cur = items.find((x) => x.value === current);
+  const btn = document.createElement('button');
+  btn.className = 'plain col-picker';
+  btn.innerHTML = `${escapeHtml(cur ? cur.label : (items[0]?.label || '—'))}<span class="col-picker__caret">▾</span>`;
+  host.appendChild(btn);
+
+  const close = (): void => { host.querySelector('.col-list')?.remove(); };
+  btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (host.querySelector('.col-list')) { close(); return; }
+    const list = document.createElement('div');
+    list.className = 'col-list';
+    list.innerHTML = items
+      .map((x) => `<button class="col-list__item${x.value === current ? ' is-on' : ''}" data-v="${escapeHtml(x.value)}">${escapeHtml(x.label)}</button>`)
+      .join('');
+    host.appendChild(list);
+    list.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => {
+      b.addEventListener('click', (e2) => {
+        e2.stopPropagation();
+        close();
+        onPick(b.dataset.v || '');
+      });
+    });
+  });
+  /* 点别处收起 */
+  setTimeout(() => {
+    const off = (ev: MouseEvent): void => {
+      if (!(ev.target as HTMLElement).closest('.col-picker-wrap') && !(ev.target as HTMLElement).closest('.bar-picker')) {
+        close();
+        document.removeEventListener('click', off);
+      }
+    };
+    document.addEventListener('click', off);
+  }, 0);
+}
 
 /** 图层 → 图片地址。base 是无字 4K 底图（2026-12-08 用 p8_render 从 h_m.npy 重渲的），
  *  其余是旧的 2048 带字缩略图。 */
@@ -689,9 +728,10 @@ async function renderMap(box: HTMLElement): Promise<void> {
 
   /* 图层下拉在顶栏（不在页面里），这里负责填选项 */
   if (sel) {
-    sel.innerHTML = MAP_LAYERS
-      .map((l) => `<option value="${l.tag}"${l.tag === cur ? ' selected' : ''}>${l.label}</option>`)
-      .join('');
+    mountPicker(sel as unknown as HTMLElement, MAP_LAYERS.map((l) => ({ value: l.tag, label: l.label })), cur, (v) => {
+      try { localStorage.setItem('lk-map-layer', v); } catch (e) { /* 无痕 */ }
+      void renderMap(box);
+    });
   }
 
   /* 相机：世界(图片显示尺寸) → 屏幕。默认就放大到 2 倍（第二百三十一轮）。
