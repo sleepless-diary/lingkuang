@@ -130,6 +130,30 @@ async function cdpEval(expression) {
     log.push('apply-maps-again: ' + JSON.stringify(outMk2));
     if (outMk2.mapMarkers !== 0) fail('重复推同一个标记不该再加');
 
+    /* 区域 + 开放线：手机画好的形状推过来（第三百二十三轮） */
+    const shRes = await fetch(`http://127.0.0.1:${PORT}/api/apply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-lk-token': token },
+      body: JSON.stringify({ maps: [{ world: '第一世界', name: '默认地图',
+        regions: [{ name: '东境', fill: '#7fb069', points: [[0.55, 0.25], [0.8, 0.22], [0.85, 0.5], [0.6, 0.55]] }],
+        lines: [{ kind: 'river', points: [[0.2, 0.7], [0.4, 0.75], [0.6, 0.68]] }] }] }),
+    });
+    const outSh = await shRes.json();
+    log.push('apply-shapes: ' + JSON.stringify(outSh));
+    if (outSh.mapShapes !== 2) fail('区域 + 线应该各新增 1（共 2）');
+
+    /* 再推一次同样的：区域同名会替换（也算 1 次），线按点去重不加 */
+    const shRes2 = await fetch(`http://127.0.0.1:${PORT}/api/apply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-lk-token': token },
+      body: JSON.stringify({ maps: [{ world: '第一世界', name: '默认地图',
+        regions: [{ name: '东境', fill: '#7fb069', points: [[0.55, 0.25], [0.8, 0.22], [0.85, 0.5], [0.6, 0.55]] }],
+        lines: [{ kind: 'river', points: [[0.2, 0.7], [0.4, 0.75], [0.6, 0.68]] }] }] }),
+    });
+    const outSh2 = await shRes2.json();
+    log.push('apply-shapes-again: ' + JSON.stringify(outSh2));
+    if (outSh2.mapShapes !== 1) fail('同名区域算替换（1 次），同样的线不该再加');
+
     /* 再推一次同名的（改了正文）：应该是"更新"而不是又建一条 */
     const res2 = await fetch(`http://127.0.0.1:${PORT}/api/apply`, {
       method: 'POST',

@@ -267,7 +267,7 @@ function openCfg(): void {
    做法：手机这份第一次跟电脑分家时记下"基线"（`lk-phone-base-v1`），
    于是能算出**手机这边改了哪些**（手机 vs 基线）和**电脑那边改了哪些**（电脑 vs 基线），
    两边都改了的单独标出来 —— 而不是只说"两边不一样"。 */
-interface ReconRow { id: string; name: string; tag: 'add' | 'change' | 'del'; kind?: 'entry' | 'marker' }
+interface ReconRow { id: string; name: string; tag: 'add' | 'change' | 'del'; kind?: 'entry' | 'marker' | 'shape' }
 
 /** 对账按「世界 + 种类 + 名字」认人 —— **不能按 id**：
    手机上新建的条目 id 是本机生成的，推到电脑后电脑会分配自己的 uid，按 id 比会当成两条不同的东西。 */
@@ -323,6 +323,41 @@ function diffMarkers(base: State | null, cur: State | null): ReconRow[] {
   return out;
 }
 
+/** 区域/线：签名 = 名字 + 点数 + 首尾点（点少、够判断"变没变"） */
+function shapeMap(s: State | null): Map<string, { name: string; sig: string }> {
+  const out = new Map<string, { name: string; sig: string }>();
+  const sig = (pts: [number, number][] | undefined): string => {
+    const a = pts || [];
+    if (!a.length) return '0';
+    const f = a[0];
+    const l = a[a.length - 1];
+    return `${a.length}:${f[0].toFixed(2)},${f[1].toFixed(2)}:${l[0].toFixed(2)},${l[1].toFixed(2)}`;
+  };
+  for (const w of s?.worlds || []) {
+    for (const m of w.maps || []) {
+      for (const r of m.regions || []) {
+        out.set(`rg|${w.name}|${m.name}|${r.name}`, { name: r.name, sig: sig(r.points) });
+      }
+      for (let i = 0; i < (m.lines || []).length; i++) {
+        const ln = (m.lines || [])[i];
+        out.set(`ln|${w.name}|${m.name}|${sig(ln.points)}`, { name: `${ln.kind || '线'}${i + 1}`, sig: sig(ln.points) });
+      }
+    }
+  }
+  return out;
+}
+
+/** base → cur 里新增/改过的区域和线 */
+function diffShapes(base: State | null, cur: State | null): ReconRow[] {
+  const b = shapeMap(base);
+  const out: ReconRow[] = [];
+  for (const [key, v] of shapeMap(cur)) {
+    const old = b.get(key);
+    if (!old || old.sig !== v.sig) out.push({ id: key, name: v.name, tag: old ? 'change' : 'add', kind: 'shape' });
+  }
+  return out;
+}
+
 /** base → cur 的变化：新增 / 改过 / 删掉 */
 function diffPair(base: Map<string, Entry>, cur: Map<string, Entry>): ReconRow[] {
   const out: ReconRow[] = [];
@@ -340,7 +375,7 @@ function reconRowsHtml(rows: ReconRow[]): string {
   const cap = rows.slice(0, 20);
   const more = rows.length > cap.length ? `<p class="cfghint" style="margin:4px 0 0">…还有 ${rows.length - cap.length} 条</p>` : '';
   const sign = { add: '+', change: '~', del: '−' } as const;
-  return cap.map((r) => `<div class="recon-row"><span class="tag">${sign[r.tag]}</span><span class="nm">${escapeHtml(r.name)}${r.kind === 'marker' ? '<i class="recon-mark">标记</i>' : ''}</span></div>`).join('') + more;
+  return cap.map((r) => `<div class="recon-row"><span class="tag">${sign[r.tag]}</span><span class="nm">${escapeHtml(r.name)}${r.kind === 'marker' ? '<i class="recon-mark">标记</i>' : r.kind === 'shape' ? '<i class="recon-mark">区域/线</i>' : ''}</span></div>`).join('') + more;
 }
 
 /** 对账那一块最后一句回执（推完之后重画会把它冲掉，所以记在外面，重画时补回去） */
@@ -366,7 +401,7 @@ async function renderRecon(): Promise<void> {
     if (!base || !phone) return [];
     const rows = diffPair(entryMapOf(base), entryMapOf(phone));
     /* 标记也一起算（第三百二十二轮）：手机上标的点要出现在"手机这边"，推的时候也带上 */
-    return rows.filter((r) => r.tag !== 'del').concat(diffMarkers(base, phone));
+    return rows.filter((r) => r.tag !== 'del').concat(diffMarkers(base, phone), diffShapes(base, phone));
   })();
   const upLabel = phoneChanges.length ? `手机 → 电脑（${phoneChanges.length} 条）` : '手机 → 电脑';
   const btns = `
@@ -383,8 +418,8 @@ async function renderRecon(): Promise<void> {
     const pm = entryMapOf(phone);
     const dm = entryMapOf(desk);
     const bm = entryMapOf(base);
-    const phoneRows = diffPair(bm, pm).concat(diffMarkers(base, phone));
-    const deskRows = diffPair(bm, dm).concat(diffMarkers(base, desk));
+    const phoneRows = diffPair(bm, pm).concat(diffMarkers(base, phone), diffShapes(base, phone));
+    const deskRows = diffPair(bm, dm).concat(diffMarkers(base, desk), diffShapes(base, desk));
     /* 两边都动过的：id 同时出现在两边的变化里 */
     const pIds = new Set(phoneRows.filter((r) => r.tag !== 'del').map((r) => r.id));
     const both = deskRows.filter((r) => pIds.has(r.id));
@@ -422,7 +457,7 @@ async function renderRecon(): Promise<void> {
       if (!phoneChanges.length) return;
       if (!armed) { armed = true; up.textContent = '再点一次：推到电脑上'; return; }
       const pm = entryMapOf(loadOwnState());
-      const items = phoneChanges.filter((r) => r.kind !== 'marker').map((r) => {
+      const items = phoneChanges.filter((r) => !r.kind || r.kind === 'entry').map((r) => {
         const e = pm.get(r.id);
         return {
           world: e?.world || '',
@@ -439,6 +474,8 @@ async function renderRecon(): Promise<void> {
         world: w.name,
         name: m.name,
         markers: (m.markers || []).map((k) => ({ label: k.label, x: k.x, y: k.y })),
+        regions: (m.regions || []).map((r) => ({ name: r.name, fill: r.fill, points: r.points || [] })),
+        lines: (m.lines || []).map((ln) => ({ kind: ln.kind || 'river', points: ln.points || [] })),
       })));
       up.disabled = true;
       msg.textContent = '正在推……';
@@ -449,7 +486,7 @@ async function renderRecon(): Promise<void> {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ items, maps }),
         });
-        const data = (await res.json()) as { ok?: boolean; applied?: number; created?: number; updated?: number; mapMarkers?: number; skipped?: string[]; error?: string };
+        const data = (await res.json()) as { ok?: boolean; applied?: number; created?: number; updated?: number; mapMarkers?: number; mapShapes?: number; skipped?: string[]; error?: string };
         if (!data.ok) {
           msg.textContent = '没推过去：' + (data.error || '电脑那边拒绝了');
           reconNote = msg.textContent;
@@ -458,7 +495,8 @@ async function renderRecon(): Promise<void> {
         }
         const skipped = data.skipped && data.skipped.length ? `；跳过 ${data.skipped.length} 条（${data.skipped.slice(0, 2).join('；')}）` : '';
         msg.textContent = `推过去 ${data.applied || 0} 条（新建 ${data.created || 0} / 更新 ${data.updated || 0}）`
-          + (data.mapMarkers ? ` · 地图标记 +${data.mapMarkers}` : '') + skipped;
+          + (data.mapMarkers ? ` · 地图标记 +${data.mapMarkers}` : '')
+          + (data.mapShapes ? ` · 区域/线 +${data.mapShapes}` : '') + skipped;
         reconNote = msg.textContent;
         /* 基线 = 手机这份 ∪ 电脑独有的条目。
            ⚠️ 不能直接拿刚拉的 /api/state 当基线：派生索引要等 vault 落盘才刷新，
@@ -3059,6 +3097,39 @@ const AI_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'map_draw_region',
+      description: '在地图上圈一块区域（文化分区 / 势力范围）。points 是 0~1 归一化折线（至少 3 个点，会自动闭合）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '区域名' },
+          points: { type: 'array', description: '[[x,y],…]，0~1', items: { type: 'array', items: { type: 'number' } } },
+          fill: { type: 'string', description: '填充色（#rrggbb），不给就用主题色' },
+          world: { type: 'string', description: '哪个世界，默认当前世界' },
+        },
+        required: ['name', 'points'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'map_draw_path',
+      description: '在地图上画一条开放线（河流 / 山脊 / 路线）。points 是 0~1 归一化折线（至少 2 个点）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          points: { type: 'array', description: '[[x,y],…]，0~1', items: { type: 'array', items: { type: 'number' } } },
+          kind: { type: 'string', description: 'river / ridge / road，默认 river' },
+          world: { type: 'string', description: '哪个世界，默认当前世界' },
+        },
+        required: ['points'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_maps',
       description: '列出各地图：名字、尺寸、标记/区域/路径各有几个。',
       parameters: {
@@ -3471,6 +3542,46 @@ function runTool(name: string, args: Record<string, unknown>): string {
     return `已在「${m.name}」标了「${label}」（${x.toFixed(2)}, ${y.toFixed(2)}）。`;
   }
 
+  if (name === 'map_draw_region' || name === 'map_draw_path') {
+    const pts = Array.isArray(args.points) ? (args.points as unknown[]) : [];
+    const cleaned: [number, number][] = [];
+    for (const pt of pts) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      const x = Number(pt[0]);
+      const y = Number(pt[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      cleaned.push([Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]);
+    }
+    const min = name === 'map_draw_region' ? 3 : 2;
+    if (cleaned.length < min) return `至少给 ${min} 个点（[[x,y],…]，0~1）。`;
+    const wname = String(args.world || '').trim() || curWorldName();
+    const world = ensureWorld(wname);
+    if (!world.maps || !world.maps.length) {
+      world.maps = [{ id: `m${Date.now().toString(36)}`, name: '默认地图', width: 900, height: 500, markers: [], regions: [], paths: [] }];
+    }
+    const m = world.maps[0];
+    const W = m.width || 900;
+    const H = m.height || 500;
+    if (name === 'map_draw_region') {
+      const rname = String(args.name || '').trim();
+      if (!rname) return '区域得有个名字。';
+      m.regions = m.regions || [];
+      const old = m.regions.find((r) => r.name === rname);
+      let sx = 0;
+      let sy = 0;
+      for (const p of cleaned) { sx += p[0]; sy += p[1]; }
+      const rec = { name: rname, fill: String(args.fill || ''), cx: Math.round((sx / cleaned.length) * 1000) / 1000, cy: Math.round((sy / cleaned.length) * 1000) / 1000, points: cleaned };
+      if (old) Object.assign(old, rec); else m.regions.push(rec);
+      afterWrite();
+      paintMapShapes();
+      return `已圈出「${rname}」：${cleaned.length} 个点（中心 ${rec.cx}, ${rec.cy}）。`;
+    }
+    m.lines = m.lines || [];
+    m.lines.push({ kind: String(args.kind || 'river'), points: cleaned.map((p): [number, number] => [Math.round(p[0] * W), Math.round(p[1] * H)]) });
+    afterWrite();
+    paintMapShapes();
+    return `已画一条${String(args.kind || 'river')}线：${cleaned.length} 个点。`;
+  }
   if (name === 'list_maps') {
     const want = String(args.world || '').trim();
     const rows: string[] = [];

@@ -30,6 +30,10 @@ export interface RemoteMapPatch {
   world?: string;
   name?: string;
   markers?: { label?: string; x?: number; y?: number }[];
+  /** 区域：points 是**归一化 0~1** 的折线（至少 3 点），电脑这边换成像素 + SVG path */
+  regions?: { name?: string; fill?: string; points?: [number, number][] }[];
+  /** 开放线：points 同样是归一化 0~1 */
+  lines?: { kind?: string; points?: [number, number][] }[];
 }
 
 export interface ApplyResult {
@@ -38,6 +42,8 @@ export interface ApplyResult {
   updated: number;
   /** 地图上新增了几个标记 */
   mapMarkers?: number;
+  /** 地图上新增/替换了几个区域或线 */
+  mapShapes?: number;
   /** 没写进去的（名字 + 原因） */
   skipped: string[];
 }
@@ -144,6 +150,41 @@ export function applyRemoteItems(store: Store, items: RemoteApplyItem[], maps?: 
         if (m.markers.some((x) => x.label === label)) continue;
         m.markers.push({ id: uid('mk'), x: Number(k.x) || 0, y: Number(k.y) || 0, label });
         res.mapMarkers = (res.mapMarkers || 0) + 1;
+      }
+
+      /* 区域与开放线（第三百二十三轮）：手机给的是归一化点，这边换成像素 + SVG path */
+      const W = m.width || 900;
+      const H = m.height || 500;
+      const toPx = (pts: [number, number][] | undefined): [number, number][] =>
+        (pts || [])
+          .filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+          .map((p) => [Number(p[0]) * W, Number(p[1]) * H] as [number, number]);
+      for (const rg of mp.regions || []) {
+        const name = String((rg && rg.name) || '').trim();
+        if (!name) continue;
+        const pts = toPx(rg.points);
+        if (pts.length < 3) continue;
+        const path = 'M' + pts.map((p) => `${Math.round(p[0])} ${Math.round(p[1])}`).join('L') + 'Z';
+        const existing = (m.regions || []).find((x) => x.name === name);
+        if (existing) {
+          /* 同名区域：手机那边是新画的，直接换掉形状 */
+          existing.points = pts;
+          existing.path = path;
+          if (rg.fill) existing.fill = rg.fill;
+        } else {
+          m.regions = m.regions || [];
+          m.regions.push({ id: uid('rg'), name, path, points: pts, fill: rg.fill || '' });
+        }
+        res.mapShapes = (res.mapShapes || 0) + 1;
+      }
+      for (const ln of mp.lines || []) {
+        const pts = toPx(ln && ln.points);
+        if (pts.length < 2) continue;
+        m.lines = m.lines || [];
+        const key = JSON.stringify(pts.map((p) => [Math.round(p[0]), Math.round(p[1])]));
+        if (m.lines.some((x) => JSON.stringify((x.points || []).map((p) => [Math.round(p[0]), Math.round(p[1])])) === key)) continue;
+        m.lines.push({ id: uid('ln'), kind: (ln.kind as never) || 'river', points: pts } as never);
+        res.mapShapes = (res.mapShapes || 0) + 1;
       }
     }
   });
