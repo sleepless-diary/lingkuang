@@ -310,6 +310,9 @@ let folder = '';
 let graphCache: { world: string; g: Graph } | null = null;
 /** 时间线页选的是哪条轴（第二百二十七轮）。空 = 全部 */
 let pickTimeline = '';
+/** 时间线页自己选的世界（第二百二十九轮）。空 = 全部世界合起来。
+    它**独立于设定库的 folder** —— 在时间线页切世界不该把设定库的浏览位置也带跑。 */
+let tlWorld = '';
 /** 这一轮是不是没连上电脑（界面要提示「只在问答，没有数据」） */
 let disconnectNote = false;
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
@@ -462,7 +465,9 @@ function renderShell(): void {
   document.getElementById('w')?.addEventListener('change', (e) => {
     const v = (e.target as HTMLSelectElement).value;
     if (tab === 'timeline') {
-      pickTimeline = v;
+      const [w, t] = String(v).split('|');
+      tlWorld = w || '';
+      pickTimeline = t || '';
       renderView();
       return;
     }
@@ -521,11 +526,38 @@ function syncTabs(): void {
   const sel = document.getElementById('w') as HTMLSelectElement | null;
   if (sel && state) {
     if (tab === 'timeline') {
-      const tls = timelinesHere();
-      const cur = pickTimeline && tls.includes(pickTimeline) ? pickTimeline : (tls[0] || '');
-      pickTimeline = cur;
-      sel.innerHTML = (tls.length ? tls : ['（这个世界还没有时间线）'])
-        .map((n) => `<option value="${escapeHtml(n)}"${n === cur ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('');
+      /* 时间线的下拉是「世界 · 时间线」的组合（第二百二十九轮）：
+         一条时间线属于某个世界，所以选的就是某一根轴 —— 也就能跨世界切。 */
+      const opts: { val: string; label: string }[] = [{ val: '|', label: '全部世界' }];
+      for (const wn of worldsWithEvents()) {
+        const ents = state.worlds.find((w) => w.name === wn)?.entries ?? [];
+        const tls: string[] = [];
+        for (const e of ents) {
+          if (e.kind !== 'node' || !e.timeline) continue;
+          if (!tls.includes(e.timeline)) tls.push(e.timeline);
+        }
+        if (!tls.length) continue;
+        for (const t of tls) {
+          opts.push({ val: `${wn}|${t}`, label: `${wn} · ${t}` });
+        }
+      }
+      /* 当前选中项：两个都空 = 第一次进来 ⇒ **自动落到第一条时间线**，别停在「全部世界」 */
+      if (!tlWorld && !pickTimeline && opts.length > 1) {
+        const first = opts[1].val.split('|');
+        tlWorld = first[0];
+        pickTimeline = first[1] || '';
+      }
+      const curVal = tlWorld && pickTimeline ? `${tlWorld}|${pickTimeline}` : '|';
+      const has = opts.some((o) => o.val === curVal);
+      const shown = has ? curVal : opts.length > 1 ? opts[1].val : '|';
+      if (!has && shown !== '|') {
+        const [w, t] = shown.split('|');
+        tlWorld = w;
+        pickTimeline = t;
+      }
+      sel.innerHTML = opts
+        .map((o) => `<option value="${escapeHtml(o.val)}"${o.val === shown ? ' selected' : ''}>${escapeHtml(o.label)}</option>`)
+        .join('');
     } else {
       const cur = codexWorld();
       const idx = state.worlds.findIndex((x) => x.name === cur);
@@ -534,14 +566,11 @@ function syncTabs(): void {
   }
 }
 
-/** 当前世界里出现过的时间线名（去重，按出现顺序） */
-function timelinesHere(): string[] {
-  const out: string[] = [];
-  for (const e of worldEntries()) {
-    if (e.kind !== 'node' || !e.timeline) continue;
-    if (!out.includes(e.timeline)) out.push(e.timeline);
-  }
-  return out;
+/** 有事件的世界（时间线页的下拉只列这些，别把空世界也塞进来） */
+function worldsWithEvents(): string[] {
+  return (state?.worlds ?? [])
+    .filter((w) => w.entries.some((e) => e.kind === 'node'))
+    .map((w) => w.name);
 }
 
 function renderWorlds(): void {
@@ -1274,7 +1303,9 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
 
 /* ── 时间线（竖着读，年份尺跟着滚）── */
 function renderTimeline(box: HTMLElement): void {
-  const all = worldEntries().filter((e) => e.kind === 'node');
+  const all = (tlWorld
+    ? (state?.worlds.find((w) => w.name === tlWorld)?.entries ?? [])
+    : (state?.worlds ?? []).flatMap((w) => w.entries)).filter((e) => e.kind === 'node');
   const nodes = pickTimeline ? all.filter((e) => (e.timeline || '') === pickTimeline) : all;
   if (!nodes.length) {
     box.innerHTML = `<div class="empty">这条世界观还没有事件节点<br/>（在电脑的世界沙盘里建，或者让 AI 建）</div>`;
