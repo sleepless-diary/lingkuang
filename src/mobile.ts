@@ -1067,21 +1067,34 @@ function roll(recipe: string, locks?: Map<string, string>): { group: string; cat
   return out;
 }
 
-/** 全随机：从词库里随便挑 6 个不同分类 —— 不用配方，撞运气用 */
-function rollAny(locks?: Map<string, string>): { group: string; cat: string; word: string }[] {
+/** 全随机：从词库里随便挑 6 个不同分类。
+ *  ⚠️ `prev` 是用来**保住锁住项的位置**的 —— 原来每次重新挑 6 个分类、锁住的那项被推到最前面，
+ *  看着就是「锁了也变了」。现在锁住的槽原样留着，只换没锁的。 */
+function rollAny(
+  prev?: { group: string; cat: string; word: string }[],
+  locks?: Map<string, string>,
+): { group: string; cat: string; word: string }[] {
   const lib = libCache || {};
   const cats = Object.keys(lib).filter((c) => Array.isArray(lib[c]) && lib[c].length);
-  const picked: string[] = [];
-  for (const c of locks ? [...locks.keys()] : []) if (cats.includes(c)) picked.push(c);
-  while (picked.length < 6 && picked.length < cats.length) {
-    const c = cats[Math.floor(Math.random() * cats.length)];
-    if (!picked.includes(c)) picked.push(c);
+  const slots: ({ group: string; cat: string; word: string } | null)[] = Array(6).fill(null);
+  const used = new Set<string>();
+
+  /* 先把锁住的填回它原来那个槽 */
+  if (prev && locks) {
+    prev.forEach((it, i) => {
+      if (i < 6 && locks.has(it.cat)) { slots[i] = { group: '随机', cat: it.cat, word: locks.get(it.cat)! }; used.add(it.cat); }
+    });
   }
-  return picked.map((cat) => ({
-    group: '随机',
-    cat,
-    word: (locks && locks.has(cat)) ? locks.get(cat)! : lib[cat][Math.floor(Math.random() * lib[cat].length)],
-  }));
+  /* 剩下的槽随机补（避开已经用掉的分类） */
+  for (let i = 0; i < 6; i++) {
+    if (slots[i]) continue;
+    const pool = cats.filter((c) => !used.has(c));
+    if (!pool.length) break;
+    const cat = pool[Math.floor(Math.random() * pool.length)];
+    used.add(cat);
+    slots[i] = { group: '随机', cat, word: lib[cat][Math.floor(Math.random() * lib[cat].length)] };
+  }
+  return slots.filter(Boolean) as { group: string; cat: string; word: string }[];
 }
 
 async function openInspire(): Promise<void> {
@@ -1151,7 +1164,7 @@ async function openInspire(): Promise<void> {
       });
     });
     document.getElementById('insp-again')?.addEventListener('click', () => {
-      combo = recipe === 'any' ? rollAny(locks) : roll(recipe, locks);
+      combo = recipe === 'any' ? rollAny(combo, locks) : roll(recipe, locks);
       paint();
     });
     document.getElementById('insp-save')?.addEventListener('click', () => { pushSave(); paint(); });
