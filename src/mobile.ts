@@ -308,6 +308,8 @@ let codexView: 'list' | 'graph' = 'list';
 /** 设定库当前所在文件夹（相对世界根，'' = 根）。第一百八十二轮：列表不再是全平铺 */
 let folder = '';
 let graphCache: { world: string; g: Graph } | null = null;
+/** 时间线页选的是哪条轴（第二百二十七轮）。空 = 全部 */
+let pickTimeline = '';
 /** 这一轮是不是没连上电脑（界面要提示「只在问答，没有数据」） */
 let disconnectNote = false;
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
@@ -450,9 +452,15 @@ function renderShell(): void {
       <div class="sheet__body"><div class="doc__meta" id="dm"></div><div class="doc" id="db"></div></div>
     </div>
     <div class="sheet" id="cfg"></div>`;
-  /* 设定库页没有下拉框（世界走面包屑）；其余三格才要选世界 */
+  /* 设定库页没有下拉框（世界走面包屑）；时间线页的下拉选的是**时间线**，其余三格选世界 */
   document.getElementById('w')?.addEventListener('change', (e) => {
-    activeWorld = Number((e.target as HTMLSelectElement).value) || 0;
+    const v = (e.target as HTMLSelectElement).value;
+    if (tab === 'timeline') {
+      pickTimeline = v;
+      renderView();
+      return;
+    }
+    activeWorld = Number(v) || 0;
     graphCache = null;
     folder = '';          /* 换世界回根，别停在上一个世界的同名文件夹里 */
     query = '';
@@ -502,14 +510,32 @@ function syncTabs(): void {
   document.querySelectorAll<HTMLElement>('.other-only').forEach((el) => { el.style.display = isCodex ? 'none' : ''; });
   const vw = document.getElementById('vw');
   if (vw) vw.textContent = codexView === 'list' ? '图' : '列表';
-  /* 世界下拉要跟着**当前看的世界**走，不是跟着 activeWorld（第二百二十五轮）。
-     原来进了某个文件夹再看时间线，下拉还停在旧世界，跟正文对不上。 */
+  /* 顶栏下拉：设定库/地图/实验室 = 选**世界**；时间线页 = 选**时间线**（一条轴一个世界）
+     （第二百二十五／二十七轮） */
   const sel = document.getElementById('w') as HTMLSelectElement | null;
   if (sel && state) {
-    const cur = codexWorld();
-    const idx = state.worlds.findIndex((x) => x.name === cur);
-    if (idx >= 0) sel.value = String(idx);
+    if (tab === 'timeline') {
+      const tls = timelinesHere();
+      const cur = pickTimeline && tls.includes(pickTimeline) ? pickTimeline : (tls[0] || '');
+      pickTimeline = cur;
+      sel.innerHTML = (tls.length ? tls : ['（这个世界还没有时间线）'])
+        .map((n) => `<option value="${escapeHtml(n)}"${n === cur ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('');
+    } else {
+      const cur = codexWorld();
+      const idx = state.worlds.findIndex((x) => x.name === cur);
+      if (idx >= 0) sel.value = String(idx);
+    }
   }
+}
+
+/** 当前世界里出现过的时间线名（去重，按出现顺序） */
+function timelinesHere(): string[] {
+  const out: string[] = [];
+  for (const e of worldEntries()) {
+    if (e.kind !== 'node' || !e.timeline) continue;
+    if (!out.includes(e.timeline)) out.push(e.timeline);
+  }
+  return out;
 }
 
 function renderWorlds(): void {
@@ -1242,7 +1268,8 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
 
 /* ── 时间线（竖着读，年份尺跟着滚）── */
 function renderTimeline(box: HTMLElement): void {
-  const nodes = worldEntries().filter((e) => e.kind === 'node');
+  const all = worldEntries().filter((e) => e.kind === 'node');
+  const nodes = pickTimeline ? all.filter((e) => (e.timeline || '') === pickTimeline) : all;
   if (!nodes.length) {
     box.innerHTML = `<div class="empty">这条世界观还没有事件节点<br/>（在电脑的世界沙盘里建，或者让 AI 建）</div>`;
     return;
