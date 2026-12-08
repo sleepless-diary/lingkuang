@@ -762,7 +762,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
         el.setAttribute('d', rg.path);
         el.setAttribute('fill', 'none');
         el.setAttribute('stroke', '#2a2018');
-        el.setAttribute('stroke-width', '0.0012');
+        el.setAttribute('stroke-width', '0.0006');
         el.setAttribute('stroke-linejoin', 'round');
         svg.appendChild(el);
       }
