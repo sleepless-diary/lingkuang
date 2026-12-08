@@ -744,6 +744,15 @@ async function renderMap(box: HTMLElement): Promise<void> {
     plane.style.width = `${iw * z}px`;
     plane.style.left = `${tx}px`;
     plane.style.top = `${ty}px`;
+    /* 线宽按缩放重算 —— 目标是屏幕上恒定 1.1 CSS px。
+       viewBox 宽 2，图在屏幕上是 iw*z 像素 ⇒ 1 个 viewBox 单位 = (iw*z)/2 像素。
+       ⚠️ 不能用 vector-effect: non-scaling-stroke —— 这个 SVG 带 preserveAspectRatio="none"，
+          浏览器会忽略它，于是 stroke-width 被当成 viewBox 单位 ⇒ 放大后变得极粗。 */
+    const unitPx = (iw * z) / 2;
+    const w = unitPx > 0 ? 1.1 / unitPx : 0.001;
+    document.querySelectorAll('#mapvec path[data-lw]').forEach((el) => {
+      (el as SVGPathElement).setAttribute('stroke-width', String(w));
+    });
   };
 
   const reset = (): void => {
