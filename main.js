@@ -1244,6 +1244,20 @@ function remoteState() {
   const data = readDataJson();
   const mapsOf = (w) => {
     const ws = data && data.worldsets ? data.worldsets[w] : null;
+    /* 轮廓点归一化到 0~1 并抽稀到 ≤80 个点：手机是画个形状，不需要原始精度 */
+    const W = (m) => m.width || 1;
+    const H = (m) => m.height || 1;
+    const norm = (pts, max) => {
+      const arr = pts || [];
+      const step = arr.length > max ? arr.length / max : 1;
+      const out = [];
+      for (let i = 0; i < arr.length; i += step) {
+        const pt = arr[Math.floor(i)];
+        if (!pt) continue;
+        out.push([Number((pt[0] / W(m)).toFixed(4)), Number((pt[1] / H(m)).toFixed(4))]);
+      }
+      return out;
+    };
     return ((ws && ws.maps) || []).map((m) => ({
       id: m.id,
       name: m.name,
@@ -1261,9 +1275,10 @@ function remoteState() {
           cx = Number(((sx / pts.length) / (m.width || 1)).toFixed(3));
           cy = Number(((sy / pts.length) / (m.height || 1)).toFixed(3));
         }
-        return { name: r.name, fill: r.fill, cx, cy };
+        return { name: r.name, fill: r.fill, cx, cy, points: norm(r.points, 80) };
       }),
       paths: (m.paths || []).map((pp) => ({ points: (pp.points || []).length })),
+      lines: (m.lines || []).map((ln) => ({ kind: ln.kind, points: norm(ln.points, 80) })),
       terrain: m.terrain ? { style: m.terrain.style, form: m.terrain.form, seed: m.terrain.seed } : undefined,
     }));
   };

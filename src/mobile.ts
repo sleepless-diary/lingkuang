@@ -53,7 +53,8 @@ interface MapMeta {
   width: number;
   height: number;
   markers: { label: string; x: number; y: number; entityId?: string }[];
-  regions: { name: string; fill?: string; cx?: number; cy?: number }[];
+  regions: { name: string; fill?: string; cx?: number; cy?: number; points?: [number, number][] }[];
+  lines?: { kind?: string; points: [number, number][] }[];
   paths: { points: number }[];
   terrain?: { style?: string; form?: string; seed?: number };
 }
@@ -1077,6 +1078,30 @@ function curMap(): { w: number; h: number; markers: { label: string; x: number; 
   return { w: m.width || 900, h: m.height || 500, markers: m.markers || [] };
 }
 
+/** 区域（文化分区）和开放线：手机上第一次画出来（第三百二十轮）。
+    坐标已经是归一化 0~1，viewBox 用 `0 0 1 1` + preserveAspectRatio="none" 直接贴上去。 */
+function paintMapShapes(): void {
+  const svg = document.getElementById('mapshapes');
+  if (!svg) return;
+  const w = (state?.worlds || []).find((x) => x.name === curWorldName()) || (state?.worlds || [])[0];
+  const m = (w?.maps || [])[0];
+  if (!m) { svg.innerHTML = ''; return; }
+  const parts: string[] = [];
+  for (const r of m.regions || []) {
+    const pts = r.points || [];
+    if (pts.length < 3) continue;
+    const d = 'M' + pts.map((p) => `${p[0].toFixed(4)} ${p[1].toFixed(4)}`).join('L') + 'Z';
+    parts.push(`<path d="${d}" fill="${r.fill || 'var(--accent)'}" fill-opacity="0.16" stroke="${r.fill || 'var(--accent)'}" stroke-opacity="0.55" stroke-width="1" vector-effect="non-scaling-stroke" />`);
+  }
+  for (const ln of m.lines || []) {
+    const pts = ln.points || [];
+    if (pts.length < 2) continue;
+    const d = 'M' + pts.map((p) => `${p[0].toFixed(4)} ${p[1].toFixed(4)}`).join('L');
+    parts.push(`<path d="${d}" fill="none" stroke="var(--fg)" stroke-opacity="0.5" stroke-width="1.2" vector-effect="non-scaling-stroke" stroke-linejoin="round" />`);
+  }
+  svg.innerHTML = parts.join('');
+}
+
 /** 把 AI 标的点画在底图上（跟底图同层 ⇒ 缩放/平移跟着走） */
 function paintMapMarks(): void {
   const layer = document.getElementById('mapmarks');
@@ -1086,12 +1111,28 @@ function paintMapMarks(): void {
   const dots = (m.markers || []).slice(0, 300).map((k) => {
     const x = Math.max(0, Math.min(1, k.x / m.w));
     const y = Math.max(0, Math.min(1, k.y / m.h));
-    return `<div class="mapmark" style="left:${(x * 100).toFixed(3)}%;top:${(y * 100).toFixed(3)}%"><span></span><b>${escapeHtml(k.label || '')}</b></div>`;
+    return `<div class="mapmark" data-label="${escapeHtml(k.label || '')}" style="left:${(x * 100).toFixed(3)}%;top:${(y * 100).toFixed(3)}%"><span></span><b>${escapeHtml(k.label || '')}</b></div>`;
   }).join('');
   const pin = mapPin
     ? `<div class="mappin" style="left:${(mapPin.x * 100).toFixed(3)}%;top:${(mapPin.y * 100).toFixed(3)}%"></div>`
     : '';
   layer.innerHTML = dots + pin;
+  /* 点标记：有同名条目就直接打开（没有就只把名字放在提示条上） */
+  layer.querySelectorAll<HTMLElement>('.mapmark').forEach((el) => {
+    el.style.pointerEvents = 'auto';
+    el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const label = el.dataset.label || '';
+      const hit = allEntries().find((e) => e.name === label);
+      const tip = document.getElementById('maptip');
+      if (hit) { openDoc(hit, undefined, el); return; }
+      if (tip) {
+        tip.style.display = 'block';
+        tip.textContent = label ? `${label}（没有同名条目）` : '这个点没名字';
+      }
+    });
+  });
 }
 
 /** 点一下地图：记下位置，顶上那行提示出来（发消息时 contextLine 会带上） */
@@ -1129,6 +1170,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
         <img class="mapimg" id="mapimg" src="${mapSrc(cur)}" alt="" draggable="false" />
         <img class="mapbound" id="mapbound" src="./worldmap/bounds-inner.png?v=${Date.now()}" alt="" draggable="false" />
         <svg class="mapvec" id="mapvec" viewBox="0 0 2 1" preserveAspectRatio="none"></svg>
+        <svg class="mapshapes" id="mapshapes" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
         <div class="mapmarks" id="mapmarks"></div>
       </div>
       <!-- 底图没下来之前先盖住：直接露着黑底很难看（第三百零七轮） -->
@@ -1139,6 +1181,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
     </div>`;
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
+  paintMapShapes();
   paintMapMarks();
   const sel = document.getElementById('lw') as HTMLElement | null;
   const subbar = document.querySelector('.bar') as HTMLElement | null;
@@ -2963,16 +3006,19 @@ const AI_TOOLS = [
     type: 'function',
     function: {
       name: 'map_add_marker',
-      description: '在地图上标一个点。坐标用 0~1 的归一化值（左上角 0,0，右下角 1,1）；用户给的是别的地名就先 read_map 看区域中心点。',
+      description: '在地图上标一个点。要么给 x/y（0~1 归一化，左上 0,0、右下 1,1），要么给 region（放进那个区域中心，可加 dx/dy 偏移）。',
       parameters: {
         type: 'object',
         properties: {
           label: { type: 'string', description: '标点什么名字' },
-          x: { type: 'number', description: '横向位置 0~1' },
-          y: { type: 'number', description: '纵向位置 0~1' },
+          x: { type: 'number', description: '横向位置 0~1（和 region 二选一）' },
+          y: { type: 'number', description: '纵向位置 0~1（和 region 二选一）' },
+          region: { type: 'string', description: '放进哪个区域（用区域名，read_map 能看到）' },
+          dx: { type: 'number', description: '相对区域中心的横向偏移（0~1，默认 0）' },
+          dy: { type: 'number', description: '相对区域中心的纵向偏移（0~1，默认 0）' },
           world: { type: 'string', description: '哪个世界，默认当前世界' },
         },
-        required: ['label', 'x', 'y'],
+        required: ['label'],
       },
     },
   },
@@ -3361,12 +3407,23 @@ function runTool(name: string, args: Record<string, unknown>): string {
   /* ── 地图（第三百一十五轮只读，第三百一十九轮起可写标记）── */
   if (name === 'map_add_marker') {
     const label = String(args.label || '').trim();
-    const x = Number(args.x);
-    const y = Number(args.y);
     if (!label) return '标点什么？给我一个名字。';
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return '坐标要给数字（0~1）。';
     const wname = String(args.world || '').trim() || curWorldName();
     const world = ensureWorld(wname);
+    let x = Number(args.x);
+    let y = Number(args.y);
+    /* 按区域名落点：AI 看不见底图，这是它最靠谱的方式（"标在利罗尔北边" → region + dy） */
+    const regionName = String(args.region || '').trim();
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      if (!regionName) return '要么给 x/y（0~1），要么给 region（区域名）。';
+      const m0 = (world.maps || [])[0];
+      const rg = (m0?.regions || []).find((r) => r.name === regionName);
+      if (!rg || rg.cx === undefined || rg.cy === undefined) {
+        return `「${regionName}」这个区域没有中心点（可能还没画区域）。现有点：${(m0?.regions || []).map((r) => r.name).join('、') || '（没有区域）'}`;
+      }
+      x = rg.cx + (Number(args.dx) || 0);
+      y = rg.cy + (Number(args.dy) || 0);
+    }
     if (!world.maps || !world.maps.length) {
       world.maps = [{ id: `m${Date.now().toString(36)}`, name: '默认地图', width: 900, height: 500, markers: [], regions: [], paths: [] }];
     }
@@ -3410,7 +3467,9 @@ function runTool(name: string, args: Record<string, unknown>): string {
     out.push(m.markers.length
       ? `标记（${m.markers.length}）：` + m.markers.slice(0, 24).map((k) => `${k.label}(${Math.round(k.x)},${Math.round(k.y)})`).join('、')
       : '标记：没有');
-    out.push(m.regions.length ? `区域（${m.regions.length}）：` + m.regions.slice(0, 24).map((r) => r.name).join('、') : '区域：没有');
+    out.push(m.regions.length
+      ? `区域（${m.regions.length}）：` + m.regions.slice(0, 24).map((r) => `${r.name}${r.cx !== undefined ? `(${r.cx},${r.cy})` : ''}`).join('、')
+      : '区域：没有');
     out.push(m.paths.length ? `路径（${m.paths.length}）：` + m.paths.slice(0, 12).map((x) => `轨迹(${x.points} 点)`).join('、') : '路径：没有');
     return out.join('\n');
   }
