@@ -151,12 +151,13 @@ function createRemoteServer(opts) {
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch (e) { body = {}; }
         const items = Array.isArray(body.items) ? body.items : [];
-        if (!items.length) {
+        const maps = Array.isArray(body.maps) ? body.maps : [];
+        if (!items.length && !maps.length) {
           res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: '没有要推的条目' }));
           return;
         }
-        const r = onApply ? await onApply({ items }) : { ok: false, error: '桌面版本太旧，没有接收通道' };
+        const r = onApply ? await onApply({ items, maps }) : { ok: false, error: '桌面版本太旧，没有接收通道' };
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(r));
         return;

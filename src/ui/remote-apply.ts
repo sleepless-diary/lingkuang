@@ -26,10 +26,18 @@ export interface RemoteApplyItem {
   doc?: string;
 }
 
+export interface RemoteMapPatch {
+  world?: string;
+  name?: string;
+  markers?: { label?: string; x?: number; y?: number }[];
+}
+
 export interface ApplyResult {
   applied: number;
   created: number;
   updated: number;
+  /** 地图上新增了几个标记 */
+  mapMarkers?: number;
   /** 没写进去的（名字 + 原因） */
   skipped: string[];
 }
@@ -43,8 +51,8 @@ function defaultFields(fields: { name: string; type: string }[] | undefined): Re
 }
 
 /** 把一批条目写进 store。返回写了几条、其中新建/更新各几条、跳过了哪些。 */
-export function applyRemoteItems(store: Store, items: RemoteApplyItem[]): ApplyResult {
-  const res: ApplyResult = { applied: 0, created: 0, updated: 0, skipped: [] };
+export function applyRemoteItems(store: Store, items: RemoteApplyItem[], maps?: RemoteMapPatch[]): ApplyResult {
+  const res: ApplyResult = { applied: 0, created: 0, updated: 0, mapMarkers: 0, skipped: [] };
   store.update((d) => {
     for (const it of items) {
       const world = String(it.world || '').trim();
@@ -112,6 +120,31 @@ export function applyRemoteItems(store: Store, items: RemoteApplyItem[]): ApplyR
         res.created++;
       }
       res.applied++;
+    }
+
+    /* 地图标记（第三百二十一轮）：手机那边标的点推过来，按 label 去重 —— 重复推不会叠 */
+    for (const mp of maps || []) {
+      const world = String(mp.world || '').trim();
+      const ws = world ? d.worldsets[world] : null;
+      if (!ws) { res.skipped.push(`地图（${world || '没写世界'}）：电脑上没有这个世界`); continue; }
+      const list: NonNullable<typeof ws.maps> = ws.maps || [];
+      const name = String(mp.name || '').trim();
+      /* 电脑上还没有地图 ⇒ 建一张空的（900×500，跟桌面默认一致）。不建的话手机上标的点无处可放 */
+      if (!list.length) {
+        const fresh = { id: uid('m'), name: name || '默认地图', width: 900, height: 500, markers: [], regions: [], paths: [] };
+        ws.maps = [fresh];
+        res.skipped.push(`地图（${world}）：电脑上原本没有，建了一张空的「${fresh.name}」`);
+      }
+      const owned = ws.maps || list;
+      const m = (name && owned.find((x) => x.name === name)) || owned[0];
+      m.markers = m.markers || [];
+      for (const k of mp.markers || []) {
+        const label = String((k && k.label) || '').trim();
+        if (!label) continue;
+        if (m.markers.some((x) => x.label === label)) continue;
+        m.markers.push({ id: uid('mk'), x: Number(k.x) || 0, y: Number(k.y) || 0, label });
+        res.mapMarkers = (res.mapMarkers || 0) + 1;
+      }
     }
   });
   return res;

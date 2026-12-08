@@ -407,6 +407,12 @@ async function renderRecon(): Promise<void> {
           doc: e?.text || '',
         };
       });
+      /* 地图标记也一起推（按 label 在电脑那头去重，重复推不会叠） */
+      const maps = (state?.worlds || []).flatMap((w) => (w.maps || []).map((m) => ({
+        world: w.name,
+        name: m.name,
+        markers: (m.markers || []).map((k) => ({ label: k.label, x: k.x, y: k.y })),
+      })));
       up.disabled = true;
       msg.textContent = '正在推……';
       reconNote = msg.textContent;
@@ -414,9 +420,9 @@ async function renderRecon(): Promise<void> {
         const res = await api('/api/apply', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ items }),
+          body: JSON.stringify({ items, maps }),
         });
-        const data = (await res.json()) as { ok?: boolean; applied?: number; created?: number; updated?: number; skipped?: string[]; error?: string };
+        const data = (await res.json()) as { ok?: boolean; applied?: number; created?: number; updated?: number; mapMarkers?: number; skipped?: string[]; error?: string };
         if (!data.ok) {
           msg.textContent = '没推过去：' + (data.error || '电脑那边拒绝了');
           reconNote = msg.textContent;
@@ -424,7 +430,8 @@ async function renderRecon(): Promise<void> {
           return;
         }
         const skipped = data.skipped && data.skipped.length ? `；跳过 ${data.skipped.length} 条（${data.skipped.slice(0, 2).join('；')}）` : '';
-        msg.textContent = `推过去 ${data.applied || 0} 条（新建 ${data.created || 0} / 更新 ${data.updated || 0}）${skipped}`;
+        msg.textContent = `推过去 ${data.applied || 0} 条（新建 ${data.created || 0} / 更新 ${data.updated || 0}）`
+          + (data.mapMarkers ? ` · 地图标记 +${data.mapMarkers}` : '') + skipped;
         reconNote = msg.textContent;
         /* 基线 = 手机这份 ∪ 电脑独有的条目。
            ⚠️ 不能直接拿刚拉的 /api/state 当基线：派生索引要等 vault 落盘才刷新，

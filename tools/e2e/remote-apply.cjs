@@ -108,6 +108,28 @@ async function cdpEval(expression) {
     const out = await res.json();
     log.push('apply: ' + JSON.stringify(out));
 
+    /* 地图标记：手机标的点推过来（第三百二十一轮），按 label 去重 */
+    const mkRes = await fetch(`http://127.0.0.1:${PORT}/api/apply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-lk-token': token },
+      body: JSON.stringify({ maps: [{ world: '第一世界', name: '默认地图', markers: [
+        { label: '哨站', x: 120, y: 80 }, { label: '渡口', x: 300, y: 200 }, { label: '哨站', x: 999, y: 999 },
+      ] }] }),
+    });
+    const outMk = await mkRes.json();
+    log.push('apply-maps: ' + JSON.stringify(outMk));
+    if (outMk.mapMarkers !== 2) fail('地图标记应该新增 2 个（同 label 去重后）');
+
+    /* 再推一次同样的：一个都不该新增 */
+    const mkRes2 = await fetch(`http://127.0.0.1:${PORT}/api/apply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-lk-token': token },
+      body: JSON.stringify({ maps: [{ world: '第一世界', name: '默认地图', markers: [{ label: '哨站', x: 1, y: 1 }] }] }),
+    });
+    const outMk2 = await mkRes2.json();
+    log.push('apply-maps-again: ' + JSON.stringify(outMk2));
+    if (outMk2.mapMarkers !== 0) fail('重复推同一个标记不该再加');
+
     /* 再推一次同名的（改了正文）：应该是"更新"而不是又建一条 */
     const res2 = await fetch(`http://127.0.0.1:${PORT}/api/apply`, {
       method: 'POST',

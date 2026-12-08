@@ -1317,7 +1317,11 @@ function remoteApply(payload) {
       resolve({ ok: false, error: '桌面没响应（30 秒）' });
     }, 30 * 1000);
     applyPending.set(id, { resolve, timer });
-    win.webContents.send('remote:apply', { id, items: payload && payload.items ? payload.items : [] });
+    win.webContents.send('remote:apply', {
+      id,
+      items: payload && payload.items ? payload.items : [],
+      maps: payload && payload.maps ? payload.maps : [],
+    });
   });
 }
 
