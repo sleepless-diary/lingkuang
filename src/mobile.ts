@@ -1390,92 +1390,62 @@ function docUp(): void {
 }
 
 /* ── AI 抽屉开关（第一百九十五／二百零五轮）── */
-/* ── 右栏拖动把手 + 列表内左右滑（第二百二十二／二十三 轮）──
-   · 左边缘那条把手：按住往左拖 = 逐渐全屏，松手吸附；
-   · **在消息列表内部左滑** = 全屏，全屏时**右滑** = 退回（他真正想要的这个）；
-   · 非全屏时右滑不关抽屉 —— 浏览器边缘右滑是「后退」，会直接把页面退掉。
-     列表右滑只在**离屏幕左边 40px 以外**起手时才认，避开那个边缘手势。 */
+/* ── 右栏边缘把手（第二百二十二轮）──
+   捏住右栏左边缘那条竖线往左拖 = 逐渐全屏，松手吸附（>92% 全屏，否则回 88vw）。
+
+   ⚠️ 「在消息列表里左滑 / 右滑」试过（第二百二十三轮），**撤掉了**：
+      它和列表的纵向滚动抢手势，往左滑想滚动时会误触发全屏。
+      那条留到打包成 App 之后再做（那时可以用原生手势 + 避开浏览器边缘后退）。 */
 function bindChatGrip(): void {
   const chat = document.getElementById('chat');
   const grip = document.getElementById('grip');
-  if (!chat) return;
+  if (!chat || !grip) return;
   const HOME = 'min(88vw, 430px)';
   const minW = (): number => Math.min(window.innerWidth * 0.55, 320);
 
-  const setFull = (full: boolean): void => {
+  let startX = 0, startW = 0, dragging = false;
+  grip.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    grip.setPointerCapture(ev.pointerId);
+    startX = ev.clientX;
+    startW = chat.getBoundingClientRect().width;
+    dragging = true;
+    chat.classList.add('is-drag');
+  });
+  grip.addEventListener('pointermove', (ev) => {
+    if (!dragging) return;
+    const w = startW - (ev.clientX - startX);          /* 往左拖 = 变宽 */
+    chat.style.setProperty('--chatw', Math.max(minW(), Math.min(window.innerWidth, w)) + 'px');
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    chat.classList.remove('is-drag');
+    const full = chat.getBoundingClientRect().width > window.innerWidth * 0.92;
     chat.classList.toggle('is-full', full);
     chat.style.setProperty('--chatw', full ? '100vw' : HOME);
   };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
 
-  /* ① 边缘把手：拖动改宽度 */
-  if (grip) {
-    let startX = 0, startW = 0, dragging = false;
-    grip.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      grip.setPointerCapture(ev.pointerId);
-      startX = ev.clientX;
-      startW = chat.getBoundingClientRect().width;
-      dragging = true;
-      chat.classList.add('is-drag');
-    });
-    grip.addEventListener('pointermove', (ev) => {
-      if (!dragging) return;
-      const w = startW - (ev.clientX - startX);          /* 往左拖 = 变宽 */
-      chat.style.setProperty('--chatw', Math.max(minW(), Math.min(window.innerWidth, w)) + 'px');
-    });
-    const end = () => {
-      if (!dragging) return;
-      dragging = false;
-      chat.classList.remove('is-drag');
-      setFull(chat.getBoundingClientRect().width > window.innerWidth * 0.92);
-    };
-    grip.addEventListener('pointerup', end);
-    grip.addEventListener('pointercancel', end);
-  }
-
-  /* ② 消息列表内部左右滑 */
-  const msgs = document.getElementById('msgs');
-  if (!msgs) return;
-  let sx = 0, sy = 0, ox = 0, armed = false, horizontal = false;
-
-  msgs.addEventListener('pointerdown', (ev) => {
-    if ((ev.target as HTMLElement).closest('a, button, .wl')) { armed = false; return; }
-    sx = ev.clientX; sy = ev.clientY; ox = ev.clientX;
-    armed = true; horizontal = false;
+  /* 全屏时：标题栏右滑退回（只在这一种情况下用右滑） */
+  const head = chat.querySelector('.chat__head') as HTMLElement | null;
+  if (!head) return;
+  let hx = 0, hy = 0, armed = false;
+  head.addEventListener('pointerdown', (ev) => {
+    if ((ev.target as HTMLElement).closest('button')) return;
+    hx = ev.clientX; hy = ev.clientY; armed = true;
   });
-  msgs.addEventListener('pointermove', (ev) => {
-    if (!armed) return;
-    const dx = ev.clientX - sx, dy = ev.clientY - sy;
-    /* 一旦判定成横向手势，就把纵向滚动压住，别一边滑一边滚 */
-    if (!horizontal && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      horizontal = true;
-      chat.classList.add('is-drag');
-    }
-    if (horizontal) {
-      /* 跟手预览：往左推就把宽度往上加一点 */
-      const full = chat.classList.contains('is-full');
-      const base = full ? window.innerWidth : Math.min(window.innerWidth * 0.88, 430);
-      const w = base + (full ? Math.max(0, dx) : Math.min(0, dx) * -1);
-      chat.style.setProperty('--chatw', Math.max(minW(), Math.min(window.innerWidth, w)) + 'px');
-    }
-  });
-  const settle = (ev: PointerEvent): void => {
+  head.addEventListener('pointerup', (ev) => {
     if (!armed) return;
     armed = false;
-    if (!horizontal) return;
-    horizontal = false;
-    chat.classList.remove('is-drag');
-    const dx = ev.clientX - sx, dy = ev.clientY - sy;
-    const full = chat.classList.contains('is-full');
-    const isSwipe = Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4;
-    if (!isSwipe) { setFull(full); return; }
-    if (dx < 0) { setFull(true); return; }                      /* 左滑 → 全屏 */
-    /* 右滑 → 退回。但只在离屏幕左边 40px 以外起手时认，避开浏览器后退手势 */
-    if (ox > 40) setFull(false);
-    else setFull(full);
-  };
-  msgs.addEventListener('pointerup', settle);
-  msgs.addEventListener('pointercancel', settle);
+    if (!chat.classList.contains('is-full')) return;
+    const dx = ev.clientX - hx, dy = ev.clientY - hy;
+    if (dx > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      chat.classList.remove('is-full');
+      chat.style.setProperty('--chatw', HOME);
+    }
+  });
 }
 
 function openChat(): void {
