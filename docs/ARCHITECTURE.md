@@ -4465,3 +4465,18 @@ Alt+滚轮缩放后宽度跟着变（同一套坐标）、节点 .md 逐字节�
 实测（假接口）：选 `北境.md + 地图.png` → 胶囊两个；发送后 `chips` 清空；
 deepseek-chat 收到的是纯文本（内联 md + 看不了图的提示）；把模型换成 `qwen3-vl-72b` 再发一张图 →
 `content` 变成 list，部件是 `text` + `image_url`。无报错。
+
+## 2026-12-08 · 「能读图」做成设置项（第三百二十八轮）
+
+发图前要判断模型能不能看图。只按模型名猜不可靠（自建端点、代理商改名、新模型都可能猜错），
+所以在 AI 设置里给了显式开关：
+
+- `AiCfg.vision?: boolean`（不写 = 自动）。`modelSeesImages(cfg)` 先看这个，再看模型名：
+  `vl / vision / omni`、`gpt-4o / gpt-4.1 / gpt-5 / gemini / claude / qwen2.5-vl / qwen3-vl /
+  glm-4v / internvl / llava / pixtral`。
+- 设置页「能不能读图」三选一：**自动（按模型名猜）/ 能读图 / 不能读图**，选中即刻存进 `lk-ai-cfg`。
+  手动选的优先级更高 —— 比如 deepseek-chat 选「能读图」也会照发 multimodal（你自己知道代理后面是什么模型）。
+
+实测：deepseek-chat + 手动「能读图」→ `content` 是 `[text, image_url]`；
+qwen3-vl-72b + 手动「不能读图」→ 只发文字 + 提示；deepseek-chat + 自动 → 只发文字；
+设置页里 picker 显示「自动（按模型名猜）」。

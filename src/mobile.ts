@@ -92,7 +92,14 @@ function api(path: string, init: RequestInit = {}): Promise<Response> {
 /* ── AI 设置（第一百九十六轮）──
    手机离线跑 AI 要自己有一份配置（电脑不在的时候没人替它转发）。
    存在 localStorage：供应商 / Base URL / Key / 模型名。现在先只存，真正直连等下一步接。 */
-interface AiCfg { provider: string; baseUrl: string; apiKey: string; model: string }
+interface AiCfg {
+  provider: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  /** 能不能读图：true / false / 不给 = 按模型名自动猜（第三百二十八轮） */
+  vision?: boolean;
+}
 
 const CFG_KEY = 'lk-ai-cfg';
 const PRESETS: Record<string, { baseUrl: string; model: string }> = {
@@ -142,6 +149,11 @@ function openCfg(): void {
       <div class="cfgrow">
         <label class="cfglab">用谁的 AI</label>
         <div class="bar-picker" id="cfwhere"></div>
+      </div>
+      <div class="cfgrow">
+        <label class="cfglab">能不能读图</label>
+        <div class="bar-picker" id="cfvision"></div>
+        <p class="cfghint" style="margin:0">发图片时用；「自动」是按模型名猜，猜错了就手动选。</p>
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
       ${hasOwnState() ? `<div class="cfgrow">
@@ -195,6 +207,24 @@ function openCfg(): void {
   const where = (() => {
     try { return localStorage.getItem('lk-ai-where') === 'desk' ? 'desk' : 'phone'; } catch (e) { return 'phone'; }
   })();
+  /* 能读图：自动 / 能 / 不能（存进 cfg.vision） */
+  const visionVal = c.vision === true ? 'yes' : c.vision === false ? 'no' : 'auto';
+  mountPicker(
+    q<HTMLElement>('cfvision'),
+    [
+      { value: 'auto', label: '自动（按模型名猜）' },
+      { value: 'yes', label: '能读图' },
+      { value: 'no', label: '不能读图' },
+    ],
+    visionVal,
+    (v) => {
+      const cfgNow = loadCfg();
+      if (v === 'auto') delete cfgNow.vision;
+      else cfgNow.vision = v === 'yes';
+      saveCfg(cfgNow);
+    },
+  );
+
   mountPicker(
     q<HTMLElement>('cfwhere'),
     [
@@ -3098,9 +3128,12 @@ interface Attachment { id: string; name: string; kind: 'text' | 'image'; text?: 
 
 let atts: Attachment[] = [];
 
-/** 这个模型能不能读图（常见的几个；认不出就当不能，省得发出去报错） */
-function modelSeesImages(model: string): boolean {
-  const m = String(model || '').toLowerCase();
+/** 这个模型能不能读图：设置里显式选了就用它，否则按模型名猜（猜不出就当不能，省得发出去报错） */
+function modelSeesImages(cfg?: AiCfg, model?: string): boolean {
+  const c = cfg || loadCfg();
+  if (c.vision === true) return true;
+  if (c.vision === false) return false;
+  const m = String(model || c.model || '').toLowerCase();
   if (/(^|[-_/])(vl|vision|omni)([-_/]|$)/.test(m)) return true;
   return /gpt-4o|gpt-4\.1|gpt-5|gemini|claude|qvq|qwen2\.5-vl|qwen3-vl|internvl|glm-4v|llava|pixtral/.test(m);
 }
@@ -4073,7 +4106,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
     /* 有图且模型能读图 ⇒ 走 multimodal；否则只发文字并说明一句 */
     ...(() => {
       const text = ctx ? `${ctx}\n${raw}` : raw;
-      if (images.length && modelSeesImages(cfg.model)) {
+      if (images.length && modelSeesImages(cfg)) {
         return [{ role: 'user', content: [
           { type: 'text', text },
           ...images.map((u) => ({ type: 'image_url', image_url: { url: u } })),
