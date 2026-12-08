@@ -2581,13 +2581,15 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     paint();
     /* 工具调用记录：折叠成一行小字（用户要求：不要裸露代码，一行就够）。
        放在正文前面，`<details>` 点开才展开。 */
-    if (usedTools.length && el) {
+    if (usedTools.length) {
       const uniq = [...new Set(usedTools)];
+      /* 存进历史：切屏 / 刷新重画时这行小字还在 */
+      msHistPush(sid, 'tools' as never, `调用了 ${uniq.join('、')} 共 ${usedTools.length} 次`);
       const note = document.createElement('details');
       note.className = 'toolnote';
       note.innerHTML = `<summary>调用了 ${uniq.join('、')} 共 ${usedTools.length} 次</summary>`
         + `<div class="toolnote__body">${escapeHtml(usedTools.join(' · '))}</div>`;
-      el.parentElement?.insertBefore(note, el);
+      el?.parentElement?.insertBefore(note, el);
     }
     msHistPush(sid, 'assistant', acc);
   } catch (e) {
@@ -2889,6 +2891,14 @@ function renderMsgs(): void {
   const arr = (msHist()[sessionId] || []);
   for (const m of arr) {
     if (m.role === 'user') { pushMsg('is-user', m.content); continue; }
+    if (m.role === 'tools') {
+      /* 工具调用那行小字（切屏回来也要在） */
+      const note = document.createElement('div');
+      note.className = 'toolnote toolnote--plain';
+      note.textContent = m.content;
+      box.appendChild(note);
+      continue;
+    }
     const el = pushMsg('is-ai', '');
     if (el) { el.classList.add('doc'); el.innerHTML = renderAi(m.content); bindAiLinks(el); }
   }
