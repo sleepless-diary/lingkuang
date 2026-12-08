@@ -125,6 +125,10 @@ function openCfg(): void {
         <div class="bar-picker cfgin" id="cfmodel"></div>
         <button class="plain cfgmini" id="cfreload">重新获取列表</button>
       </div>
+      <div class="cfgrow">
+        <label class="cfglab">用谁的 AI</label>
+        <div class="bar-picker cfgin" id="cfwhere"></div>
+      </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
       <button class="plain cfgbtn" id="cfsave">保存</button>
       <p class="cfghint" id="cfmsg"></p>
@@ -159,6 +163,22 @@ function openCfg(): void {
         fillModels(p.model ? [p.model] : [], p.model);
         void fetchModels();      /* 换了供应商顺手拉一次 */
       }
+    },
+  );
+
+  /* 「用谁的 AI」：默认手机自己的；选电脑才转给桌面（那套能改库） */
+  const where = (() => {
+    try { return localStorage.getItem('lk-ai-where') === 'desk' ? 'desk' : 'phone'; } catch (e) { return 'phone'; }
+  })();
+  mountPicker(
+    q<HTMLElement>('cfwhere'),
+    [
+      { value: 'phone', label: '手机自己的（推荐）' },
+      { value: 'desk', label: '电脑的（能改库）' },
+    ],
+    where,
+    (v) => {
+      try { localStorage.setItem('lk-ai-where', v); } catch (e) { /* 无痕 */ }
     },
   );
 
@@ -2569,8 +2589,13 @@ async function say(): Promise<void> {
   if (btn) btn.disabled = true;
   const ai = pushMsg('is-ai', '…');
   try {
-    /* 先看电脑在不在：在就走电脑（有工具、能改库），不在就降级直连 */
-    if (!(await deskAlive())) {
+    /* **默认用手机自己的 AI**（直连，工具读的是本地缓存的那份数据）。
+       只有用户明确选了「用电脑的 AI」才转给电脑 —— 电脑那套能改库，但慢、还得在线。
+       （用户 2026-12-08 确认：手机端要独立跑，不能因为电脑在线就偷偷换 AI） */
+    const preferDesk = (() => {
+      try { return localStorage.getItem('lk-ai-where') === 'desk'; } catch (e) { return false; }
+    })();
+    if (!preferDesk || !(await deskAlive())) {
       await sayDirect(raw, ctx, ai);
       return;
     }
