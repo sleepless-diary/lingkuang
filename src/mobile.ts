@@ -2404,8 +2404,6 @@ function runTool(name: string, args: Record<string, unknown>): string {
  */
 const MAX_ROUND = 3;
 
-/** URL 带 ?dbg=1 时把原始 SSE 打到控制台（查思考内容在哪个字段用） */
-const DEBUG_SSE = (() => { try { return new URLSearchParams(location.search).get('dbg') === '1'; } catch (e) { return false; } })();
 
 
 
@@ -2469,237 +2467,157 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
     ai?.remove();
-    pushMsg('is-err', '没配 AI：点右上角齿轮填 API Key（离线时只能问答，改库要电脑在）');
+    pushMsg('is-err', '没配 AI：点右上角齿轮填 API Key');
     return;
   }
   const cur = curDoc as Entry | null;
-  /* 正文**不再**每次都塞进来（原来塞前 4000 字，长文档还是撑爆、短文档又浪费）。
-     只告诉 AI「用户在看哪一条」，它想读哪个就用 read / search / children 自己调。
-     ⚠️ 别再改回塞正文 —— 用户明确要求：正文不发，AI 按需自己调。 */
+  /* 正文**不再**每次塞进来 —— 只告诉 AI「用户在看哪一条」，它想读哪个自己调。
+     ⚠️ 别再改回塞正文（用户明确要求）。 */
   const watching = cur ? `${cur.name}（路径 ${cur.path || '无'}）` : '没打开任何条目';
   const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
     + '\n\n你有三个工具可以读这个世界的资料：read(path) 读一条正文、search(q) 搜关键词、children(path) 列目录。'
     + '需要具体内容就调，别猜、别编。'
     + '\n\n用户当前在看：' + watching
-    + '（**别在回答里复述这句**，别说"你现在正在看…"）。';
+    + '（**别在回答里复述这句**）。';
+
   const sid = ensureMsSession();
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
+  let think = '';
   let acc = '';
-  let think = '';         /* 思考内容（reasoning_content），折成一条显示 */
 
-  /* 流式：边收边渲染。markdown 每来一小段就整段重渲染一次太费，攒到 60ms 一次。 */
-  /* 每来一段就画一次。原来是攒 60ms 再画 —— 加上服务端本身就成块吐，
-     两下一叠加就变成「一大段一大段蹦」。改成按帧画。 */
-  let pending = 0;
-  const paint = (): void => {
-    if (!el) return;
-    el.classList.add('doc');
-    /* 思考内容折成一行：标题显示「思考」+ 首行，点开看全文。
-       正文还没来的时候整块就是这条折叠，来了就排在它下面。 */
-    const thinkHtml = think
-      ? `<details class="think"><summary>思考 · ${escapeHtml(think.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
-        + `<div class="think__body">${escapeHtml(think)}</div></details>`
-      : '';
-    /* 流式过程中 DSML 是一点点吐出来的 —— 中间态会露成正文。
-       一旦检测到工具调用标记，就只显示状态，别把标签/工具结果糊到脸上。 */
-    const callingTool = /<\s*[|｜]{2}\s*DSML/i.test(acc) || /<tool-call>\s*<name>/i.test(acc);
-    el.innerHTML = thinkHtml + (callingTool
-      ? '<span class="tool-calling">调用工具中…</span>'
-      : renderAi(acc || (think ? '' : '…')));
-    bindAiLinks(el);
-    const box = document.getElementById('msgs');
-    if (box) box.scrollTop = box.scrollHeight;
-  };
-  const schedule = (): void => {
-    if (pending) return;
-    pending = requestAnimationFrame(() => { pending = 0; paint(); }) as unknown as number;
-  };
+  /* ────────────────────────────────────────────────────────────
+     为什么**不用流式**：
+     这个端点（deepseek-flash）在流式 + tools 时会把工具调用写成 DSML / <tool-call> 文本，
+     流式过程中会一点点漏进正文，边流边解析又极容易错。
+     改成：**全用非流式**跑工具循环 → 拿到最终答案 → 再逐字打出来。
+     打字感靠 typewriter，不靠 SSE。
+     ──────────────────────────────────────────────────────────── */
 
   const base = cfg.baseUrl.replace(/\/+$/, '');
-  /* 别按模型名猜支不支持 tools —— DeepSeek 现在的模型名是 deepseek-flash / deepseek-v4-pro，
-     而且**思考模式下也支持工具调用**（V3.2 起）。做法：**试**，4xx 就记下来不再发。 */
-  const noToolsKey = 'lk-ai-notools-' + String(cfg.model || '');
-  let noTools = false;
-  try { noTools = localStorage.getItem(noToolsKey) === '1'; } catch (e) { /* 无痕 */ }
   const msgs: Record<string, unknown>[] = [
     { role: 'system', content: sys },
-    /* ⚠️ 必须过滤：历史里有一行 role='tools' 是给界面画「调用了 X」那行小字用的，
-       API 只认 system / user / assistant / tool，直接发过去会 422
-       （unknown variant `tools`）。 */
-    ...past.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => ({ role: m.role, content: m.content })),
+    ...past.filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
   ];
 
-  /* ── 工具阶段：AI 要先读文件就让它读，最多 MAX_ROUND 轮 ── */
   const usedTools: string[] = [];
-  try {
-    for (let round = 0; round < MAX_ROUND && !noTools; round++) {
-      const r = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify({
-          model: cfg.model,
-          messages: msgs,
-          /* ⚠️ 实测：不显式传 thinking 时 API **不返回 reasoning_content**（文档说默认开，实测没有）。
-             必须显式 enabled，才会先吐思考、再吐正文。 */
-          thinking: { type: 'enabled' },
-          reasoning_effort: 'high',
-
-          ...(noTools ? {} : { tools: AI_TOOLS }),
-          stream: false,
-        }),
-      });
-      if (!r.ok) {
-        /* 4xx 基本就是「这模型不认 tools」⇒ 记下来，以后不再发 */
-        if (r.status >= 400 && r.status < 500) {
-          try { localStorage.setItem(noToolsKey, '1'); } catch (e) { /* 无痕 */ }
-        }
-        break;
-      }
-      const j = (await r.json()) as {
-        choices?: { message?: {
-          content?: string;
-          /** 思考模式下的思维链。**带 tools 的请求必须原样回传**，否则 API 400。 */
-          reasoning_content?: string;
-          tool_calls?: { id: string; function: { name: string; arguments: string } }[];
-        }; finish_reason?: string }[];
-      };
-      const m = j.choices?.[0]?.message;
-      if (!m || !m.tool_calls || !m.tool_calls.length) break;   /* 没要工具，进流式 */
-
-      /* ⚠️ reasoning_content 必须一起回传 —— 官方文档：带 tools 的请求不回传会 400 */
-      msgs.push({
-        role: 'assistant',
-        content: m.content || '',
-        ...(m.reasoning_content ? { reasoning_content: m.reasoning_content } : {}),
-        tool_calls: m.tool_calls,
-      });
-      for (const tc of m.tool_calls) {
-        let args: Record<string, unknown> = {};
-        try { args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch (e) { /* 参数不是合法 JSON */ }
-        const out = runTool(tc.function.name, args);
-        if (DEBUG_SSE) console.log('[tool]', tc.function.name, args, '→', out.slice(0, 200));
-        usedTools.push(tc.function.name);
-        msgs.push({ role: 'tool', tool_call_id: tc.id, content: out });
-      }
-    }
-  } catch (e) { /* 工具阶段网络失败，继续按纯文本走 */ }
-
-  try {
+  /** 一次非流式请求 */
+  const call = async (withTools: boolean): Promise<{ text: string; think: string; calls: { name: string; args: Record<string, unknown> }[] }> => {
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
       body: JSON.stringify({
         model: cfg.model,
         messages: msgs,
-        thinking: { type: 'enabled' },     /* 显式开：不传的话 API 不返回 reasoning_content */
+        thinking: { type: 'enabled' },
         reasoning_effort: 'high',
-        ...(noTools ? {} : { tools: AI_TOOLS }),
-        stream: true,
+        ...(withTools ? { tools: AI_TOOLS } : {}),
+        stream: false,
       }),
     });
-    if (!res.ok || !res.body) {
+    if (!res.ok) {
       const t = await res.text().catch(() => '');
-      ai?.remove();
-      pushMsg('is-err', `AI 接口 HTTP ${res.status}${t ? '：' + t.slice(0, 120) : ''}`);
-      return;
+      throw new Error(`HTTP ${res.status}${t ? '：' + t.slice(0, 200) : ''}`);
     }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let nl = buf.indexOf('\n');
-      while (nl !== -1) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (line.startsWith('data:')) {
-          const d = line.slice(5).trim();
-          if (d && d !== '[DONE]') {
-            try {
-              const j = JSON.parse(d) as { choices?: { delta?: Record<string, unknown> }[] };
-              const dl = (j.choices?.[0]?.delta || {}) as {
-                content?: string; reasoning_content?: string; reasoning?: string; thinking?: string;
-              };
-              /* 调试：打开 ?dbg=1 就能在控制台看到原始 SSE 行，用来查思考内容到底在哪个字段 */
-              if (DEBUG_SSE) {
-                /* 只看 delta 里有哪些字段 —— 完整 JSON 太长，关键就是字段名 */
-                const dd = (j.choices?.[0]?.delta || {}) as Record<string, unknown>;
-                const keys = Object.keys(dd);
-                const preview: Record<string, string> = {};
-                for (const k of keys) {
-                  const v = dd[k];
-                  preview[k] = typeof v === 'string' ? v.slice(0, 60) : JSON.stringify(v).slice(0, 60);
-                }
-                console.log('[sse] keys=' + JSON.stringify(keys), preview);
-              }
-              /* R1 先吐一大段 reasoning_content（思考过程），**然后**才吐正文。
-                 原来只接 content ⇒ 思考阶段屏幕上一直空白，正文一到就是整坨蹦出来。
-                 现在思考也驱动重绘（用「想…」占位），打字感就连续了。 */
-              const rc = dl.reasoning_content || dl.reasoning || dl.thinking;
-              if (rc) { think += rc; schedule(); }
-              if (dl?.content) { acc += dl.content; schedule(); }
-            } catch (e) { /* 半截 JSON，跳过 */ }
-          }
-        }
-        nl = buf.indexOf('\n');
+    const j = (await res.json()) as {
+      choices?: {
+        message?: {
+          content?: string;
+          reasoning_content?: string;
+          tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+        };
+      }[];
+    };
+    const m = j.choices?.[0]?.message || {};
+    const text = String(m.content || '');
+    /* 原生 tool_calls 优先；没有就试着从文本里抠（DSML / <tool-call> 两种） */
+    const calls: { name: string; args: Record<string, unknown> }[] = [];
+    if (Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      for (const tc of m.tool_calls) {
+        let a: Record<string, unknown> = {};
+        try { a = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch (e) { /* 无效 JSON */ }
+        calls.push({ name: tc.function.name, args: a });
       }
+    } else {
+      calls.push(...parseDsml(text));
     }
-    if (pending) { cancelAnimationFrame(pending); pending = 0; }
-    /* 有些供应商不支持 tools，会把 {"name":"read","arguments":...} 当正文吐出来。
-       这种情况把那坨东西剥掉，别让用户看见。 */
-    /* 流式这一轮模型可能又把工具调用写成 DSML 文本（这个端点流式下不走原生 tool_calls）。
-       解析出来跑掉，再补一次**非流式**请求拿真正的答案 —— 否则用户只看到一堆标签。 */
-    const dsml = parseDsml(acc);
-    if (dsml.length) {
-      acc = '';
-      think = '';
-      msgs.push({ role: 'assistant', content: '' });
-      if (DEBUG_SSE) console.log('[dsml]', dsml);
-      for (const c of dsml) {
+    return { text, think: String(m.reasoning_content || ''), calls };
+  };
+
+  const paintText = (): void => {
+    if (!el) return;
+    el.classList.add('doc');
+    const thinkHtml = think
+      ? `<details class="think"><summary>思考 · ${escapeHtml(think.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
+        + `<div class="think__body">${escapeHtml(think)}</div></details>`
+      : '';
+    el.innerHTML = thinkHtml + renderAi(acc || '…');
+    bindAiLinks(el);
+    const box = document.getElementById('msgs');
+    if (box) box.scrollTop = box.scrollHeight;
+  };
+
+  try {
+    /* ── 工具循环（非流式，最多 MAX_ROUND 轮）── */
+    for (let round = 0; round < MAX_ROUND; round++) {
+      if (el) el.innerHTML = '<span class="tool-calling">思考中…</span>';
+      let r: { text: string; think: string; calls: { name: string; args: Record<string, unknown> }[] };
+      try {
+        r = await call(true);
+      } catch (e) {
+        /* 带 tools 报错 ⇒ 这个模型不认，记下来，退回纯问答 */
+        if (String(e).includes('HTTP 4')) {
+          try { localStorage.setItem('lk-ai-notools-' + String(cfg.model || ''), '1'); } catch (e2) { /* 无痕 */ }
+        }
+        r = await call(false);
+      }
+      if (r.think) think = r.think;
+      if (!r.calls.length) { acc = r.text; break; }
+
+      /* 要工具：报个状态，跑掉，把结果塞回对话 */
+      if (el) {
+        el.innerHTML = `<span class="tool-calling">调用 ${[...new Set(r.calls.map((c) => c.name))].join('、')}…</span>`;
+      }
+      msgs.push({ role: 'assistant', content: r.text || '', ...(r.think ? { reasoning_content: r.think } : {}) });
+      const outs: string[] = [];
+      for (const c of r.calls) {
         usedTools.push(c.name);
         const out = runTool(c.name, c.args);
-        if (DEBUG_SSE) console.log('[tool]', c.name, c.args, '→', out.slice(0, 200));
-        msgs.push({ role: 'user', content: `【工具 ${c.name} 的结果】\n${out}` });
+        outs.push(`【工具 ${c.name} 的结果】\n${out}`);
       }
-      /* 补一次**不带 thinking、不带 tools** 的请求拿最终答案 ——
-         带 thinking 时 API 要求回传 reasoning_content，这里的历史没那个字段，容易 400。 */
-      const r2 = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify({ model: cfg.model, messages: msgs, stream: false }),
-      });
-      if (DEBUG_SSE) console.log('[followup] status=' + r2.status);
-      if (r2.ok) {
-        const j2 = (await r2.json()) as { choices?: { message?: { content?: string; reasoning_content?: string } }[] };
-        acc = String(j2.choices?.[0]?.message?.content || '');
-      } else {
-        if (DEBUG_SSE) console.log('[followup] body=' + (await r2.text()).slice(0, 300));
-      }
+      msgs.push({ role: 'user', content: outs.join('\n\n') });
     }
-    acc = stripToolNoise(acc);
     if (!acc.trim()) acc = '（模型没返回内容）';
-    paint();
-    /* 工具调用记录：折叠成一行小字（用户要求：不要裸露代码，一行就够）。
-       放在正文前面，`<details>` 点开才展开。 */
+    acc = stripToolNoise(acc);
+
+    /* ── 逐字打出来（有打字感，不靠 SSE）── */
+    const full = acc;
+    acc = '';
+    const step = Math.max(1, Math.ceil(full.length / 120));
+    for (let i = 0; i < full.length; i += step) {
+      acc = full.slice(0, i + step);
+      paintText();
+      await new Promise((r) => setTimeout(r, 16));
+      if (i > 800) { acc = full; break; }   /* 太长的直接出，别让人等 */
+    }
+    acc = full;
+    paintText();
+
+    /* 工具调用那一行小字（存进历史，切屏也不丢） */
     if (usedTools.length) {
       const uniq = [...new Set(usedTools)];
-      /* 存进历史：切屏 / 刷新重画时这行小字还在 */
       msHistPush(sid, 'tools' as never, `调用了 ${uniq.join('、')} 共 ${usedTools.length} 次`);
-      const note = document.createElement('details');
-      note.className = 'toolnote';
-      note.innerHTML = `<summary>调用了 ${uniq.join('、')} 共 ${usedTools.length} 次</summary>`
-        + `<div class="toolnote__body">${escapeHtml(usedTools.join(' · '))}</div>`;
-      el?.parentElement?.insertBefore(note, el);
+      if (el) {
+        const note = document.createElement('div');
+        note.className = 'toolnote toolnote--plain';
+        note.textContent = `调用了 ${uniq.join('、')} 共 ${usedTools.length} 次`;
+        el.parentElement?.insertBefore(note, el);
+      }
     }
     msHistPush(sid, 'assistant', acc);
   } catch (e) {
-    if (pending) { clearTimeout(pending); pending = 0; }
-    /* 已经收到一半就留着，别把人的答案整段抹掉 */
-    if (acc.trim()) { paint(); msHistPush(sid, 'assistant', acc); return; }
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
   }
