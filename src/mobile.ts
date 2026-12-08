@@ -602,16 +602,11 @@ export interface MapLine { id: string; kind: string; points: [number, number][];
  *  ⭐ 这是「把 B（world-map 的图层）整合进 A（灵框地图页）」的第一步：先能看。
  *     之后再把 regions / markers / paths 叠上去，以及多层叠加。 */
 const MAP_LAYERS: { tag: string; label: string }[] = [
-  /* 只留「干净」的图层：无字、4096、且**不带区界**。
-     旧的 12 张（v8/v9/v19…）当年出图时就把文字和区界画进去了，
-     再叠一次矢量就是两条线、又粗又糊 —— 全部撤掉（用户 2026-12-08 确认）。 */
+  /* 只留这两张（用户 2026-12-08 定）：都是无字 4096，且**不带区界**。
+     温度/降水/气候带/海底/水系那几张渲出来有些陆地被当成海，先撤下 ——
+     数据文件（layer-*.jpg）留在 public/worldmap/ 里没删，以后要用改这里加回来就行。 */
   { tag: 'base', label: '地形' },
   { tag: 'v20-regions', label: '区域' },
-  { tag: 'layer-temp', label: '温度' },
-  { tag: 'layer-precip', label: '降水' },
-  { tag: 'layer-climate', label: '气候带' },
-  { tag: 'layer-bathy', label: '海底地形' },
-  { tag: 'layer-water', label: '水系与冰盖' },
 ];
 
 
