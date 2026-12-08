@@ -2558,6 +2558,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch (e) { /* 参数不是合法 JSON */ }
         const out = runTool(tc.function.name, args);
+        if (DEBUG_SSE) console.log('[tool]', tc.function.name, args, '→', out.slice(0, 200));
         usedTools.push(tc.function.name);
         msgs.push({ role: 'tool', tool_call_id: tc.id, content: out });
       }
@@ -2636,9 +2637,12 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       acc = '';
       think = '';
       msgs.push({ role: 'assistant', content: '' });
+      if (DEBUG_SSE) console.log('[dsml]', dsml);
       for (const c of dsml) {
         usedTools.push(c.name);
-        msgs.push({ role: 'user', content: `【工具 ${c.name} 的结果】\n${runTool(c.name, c.args)}` });
+        const out = runTool(c.name, c.args);
+        if (DEBUG_SSE) console.log('[tool]', c.name, c.args, '→', out.slice(0, 200));
+        msgs.push({ role: 'user', content: `【工具 ${c.name} 的结果】\n${out}` });
       }
       const r2 = await fetch(`${base}/chat/completions`, {
         method: 'POST',
