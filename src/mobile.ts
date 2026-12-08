@@ -2224,11 +2224,16 @@ async function load(force = false): Promise<void> {
   }
   graphCache = null;
   applyTheme(state.theme);
-  if (!document.getElementById('view')) renderShell();
+  /* 只有**第一次**装外壳时才画对话。
+     切屏回来（visibilitychange）也会走 load() —— 那时候对话根本没变，
+     重画一次不但没必要，还会跟正在进行的逐字输出抢同一个容器，看着就是「消息两遍」。
+     用户 2026-12-08 报的就是这个。 */
+  const firstPaint = !document.getElementById('view');
+  if (firstPaint) renderShell();
   renderWorlds();
   renderView();
   paintSessionName();
-  renderMsgs();          /* 刷新后把这段对话画回来 */
+  if (firstPaint) renderMsgs();
 }
 
 /* ── 对话（SSE）── */
