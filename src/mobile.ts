@@ -653,7 +653,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
     <div class="mapwrap" id="mapwrap">
       <div class="mapplane" id="mapplane">
         <img class="mapimg" id="mapimg" src="${mapSrc(cur)}" alt="" draggable="false" />
-        <svg class="mapvec" id="mapvec" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+        <svg class="mapvec" id="mapvec" viewBox="0 0 2 1" preserveAspectRatio="none"></svg>
       </div>
     </div>`;
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
@@ -716,6 +716,9 @@ async function renderMap(box: HTMLElement): Promise<void> {
       const NS = 'http://www.w3.org/2000/svg';
       for (const rg of data.regions || []) {
         const el = document.createElementNS(NS, 'path');
+        /* path 是 0..1 归一化的方形坐标，viewBox 是 2×1 —— 把 x 拉一倍对齐，
+           否则纵向会被压扁、横竖线粗细不一致（「白板笔」那种）。 */
+        el.setAttribute('transform', 'scale(2,1)');
         el.setAttribute('d', rg.path);
         el.setAttribute('fill', 'none');
         el.setAttribute('stroke', 'rgba(40,30,20,.55)');
