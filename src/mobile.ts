@@ -2414,9 +2414,12 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   };
 
   const base = cfg.baseUrl.replace(/\/+$/, '');
-  /* deepseek-reasoner（R1）**不支持 function calling** —— 硬发 tools 它会忽略，
-     然后把 {"name":"read",...} 当成正文吐出来。R1 走纯问答。 */
-  const noTools = /reasoner|r1/i.test(String(cfg.model || ''));
+  /* 别按模型名猜支不支持 tools —— 名字早不是当年的意思了。
+     做法：**试**。发一次带 tools 的请求，失败（4xx 或返回里没 tool_calls 且报错）就记下来，
+     这个模型以后不再发 tools。记在 localStorage，只试一次。 */
+  const noToolsKey = 'lk-ai-notools-' + String(cfg.model || '');
+  let noTools = false;
+  try { noTools = localStorage.getItem(noToolsKey) === '1'; } catch (e) { /* 无痕 */ }
   const msgs: Record<string, unknown>[] = [
     { role: 'system', content: sys },
     ...past.map((m) => ({ role: m.role, content: m.content })),
@@ -2431,7 +2434,13 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
         body: JSON.stringify(noTools ? { model: cfg.model, messages: msgs, stream: false } : { model: cfg.model, messages: msgs, tools: AI_TOOLS, stream: false }),
       });
-      if (!r.ok) break;                    /* 工具阶段失败就直接落到纯文本请求，别卡住 */
+      if (!r.ok) {
+        /* 4xx 基本就是「这模型不认 tools」⇒ 记下来，以后不再发 */
+        if (r.status >= 400 && r.status < 500) {
+          try { localStorage.setItem(noToolsKey, '1'); } catch (e) { /* 无痕 */ }
+        }
+        break;
+      }
       const j = (await r.json()) as {
         choices?: { message?: { content?: string; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason?: string }[];
       };
