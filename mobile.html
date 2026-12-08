@@ -330,15 +330,20 @@
       .msg.is-note { align-self: flex-start; background: transparent; color: var(--muted); font-size: 12.5px; padding: 2px 4px; }
       .msg.is-err { align-self: flex-start; color: var(--danger); font-size: 13px; }
       .say { display: flex; gap: 8px; padding: 10px 12px calc(10px + var(--safe-b)); border-top: 1px solid var(--border); }
+      /* 胶囊输入框 + 圆形图标发送键（第二百九十七轮） */
       .say input {
-        flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 10px;
-        background: var(--bg); color: var(--fg); padding: 11px 12px; font: inherit;
+        flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 999px;
+        background: var(--bg); color: var(--fg); padding: 11px 16px; font: inherit;
+        outline: none;
       }
+      .say input:focus { border-color: var(--accent); }
       .say button {
-        flex: 0 0 auto; border: none; border-radius: 10px; padding: 0 16px;
-        background: var(--accent); color: var(--accent-on); font: inherit;
+        flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; border: none;
+        display: flex; align-items: center; justify-content: center;
+        background: var(--accent); color: var(--accent-on); font: inherit; padding: 0;
       }
-      .say button[disabled] { opacity: .5; }
+      .say button svg { width: 20px; height: 20px; }
+      .say button[disabled] { opacity: .45; }
       .login { padding: 28px 20px; display: flex; flex-direction: column; gap: 12px; }
       .login input { border: 1px solid var(--border); border-radius: 10px; padding: 12px; font: inherit; background: var(--surface); color: var(--fg); }
       .login p { color: var(--muted); font-size: 13px; margin: 0; }

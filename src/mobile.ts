@@ -483,7 +483,7 @@ function renderShell(): void {
       <div class="msgs" id="msgs"></div>
       <div class="say">
         <input id="say" autocomplete="off" />
-        <button id="send">发</button>
+        <button id="send" aria-label="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22 11 13 2 9 22 2Z"/></svg></button>
       </div>
       <div class="smask" id="smask"></div>
       <div class="sdrawer" id="sdrawer">
