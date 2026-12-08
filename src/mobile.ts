@@ -2485,7 +2485,12 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       ? `<details class="think"><summary>思考 · ${escapeHtml(think.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
         + `<div class="think__body">${escapeHtml(think)}</div></details>`
       : '';
-    el.innerHTML = thinkHtml + renderAi(acc || (think ? '' : '…'));
+    /* 流式过程中 DSML 是一点点吐出来的 —— 中间态会露成正文。
+       一旦检测到工具调用标记，就只显示状态，别把标签/工具结果糊到脸上。 */
+    const callingTool = /<\s*[|｜]{2}\s*DSML/i.test(acc);
+    el.innerHTML = thinkHtml + (callingTool
+      ? '<span class="tool-calling">调用工具中…</span>'
+      : renderAi(acc || (think ? '' : '…')));
     bindAiLinks(el);
     const box = document.getElementById('msgs');
     if (box) box.scrollTop = box.scrollHeight;
