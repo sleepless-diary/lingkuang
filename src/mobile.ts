@@ -130,6 +130,11 @@ function openCfg(): void {
         <div class="bar-picker" id="cfwhere"></div>
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
+      ${hasOwnState() ? `<div class="cfgrow">
+        <label class="cfglab">手机上的数据</label>
+        <p class="cfghint" style="margin:0">AI 在手机上改过东西，所以这份是手机自己的（不影响电脑那份）。</p>
+        <button class="plain cfgmini" id="cfown">丢掉这份，重新跟电脑对齐</button>
+      </div>` : ''}
       <button class="plain cfgbtn" id="cfsave">保存</button>
       <p class="cfghint" id="cfmsg"></p>
     </div>`;
@@ -219,6 +224,22 @@ function openCfg(): void {
     saveCfg(next);
     q<HTMLElement>('cfmsg').textContent = '存好了（' + (next.model || '没选模型') + '）';
   };
+  /* 丢掉手机自己那份，回去跟电脑对齐（点两次确认，不用原生对话框） */
+  const ownBtn = q<HTMLButtonElement>('cfown');
+  if (ownBtn) {
+    let armed = false;
+    ownBtn.onclick = () => {
+      if (!armed) {
+        armed = true;
+        ownBtn.textContent = '再点一次：手机上的改动会没';
+        return;
+      }
+      dropOwnState();
+      ownBtn.textContent = '已经丢掉，正在重新拉电脑那份…';
+      void load(true);
+      window.setTimeout(() => pk.classList.remove('is-on'), 700);
+    };
+  }
 }
 
 /* ── 手机会话（第二百零一轮）──
@@ -284,6 +305,9 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 (window as unknown as { __lkParseVault?: typeof parseVault }).__lkParseVault = parseVault;
 /** 同上，给「AI 回复渲染」的守卫用 */
 (window as unknown as { __lkRenderAi?: (t: string) => string }).__lkRenderAi = (t: string) => renderAi(t);
+/** 同上，给「AI 工具」的守卫用：不经过模型，直接跑一次工具看数据有没有变 */
+(window as unknown as { __lkRunTool?: (n: string, a: Record<string, unknown>) => string }).__lkRunTool =
+  (n: string, a: Record<string, unknown>) => runTool(n, a);
 
 /* ── 未配对 ── */
 function renderLogin(): void {
@@ -2470,6 +2494,21 @@ function closeChat(): void {
 async function load(force = false): Promise<void> {
   if (!force && state) return;
 
+  /* 手机上有自己的一份（AI 在手机上写过东西）⇒ 就用它，不再去拉电脑的。
+     两边本来就是独立的世界，见 docs/OFFLINE-2026-12-07.md。 */
+  const own = loadOwnState();
+  if (own) {
+    state = own;
+    graphCache = null;
+    applyTheme(own.theme);
+    const first = !document.getElementById('view');
+    if (first) renderShell();
+    syncTabs();
+    renderView();
+    paintSessionName();
+    if (first) renderMsgs();
+    return;
+  }
   /* 离线模式：直接用本地那份 md 现算，不发请求 */
   if (wantLocal()) {
     if (!localFiles) { renderLogin(); return; }
@@ -2632,6 +2671,118 @@ const AI_TOOLS = [
       },
     },
   },
+  /* ── 以下是写工具（第三百一十轮）──
+     用户：手机侧所有工具都可以放开，AI 改就是改了，不用专门设计留痕。
+     改动**只落在手机上这一份**（不影响电脑），见下面的 markOwned()。 */
+  {
+    type: 'function',
+    function: {
+      name: 'create_entity',
+      description: '新建一条设定。不给 type 就放在「设定」类型下。新建的在手机这一份里。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '条目名字' },
+          type: { type: 'string', description: '类型（角色 / 地理 / 组织 …），默认「设定」' },
+          text: { type: 'string', description: '正文，可以留空之后再写' },
+          world: { type: 'string', description: '放哪个世界，默认当前世界' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_doc',
+      description: '整篇替换某条正文。要改一段请用 append_doc 或在正文里写全。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '条目路径（用 read/children/search 拿）' },
+          text: { type: 'string', description: '新的全文' },
+        },
+        required: ['path', 'text'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'append_doc',
+      description: '在某条正文末尾追加一段（自动空一行）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '条目路径' },
+          text: { type: 'string', description: '要追加的正文' },
+        },
+        required: ['path', 'text'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'rename_entry',
+      description: '给一条设定或事件改名（路径的最后一段跟着变）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '条目路径' },
+          name: { type: 'string', description: '新名字' },
+        },
+        required: ['path', 'name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_entry',
+      description: '删掉一条设定或事件。删了就没了，删之前想清楚。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '条目路径' },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_node',
+      description: '在时间线上新建一个事件。年份用历法下的原始年份（数字）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '事件标题' },
+          year: { type: 'number', description: '年份，例如 315' },
+          timeline: { type: 'string', description: '哪条时间线，默认这个世界现有的第一条' },
+          text: { type: 'string', description: '正文/简述' },
+          world: { type: 'string', description: '放哪个世界，默认当前世界' },
+        },
+        required: ['title', 'year'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_year',
+      description: '改一个事件节点的年份。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '事件路径' },
+          year: { type: 'number', description: '新年份' },
+        },
+        required: ['path', 'year'],
+      },
+    },
+  },
 ];
 
 /** 所有条目摊平成一维。
@@ -2658,6 +2809,92 @@ function summaryOf(e: Entry): string {
     .replace(/\s+/g, ' ')
     .trim();
   return t.slice(0, 70);
+}
+
+/* ── 手机自己那一份（第三百一十轮）──
+   用户原话：手机侧所有工具都可以放开，毕竟是 AI 改，留痕什么的几乎不需要特意设计。
+   所以这里**不做改动日志、不做撤回**：AI 一写就直接改 `state`，并把整份存到本机
+   （`localStorage`），`load()` 以后优先用它 —— 这份就是手机自己的世界，不跟电脑自动对齐。
+   想让手机重新跟电脑对齐：AI 设置里「丢掉手机这份」。 */
+const OWN_KEY = 'lk-phone-own-v1';
+
+function loadOwnState(): State | null {
+  try {
+    const raw = localStorage.getItem(OWN_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as State;
+    return s && Array.isArray(s.worlds) ? s : null;
+  } catch (e) { return null; }
+}
+
+function saveOwnState(): void {
+  if (!state) return;
+  try {
+    localStorage.setItem(OWN_KEY, JSON.stringify({ ...state, generatedAt: Date.now() }));
+  } catch (e) { /* 存不下就算了（无痕 / 配额满） */ }
+}
+
+function hasOwnState(): boolean {
+  try { return !!localStorage.getItem(OWN_KEY); } catch (e) { return false; }
+}
+
+function dropOwnState(): void {
+  try { localStorage.removeItem(OWN_KEY); } catch (e) { /* 算了 */ }
+}
+
+/** 写完一件事之后统一的收尾：标成"手机自己那份"、存本机、重画 */
+function afterWrite(): void {
+  if (state) { state.generatedAt = Date.now(); state.ok = true; }
+  saveOwnState();
+  graphCache = null;
+  renderView();
+}
+
+function curWorldName(): string {
+  /* 在某个世界里 ⇒ 用它；在根目录 ⇒ 用上次进过的那个世界（activeWorld），
+     别退回"按名字排序第一个"—— 那样在根目录新建会掉进「元设定」。 */
+  return codexWorld() || state?.worlds[activeWorld]?.name || worldNames()[0] || '第一世界';
+}
+
+/** 正在浏览某个类型目录（`世界/类型/…`，界面上的路径不带 `_设定`）时，新建默认落在这个类型下 */
+function curType(): string {
+  const parts = folder.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    /* 第一世界/地理 → 地理；第一世界/地理/气候区 → 气候区（更深就取最后一段） */
+    const seg = parts[parts.length - 1];
+    if (seg && seg !== '_设定') return seg;
+  }
+  return '设定';
+}
+
+function ensureWorld(name: string): World {
+  if (!state) state = { ok: true, generatedAt: Date.now(), worlds: [] } as State;
+  let w = state.worlds.find((x) => x.name === name);
+  if (!w) { w = { name, entries: [] }; state.worlds.push(w); }
+  return w;
+}
+
+/** 按路径找**真身**（不是 allEntries() 里的副本），写工具要用它 */
+function findEntryRef(path: string): { world: World; e: Entry } | null {
+  const p = String(path || '').trim();
+  if (!p) return null;
+  for (const w of state?.worlds ?? []) {
+    for (const e of w.entries) {
+      const ep = String(e.path || '');
+      if (ep === p || ep.endsWith(p) || e.id === p) return { world: w, e };
+    }
+  }
+  return null;
+}
+
+/** 文件名里不能有的字符换掉（路径是按名字拼的） */
+function safeFile(n: string): string {
+  return n.replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '未命名';
+}
+
+function newEntryId(): string {
+  const rnd = (): string => Math.random().toString(36).slice(2, 8);
+  return `e${Date.now().toString(36)}${rnd()}`;
 }
 
 /** 执行一个工具，返回给 AI 的字符串（出错也返回文字，别抛） */
@@ -2693,6 +2930,105 @@ function runTool(name: string, args: Record<string, unknown>): string {
     }
     const list = [...kids].sort().slice(0, 120);
     return list.length ? list.join('\n') : '这个目录是空的。';
+  }
+
+  /* ── 写工具（第三百一十轮）── */
+  if (name === 'create_entity') {
+    const nm = String(args.name || '').trim();
+    if (!nm) return '名字是空的。';
+    const wname = String(args.world || '').trim() || curWorldName();
+    const type = String(args.type || '').trim() || curType();
+    const world = ensureWorld(wname);
+    const dup = world.entries.find((e) => e.name === nm && e.type === type);
+    if (dup) return `「${nm}」已经有了（路径 ${dup.path || '无'}），要改就用 set_doc / append_doc。`;
+    const e: Entry = {
+      id: newEntryId(),
+      name: nm,
+      kind: 'entity',
+      type,
+      text: String(args.text || ''),
+      path: `${wname}/_设定/${type}/${safeFile(nm)}.md`,
+    };
+    world.entries.push(e);
+    afterWrite();
+    return `已新建「${nm}」（${type}）\n路径：${e.path}`;
+  }
+  if (name === 'set_doc') {
+    const p = String(args.path || '');
+    const ref = findEntryRef(p);
+    if (!ref) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
+    ref.e.text = String(args.text || '');
+    afterWrite();
+    return `已整篇替换「${ref.e.name}」（${ref.e.text.length} 字）。`;
+  }
+  if (name === 'append_doc') {
+    const p = String(args.path || '');
+    const ref = findEntryRef(p);
+    if (!ref) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
+    const add = String(args.text || '').trim();
+    if (!add) return '要追加的内容是空的。';
+    ref.e.text = (String(ref.e.text || '').trim() + '\n\n' + add).trim();
+    afterWrite();
+    return `已在「${ref.e.name}」末尾追加 ${add.length} 字。`;
+  }
+  if (name === 'rename_entry') {
+    const p = String(args.path || '');
+    const nm = String(args.name || '').trim();
+    if (!nm) return '新名字是空的。';
+    const ref = findEntryRef(p);
+    if (!ref) return `没找到「${p}」。`;
+    ref.e.name = nm;
+    if (ref.e.path) {
+      const parts = ref.e.path.split('/');
+      parts[parts.length - 1] = `${safeFile(nm)}.md`;
+      ref.e.path = parts.join('/');
+    }
+    afterWrite();
+    return `已改名成「${nm}」。`;
+  }
+  if (name === 'delete_entry') {
+    const p = String(args.path || '');
+    const ref = findEntryRef(p);
+    if (!ref) return `没找到「${p}」。`;
+    const nm = ref.e.name;
+    ref.world.entries = ref.world.entries.filter((x) => x !== ref.e);
+    afterWrite();
+    return `已删掉「${nm}」。`;
+  }
+  if (name === 'create_node') {
+    const title = String(args.title || '').trim();
+    if (!title) return '标题是空的。';
+    const year = Number(args.year);
+    if (!Number.isFinite(year)) return '年份要给数字。';
+    const wname = String(args.world || '').trim() || curWorldName();
+    const world = ensureWorld(wname);
+    /* 默认落到这个世界现有的一条时间线上（事件挂在 `<世界>/<时间线>/<标题>.md`） */
+    const tl = String(args.timeline || '').trim()
+      || world.entries.find((x) => x.kind === 'node' && x.timeline)?.timeline
+      || '主线';
+    const e: Entry = {
+      id: newEntryId(),
+      name: title,
+      kind: 'node',
+      timeline: tl,
+      year,
+      text: String(args.text || ''),
+      path: `${wname}/${tl}/${safeFile(title)}.md`,
+    };
+    world.entries.push(e);
+    afterWrite();
+    return `已新建事件「${title}」（${tl} · ${year} 年）\n路径：${e.path}`;
+  }
+  if (name === 'set_year') {
+    const p = String(args.path || '');
+    const y = Number(args.year);
+    if (!Number.isFinite(y)) return '年份要给数字。';
+    const ref = findEntryRef(p);
+    if (!ref) return `没找到「${p}」。`;
+    if (ref.e.kind !== 'node') return `「${ref.e.name}」不是事件节点。`;
+    ref.e.year = y;
+    afterWrite();
+    return `「${ref.e.name}」改到 ${y} 年。`;
   }
   return `没有叫 ${name} 的工具。`;
 }
@@ -2775,8 +3111,11 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
      ⚠️ 别再改回塞正文（用户明确要求）。 */
   const watching = cur ? `${cur.name}（路径 ${cur.path || '无'}）` : '没打开任何条目';
   const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
-    + '\n\n你有三个工具可以读这个世界的资料：read(path) 读一条正文、search(q) 搜关键词、children(path) 列目录。'
-    + '需要具体内容就调，别猜、别编。'
+    + '\n\n读：read(path) 读一条正文、search(q) 搜关键词、children(path) 列目录。需要具体内容就调，别猜、别编。'
+    + '\n改：create_entity（新建设定）、set_doc（整篇替换）、append_doc（末尾追加）、rename_entry（改名）、'
+    + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
+    + '要动手就直接动手，不用先问；改完界面会立刻变。'
+    + '\n⚠️ 这些改动**落在手机上这一份**（手机自己保存，不影响电脑那份）。'
     + '\n\n用户当前在看：' + watching
     + '（**别在回答里复述这句**）。';
 
