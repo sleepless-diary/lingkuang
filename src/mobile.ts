@@ -2404,6 +2404,9 @@ function runTool(name: string, args: Record<string, unknown>): string {
  */
 const MAX_ROUND = 3;
 
+/** URL 带 ?dbg=1 时把原始 SSE 打到控制台（查思考内容在哪个字段用） */
+const DEBUG_SSE = (() => { try { return new URLSearchParams(location.search).get('dbg') === '1'; } catch (e) { return false; } })();
+
 async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Promise<void> {
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
@@ -2541,12 +2544,17 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
           const d = line.slice(5).trim();
           if (d && d !== '[DONE]') {
             try {
-              const j = JSON.parse(d) as { choices?: { delta?: { content?: string; reasoning_content?: string } }[] };
-              const dl = j.choices?.[0]?.delta;
+              const j = JSON.parse(d) as { choices?: { delta?: Record<string, unknown> }[] };
+              const dl = (j.choices?.[0]?.delta || {}) as {
+                content?: string; reasoning_content?: string; reasoning?: string; thinking?: string;
+              };
+              /* 调试：打开 ?dbg=1 就能在控制台看到原始 SSE 行，用来查思考内容到底在哪个字段 */
+              if (DEBUG_SSE) console.log('[sse]', d.slice(0, 200));
               /* R1 先吐一大段 reasoning_content（思考过程），**然后**才吐正文。
                  原来只接 content ⇒ 思考阶段屏幕上一直空白，正文一到就是整坨蹦出来。
                  现在思考也驱动重绘（用「想…」占位），打字感就连续了。 */
-              if (dl?.reasoning_content) { think += dl.reasoning_content; schedule(); }
+              const rc = dl.reasoning_content || dl.reasoning || dl.thinking;
+              if (rc) { think += rc; schedule(); }
               if (dl?.content) { acc += dl.content; schedule(); }
             } catch (e) { /* 半截 JSON，跳过 */ }
           }
