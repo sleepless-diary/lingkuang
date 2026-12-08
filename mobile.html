@@ -620,6 +620,15 @@
       .toolnote summary::-webkit-details-marker { display: none; }
       .toolnote summary::before { content: '· '; }
       .toolnote__body { padding: 4px 0 0 10px; font-size: 11px; opacity: .7; }
+
+      /* 当前所在会话：整行高亮 + 左边一道竖条（原来只在名字后面加个「·」，太弱） */
+      .srow.is-cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+      .srow.is-cur .srow__name { color: var(--accent); font-weight: 600; }
+      .srow.is-cur::before {
+        content: ''; position: absolute; left: 0; top: 8px; bottom: 8px;
+        width: 3px; border-radius: 0 3px 3px 0; background: var(--accent);
+      }
+      .srow { position: relative; }
 </style>
   </head>
   <body>

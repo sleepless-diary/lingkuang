@@ -2716,6 +2716,9 @@ function openSessMenu(anchor: HTMLElement, id: string, name: string, mine: boole
           else { const s = msNew('手机会话'); sessionId = s.id; sessionName = s.name; }
           try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
           paintSessionName();
+          /* ⚠️ 这里原来漏了重画 —— 删掉当前会话后 `#msgs` 还挂着刚删那段的内容，
+             看着就像「删了但记录还在」。删的是当前这段，界面必须跟着换。 */
+          renderMsgs();
         }
         renderSessDrawer();
       }
@@ -2761,9 +2764,9 @@ function renderSessDrawer(): void {
   const pane = document.getElementById('sdpane');
   if (!pane) return;
   const row = (x: MsSession, mineFlag: boolean): string => `
-    <div class="srow" data-id="${escapeHtml(x.id)}">
+    <div class="srow${x.id === sessionId ? ' is-cur' : ''}" data-id="${escapeHtml(x.id)}">
       <span class="srow__main">
-        <span class="srow__name">${escapeHtml(x.name)}${x.id === sessionId ? ' ·' : ''}</span>
+        <span class="srow__name">${escapeHtml(x.name)}</span>
         ${mineFlag ? '' : '<span class="sess-tag">电脑</span>'}
       </span>
       <span class="srow__n">${x.count}</span>
