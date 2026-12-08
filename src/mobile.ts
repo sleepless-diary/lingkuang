@@ -524,6 +524,8 @@ function syncTabs(): void {
   /* 顶栏下拉：设定库/地图/实验室 = 选**世界**；时间线页 = 选**时间线**（一条轴一个世界）
      （第二百二十五／二十七轮） */
   const sel = document.getElementById('w') as HTMLSelectElement | null;
+  /* 地图是**整个世界观一张**（不分世界），所以地图页不显示世界下拉 */
+  if (sel) sel.style.display = tab === 'timeline' ? '' : 'none';
   if (sel && state) {
     if (tab === 'timeline') {
       /* 时间线的下拉是「世界 · 时间线」的组合（第二百二十九轮）：
@@ -591,104 +593,64 @@ function renderView(): void {
 /* ── 世界地图（第一百七十七轮）：区域 / 开放线 / 标记照原数据画一遍 ──
    地形是**程序化现算**的（几百字节参数，桌面现算现画），手机不复算 ⇒ 底图上没有纹理，
    但区域轮廓、河流、地点标记都是真的。点标记能跳到对应的设定（有 entityId 的话）。 */
-interface MapRegion { id: string; name: string; path: string; fill?: string; rule?: string }
-interface MapMarker { id: string; x: number; y: number; label: string; entityId?: string }
-interface MapLine { id: string; kind: string; points: [number, number][]; color?: string }
-interface MapData { id: string; name: string; width: number; height: number; regions: MapRegion[]; markers: MapMarker[]; lines?: MapLine[] }
+export interface MapRegion { id: string; name: string; path: string; fill?: string; rule?: string }
+export interface MapMarker { id: string; x: number; y: number; label: string; entityId?: string }
+export interface MapLine { id: string; kind: string; points: [number, number][]; color?: string }
 
-let mapIndex = 0;
+
+/** 世界地图的可用图层（第二百三十轮）。
+ *  图是 `F:\Projects\world-map` 那个项目（veros 海洋 GCM）出的；
+ *  2048px 缩略版已拷进 `public/worldmap/`，构建时 vite 会拷到 `app-dist/`，手机走相对路径就拿得到。
+ *  ⭐ 这是「把 B（world-map 的图层）整合进 A（灵框地图页）」的第一步：先能看。
+ *     之后再把 regions / markers / paths 叠上去，以及多层叠加。 */
+const MAP_LAYERS: { tag: string; label: string }[] = [
+  { tag: 'v8-hypsometric', label: '地形分层' },
+  { tag: 'v8-class', label: '生物群系' },
+  { tag: 'v9-terrain-ice', label: '地形与冰盖' },
+  { tag: 'v9-climate', label: '气候带' },
+  { tag: 'v9-precip', label: '降水' },
+  { tag: 'v9-temp', label: '温度' },
+  { tag: 'v28-bathy', label: '海底地形' },
+  { tag: 'v33-currents', label: '洋流' },
+  { tag: 'v33-sst', label: '海表温度' },
+  { tag: 'v25-plates', label: '板块' },
+  { tag: 'v19-sites', label: '遗址' },
+  { tag: 'v20-regions', label: '区域' },
+  { tag: 'v22-routes', label: '路线' },
+  { tag: 'v25-caverns', label: '洞窟' },
+];
+
+/** 当前看的是哪一层（记在 localStorage，下次进来接着看） */
+function mapLayer(): string {
+  try {
+    const v = localStorage.getItem('lk-map-layer');
+    if (v && MAP_LAYERS.some((x) => x.tag === v)) return v;
+  } catch (e) { /* 无痕 */ }
+  return MAP_LAYERS[0].tag;
+}
 
 async function renderMap(box: HTMLElement): Promise<void> {
-  box.innerHTML = `<div class="empty">正在读地图……</div>`;
-  let maps: MapData[] = [];
-  try {
-    const res = await api(`/api/maps?world=${encodeURIComponent(worldName())}`);
-    const data = await res.json();
-    maps = (data && data.maps) || [];
-  } catch (e) { maps = []; }
-  if (!maps.length) {
-    box.innerHTML = `<div class="empty">这个世界还没有地图<br />（在桌面的世界沙盘里画一张）</div>`;
-    return;
-  }
-  if (mapIndex >= maps.length) mapIndex = 0;
+  const cur = mapLayer();
   box.innerHTML = `
-    ${maps.length > 1 ? `<div class="subbar"><select id="mw" class="searchbox">${maps.map((m, i) => `<option value="${i}"${i === mapIndex ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select></div>` : ''}
-    <div class="fill" id="mapfill"><canvas class="mapcv" id="mapcv"></canvas></div>`;
-  (document.getElementById('mw') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
-    mapIndex = Number((e.target as HTMLSelectElement).value) || 0;
-    void renderMap(box);
-  });
-  const fill = document.getElementById('mapfill') as HTMLElement;
-  const cv = document.getElementById('mapcv') as HTMLCanvasElement;
-  const m = maps[mapIndex];
-  const W = Math.max(200, fill.clientWidth);
-  /* 按**宽度**铺满，高度按地图比例走（竖屏比地图高，宁可上下滚也不把图缩成一小块） */
-  const s = W / (m.width || 1);
-  const H = Math.max(240, Math.round((m.height || 1) * s));
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  cv.width = Math.round(W * dpr);
-  cv.height = Math.round(H * dpr);
-  cv.style.width = W + 'px';
-  cv.style.height = H + 'px';
-  const ctx = cv.getContext('2d') as CanvasRenderingContext2D;
-  ctx.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
-
-  /* 纸底 */
-  ctx.fillStyle = 'rgba(0,0,0,.04)';
-  ctx.fillRect(0, 0, m.width, m.height);
-
-  for (const r of (m.regions || [])) {
-    if (!r.path) continue;
-    try {
-      const p = new Path2D(r.path);
-      ctx.fillStyle = r.fill || 'rgba(0,0,0,.06)';
-      ctx.fill(p, r.rule === 'evenodd' ? 'evenodd' : 'nonzero');
-      ctx.strokeStyle = 'rgba(0,0,0,.18)';
-      ctx.lineWidth = 1 / s;
-      ctx.stroke(p);
-    } catch (e) { /* 坏 path 跳过，不挡整张图 */ }
+    <div class="subbar">
+      <select id="lw" class="searchbox">
+        ${MAP_LAYERS.map((l) => `<option value="${l.tag}"${l.tag === cur ? ' selected' : ''}>${l.label}</option>`).join('')}
+      </select>
+    </div>
+    <div class="mapwrap" id="mapwrap">
+      <img class="mapimg" id="mapimg" src="./worldmap/world-${cur}-2048.jpg" alt="" draggable="false" />
+    </div>`;
+  const img = document.getElementById('mapimg') as HTMLImageElement | null;
+  const sel = document.getElementById('lw') as HTMLSelectElement | null;
+  if (sel) {
+    sel.addEventListener('change', () => {
+      const t = sel.value;
+      try { localStorage.setItem('lk-map-layer', t); } catch (e) { /* 无痕 */ }
+      if (img) img.src = `./worldmap/world-${t}-2048.jpg`;
+    });
   }
-  for (const l of (m.lines || [])) {
-    if (!l.points || l.points.length < 2) continue;
-    ctx.beginPath();
-    l.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.strokeStyle = l.color || 'rgba(60,90,120,.45)';
-    ctx.lineWidth = (l.kind === 'river' ? 1.6 : 1) / s;
-    ctx.stroke();
-  }
-  const hit: { x: number; y: number; mk: MapMarker }[] = [];
-  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#9ec262';
-  for (const mk of (m.markers || [])) {
-    ctx.beginPath();
-    ctx.arc(mk.x, mk.y, 4 / s, 0, Math.PI * 2);
-    ctx.fillStyle = accent;
-    ctx.fill();
-    ctx.lineWidth = 1.2 / s;
-    ctx.strokeStyle = 'rgba(0,0,0,.35)';
-    ctx.stroke();
-    hit.push({ x: mk.x, y: mk.y, mk });
-  }
-  /* 标记名字：只在放大后不打架时画 —— 手机上宁可少几个字也别糊成一片 */
-  ctx.font = `${11 / s}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(30,30,30,.85)';
-  for (const h of hit) ctx.fillText(h.mk.label || '', h.x, h.y - 8 / s);
-
-  cv.addEventListener('click', (ev) => {
-    const r = cv.getBoundingClientRect();
-    const wx = (ev.clientX - r.left) / s;
-    const wy = (ev.clientY - r.top) / s;
-    let best: MapMarker | null = null;
-    let bd = 18 / s;
-    for (const h of hit) {
-      const d = Math.hypot(h.x - wx, h.y - wy);
-      if (d < bd) { bd = d; best = h.mk; }
-    }
-    if (!best) return;
-    const e = best.entityId ? worldEntries().find((x) => x.id === best!.entityId) : worldEntries().find((x) => x.name === best!.label);
-    if (e) openDoc(e);
-  });
 }
+
 
 /* ── 实验室：灵感 / 结构体 / 回收站 / 备份（全是只读，除了灵感是本地抽卡）── */
 function renderLab(box: HTMLElement): void {

@@ -388,6 +388,10 @@
       }
 
       /* 时间线：左边一根年份尺，右边卡片流 */
+
+      /* 世界地图：整张图按宽度铺满，纵向可滚（第二百三十轮） */
+      .mapwrap { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 12px 96px; }
+      .mapimg { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--surface-2); }
       .tl { flex: 1 1 auto; min-height: 0; display: flex; }
       .tl__rail {
         flex: 0 0 60px; overflow-y: auto; border-right: 1px solid var(--border);
