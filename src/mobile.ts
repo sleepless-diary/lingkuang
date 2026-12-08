@@ -766,7 +766,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
       el.setAttribute('stroke', '#4a3c2c');
       el.setAttribute('stroke-width', '0.7');
       el.setAttribute('vector-effect', 'non-scaling-stroke');
-      el.setAttribute('stroke-linecap', 'round');
+      el.setAttribute('stroke-linecap', 'butt');
       el.setAttribute('stroke-linejoin', 'round');
       svg.appendChild(el);
     } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
