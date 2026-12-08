@@ -110,9 +110,7 @@ function openCfg(): void {
     <div class="sheet__body">
       <div class="cfgrow">
         <label class="cfglab">供应商</label>
-        <select id="cfprov" class="cfgin">
-          ${Object.keys(PRESETS).map((k) => `<option value="${k}"${k === c.provider ? ' selected' : ''}>${k}</option>`).join('')}
-        </select>
+        <div class="bar-picker cfgin" id="cfprov"></div>
       </div>
       <div class="cfgrow">
         <label class="cfglab">Base URL</label>
@@ -124,7 +122,7 @@ function openCfg(): void {
       </div>
       <div class="cfgrow">
         <label class="cfglab">模型</label>
-        <select id="cfmodel" class="cfgin"></select>
+        <div class="bar-picker cfgin" id="cfmodel"></div>
         <button class="plain cfgmini" id="cfreload">重新获取列表</button>
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
@@ -134,14 +132,35 @@ function openCfg(): void {
   pk.classList.add('is-on');
   const q = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-  /** 用 Key 去拉模型列表（OpenAI 兼容的 GET /models）。回来之前下拉里先放当前值。 */
+  /* 当前选中的模型（picker 是自绘的，得自己拿住这个值） */
+  let curModel = c.model || '';
+  /** 用 Key 去拉模型列表（OpenAI 兼容的 GET /models）。回来之前先放当前值。 */
   const fillModels = (list: string[], keep: string) => {
-    const sel = q<HTMLSelectElement>('cfmodel');
+    const host = q<HTMLElement>('cfmodel');
     const all = keep && !list.includes(keep) ? [keep, ...list] : list;
-    sel.innerHTML = all.map((m) => `<option value="${escapeHtml(m)}"${m === keep ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('')
-      || '<option value="">（先填 Key 再获取）</option>';
+    curModel = keep || all[0] || '';
+    if (!all.length) {
+      host.innerHTML = '<div class="col-picker"><span style="opacity:.5">先填 Key 再获取</span><span class="col-picker__caret">▾</span></div>';
+      return;
+    }
+    mountPicker(host, all.map((m) => ({ value: m, label: m })), curModel, (v) => { curModel = v; });
   };
   fillModels(c.model ? [c.model] : [], c.model);
+
+  const provNames = Object.keys(PRESETS);
+  mountPicker(
+    q<HTMLElement>('cfprov'),
+    provNames.map((k) => ({ value: k, label: k })),
+    c.provider || provNames[0],
+    (v) => {
+      const p = PRESETS[v];
+      if (p && p.baseUrl) {
+        q<HTMLInputElement>('cfbase').value = p.baseUrl;
+        fillModels(p.model ? [p.model] : [], p.model);
+        void fetchModels();      /* 换了供应商顺手拉一次 */
+      }
+    },
+  );
 
   const fetchModels = async () => {
     const base = q<HTMLInputElement>('cfbase').value.trim().replace(/\/+$/, '');
@@ -155,7 +174,7 @@ function openCfg(): void {
       const j = (await res.json()) as { data?: { id?: string }[] };
       const list = (j.data || []).map((x) => String(x.id || '')).filter(Boolean).sort();
       if (!list.length) { msg.textContent = '接口回来了但没有模型'; return; }
-      fillModels(list, q<HTMLSelectElement>('cfmodel').value || list[0]);
+      fillModels(list, curModel || list[0]);
       msg.textContent = `拉到 ${list.length} 个模型`;
     } catch (e) {
       /* 浏览器直连多半是 CORS 挡的；套进 Capacitor 壳走原生 HTTP 就没这问题 */
@@ -167,20 +186,12 @@ function openCfg(): void {
   q<HTMLButtonElement>('cfreload').onclick = () => { void fetchModels(); };
   /* 填完 Key 一失焦就自动拉一次 */
   q<HTMLInputElement>('cfkey').onchange = () => { void fetchModels(); };
-  q<HTMLSelectElement>('cfprov').onchange = () => {
-    const p = PRESETS[q<HTMLSelectElement>('cfprov').value];
-    if (p && p.baseUrl) {
-      q<HTMLInputElement>('cfbase').value = p.baseUrl;
-      fillModels(p.model ? [p.model] : [], p.model);
-      void fetchModels();      /* 换了供应商顺手拉一次（Key 已经填过的话） */
-    }
-  };
   q<HTMLElement>('cfsave').onclick = () => {
     const next: AiCfg = {
       provider: q<HTMLSelectElement>('cfprov').value,
       baseUrl: q<HTMLInputElement>('cfbase').value.trim(),
       apiKey: q<HTMLInputElement>('cfkey').value.trim(),
-      model: q<HTMLSelectElement>('cfmodel').value,
+      model: curModel,
     };
     saveCfg(next);
     q<HTMLElement>('cfmsg').textContent = '存好了（' + (next.model || '没选模型') + '）';
