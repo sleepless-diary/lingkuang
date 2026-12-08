@@ -540,7 +540,11 @@ async function renderRecon(): Promise<void> {
 interface MsSession { id: string; name: string; count: number }
 const MS_KEY = 'lk-m-sessions';
 const MS_HIST = 'lk-m-hist';
-const MS_KEEP = 8;          /* 每格会话留最近几条，别把 localStorage 塞爆 */
+/** 自动压缩（第三百二十四轮）：历史超过这个条数就把前一半压成摘要，只留最近 MS_KEEP_RECENT 条原话。
+ *  以前是硬砍到 16 条，聊久了前面的设定就"没发生过"了 —— 长剧情直接断片。 */
+const MS_COMPACT_AT = 18;
+const MS_KEEP_RECENT = 8;
+const MS_SUM = 'lk-m-sum';          /* { [sid]: 摘要正文 } */
 
 function msList(): MsSession[] {
   try {
@@ -568,12 +572,78 @@ function msHistPush(
   const arr = all[id] || [];
   /* 思考内容也要存 —— 不存的话切屏重画只剩正文，那条「◌ 思考」就没了。 */
   arr.push({ role, content: content.slice(0, 4000), ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}) });
-  all[id] = arr.slice(-MS_KEEP * 2);
+  all[id] = arr.slice(-MS_COMPACT_AT * 3);   /* 硬上限只防 localStorage 爆；正常由 compactSession 压成摘要 */
   try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满了就算了 */ }
   const list = msList();
   const hit = list.find((x) => x.id === id);
   if (hit) { hit.count = (all[id] || []).length; msSaveList(list); }
 }
+function msSums(): Record<string, string> {
+  try {
+    const o = JSON.parse(localStorage.getItem(MS_SUM) || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch (e) { return {}; }
+}
+
+function msSumOf(id: string): string {
+  return String(msSums()[id] || '');
+}
+
+function msSetSum(id: string, text: string): void {
+  const all = msSums();
+  if (text) all[id] = text; else delete all[id];
+  try { localStorage.setItem(MS_SUM, JSON.stringify(all)); } catch (e) { /* 算了 */ }
+}
+
+/**
+ * 一轮结束后调用（不阻塞回复）：历史超过 MS_COMPACT_AT 就把前面那段压进摘要。
+ * 摘要 + 最近 MS_KEEP_RECENT 条原话一起喂给模型 —— 比"硬砍到 16 条"记得住得多。
+ */
+async function compactSession(sid: string): Promise<void> {
+  const hist = (msHist()[sid] || []);
+  if (hist.length <= MS_COMPACT_AT) return;
+  const cut = hist.length - MS_KEEP_RECENT;
+  const dropped = hist.slice(0, cut);
+  const cfg = loadCfg();
+  if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) return;
+  const prev = msSumOf(sid);
+  const convo = dropped
+    .map((m) => `${m.role === 'user' ? '我' : '你'}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 400)}`)
+    .join('\n');
+  const prompt = '把下面的对话压成不超过 200 字的摘要，保留：设定事实、人物关系、已经做出的决定、还没定的事。'
+    + '只输出摘要正文，不要评论、不要客套、不要「好的」。\n\n'
+    + (prev ? `【已有摘要】\n${prev}\n\n` : '')
+    + `【要并进去的】\n${convo}`;
+  try {
+    const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [
+          { role: 'system', content: '你是摘要器，只输出摘要正文。' },
+          { role: 'user', content: prompt },
+        ],
+        stream: false,
+        max_tokens: 600,
+      }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const text = String(data?.choices?.[0]?.message?.content || '').trim();
+    if (!text) return;
+    /* 期间可能又来了新消息：按"前面这几条"切掉，不按长度重算 */
+    const now = msHist();
+    const cur = now[sid] || [];
+    now[sid] = cur.slice(Math.min(dropped.length, cur.length));
+    try { localStorage.setItem(MS_HIST, JSON.stringify(now)); } catch (e) { /* 算了 */ }
+    msSetSum(sid, text.slice(0, 1200));
+    const list = msList();
+    const hit = list.find((x) => x.id === sid);
+    if (hit) { hit.count = (now[sid] || []).length; msSaveList(list); }
+  } catch (e) { /* 压不动就算了，下一轮再试；绝不能因为摘要失败影响聊天 */ }
+}
+
 function msNew(name: string): MsSession {
   const s: MsSession = { id: 'm-' + Date.now().toString(36), name, count: 0 };
   const list = msList();
@@ -598,6 +668,14 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 /** 同上，给「AI 工具」的守卫用：不经过模型，直接跑一次工具看数据有没有变 */
 (window as unknown as { __lkRunTool?: (n: string, a: Record<string, unknown>) => string }).__lkRunTool =
   (n: string, a: Record<string, unknown>) => runTool(n, a);
+/** 同上，给「会话自动压缩」的守卫用 */
+(window as unknown as {
+  __lkCompact?: (sid: string) => Promise<void>;
+  __lkHist?: () => Record<string, { role: string; content: string }[]>;
+  __lkSum?: (sid: string) => string;
+}).__lkCompact = (sid: string) => compactSession(sid);
+(window as unknown as { __lkHist?: () => Record<string, { role: string; content: string }[]> }).__lkHist = () => msHist();
+(window as unknown as { __lkSum?: (sid: string) => string }).__lkSum = (sid: string) => msSumOf(sid);
 /** 同上，给「发消息带的位置」的守卫用 */
 (window as unknown as { __lkCtx?: () => string }).__lkCtx = () => contextLine();
 /** 同上，给「本轮撤销」的守卫用：begin → run… → end，跟真实一轮一样 */
@@ -3801,7 +3879,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   /* 正文**不再**每次塞进来 —— 只告诉 AI「用户在看哪一条」，它想读哪个自己调。
      ⚠️ 别再改回塞正文（用户明确要求）。 */
   const watching = cur ? `${cur.name}（路径 ${cur.path || '无'}）` : '没打开任何条目';
-  const sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
+  let sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
     + '\n\n读：read(path) 读一条正文、search(q) 搜关键词、children(path) 列目录。需要具体内容就调，别猜、别编。'
     + '\n改：create_entity（新建设定）、set_doc（整篇替换）、append_doc（末尾追加）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
@@ -3811,6 +3889,9 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     + '（**别在回答里复述这句**）。';
 
   const sid = ensureMsSession();
+  /* 压缩过的摘要接在系统提示后面（更早的原话已经不在历史里了） */
+  const sum = msSumOf(sid);
+  if (sum) sys += '\n\n【前面聊过的摘要（更早的原话已经压成这一段）】\n' + sum;
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
   let think = '';
@@ -3998,7 +4079,11 @@ async function say(): Promise<void> {
     if (!preferDesk || !(await deskAlive())) {
       /* 一轮 = 一次手机侧对话；结束时如果改过东西，底部浮「撤销」条 */
       beginTurn();
-      try { await sayDirect(raw, ctx, ai); } finally { endTurn(); }
+      try { await sayDirect(raw, ctx, ai); } finally {
+        endTurn();
+        /* 聊长了就把前面压成摘要（不阻塞这一轮） */
+        try { void compactSession(ensureMsSession()); } catch (e) { /* 算了 */ }
+      }
       return;
     }
     const res = await api('/api/say', {
