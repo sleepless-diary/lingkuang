@@ -2407,6 +2407,19 @@ const MAX_ROUND = 3;
 /** URL 带 ?dbg=1 时把原始 SSE 打到控制台（查思考内容在哪个字段用） */
 const DEBUG_SSE = (() => { try { return new URLSearchParams(location.search).get('dbg') === '1'; } catch (e) { return false; } })();
 
+
+/** 把模型漏出来的工具调用痕迹全剥掉：DSML 文本协议、裸 JSON、工具调用行。
+ *  历史里可能存着旧版本漏进去的内容，重画时也要过一遍。 */
+function stripToolNoise(t: string): string {
+  return String(t || '')
+    .replace(/```(?:json)?\s*\{[\s\S]*?"(?:name|arguments)"[\s\S]*?\}\s*```/g, '')
+    .replace(/\{\s*"name"\s*:\s*"(?:read|search|children)"[\s\S]*?\}\s*\}/g, '')
+    .replace(/^.*(?:tool_call|调用\s*(?:read|search|children)\s*\()[^\n]*$/gim, '')
+    .replace(/<\|\|DSML\|\|[\s\S]*?(?:<\/\|\|DSML\|\|calls>|$)/gi, '')
+    .replace(/<\/?\|\|DSML\|\|[^>\n]*>?/gi, '')
+    .trim();
+}
+
 async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Promise<void> {
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
@@ -2461,7 +2474,10 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   try { noTools = localStorage.getItem(noToolsKey) === '1'; } catch (e) { /* 无痕 */ }
   const msgs: Record<string, unknown>[] = [
     { role: 'system', content: sys },
-    ...past.map((m) => ({ role: m.role, content: m.content })),
+    /* ⚠️ 必须过滤：历史里有一行 role='tools' 是给界面画「调用了 X」那行小字用的，
+       API 只认 system / user / assistant / tool，直接发过去会 422
+       （unknown variant `tools`）。 */
+    ...past.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
   ];
 
@@ -2575,18 +2591,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     /* 有些供应商不支持 tools，会把 {"name":"read","arguments":...} 当正文吐出来。
        这种情况把那坨东西剥掉，别让用户看见。 */
-    acc = acc
-      /* 整块 JSON（```json ... ```） */
-      .replace(/```(?:json)?\s*\{[\s\S]*?"(?:name|arguments)"[\s\S]*?\}\s*```/g, '')
-      /* 裸 JSON 对象 */
-      .replace(/\{\s*"name"\s*:\s*"(?:read|search|children)"[\s\S]*?\}\s*\}/g, '')
-      /* 「调用 read(...)」「tool_call: ...」这类行 */
-      .replace(/^.*(?:tool_call|调用\s*(?:read|search|children)\s*\()[^\n]*$/gim, '')
-      /* DeepSeek 的 DSML 文本协议（<||DSML||calls> … </||DSML||calls>）—— 整段扔掉 */
-      .replace(/<\|\|DSML\|\|[\s\S]*?(?:<\/\|\|DSML\|\|calls>|$)/gi, '')
-      /* 剩下的单行 DSML 标记 */
-      .replace(/<\/?\|\|DSML\|\|[^>\n]*>?/gi, '')
-      .trim();
+    acc = stripToolNoise(acc);
     if (!acc.trim()) acc = '（模型没返回内容）';
     paint();
     /* 工具调用记录：折叠成一行小字（用户要求：不要裸露代码，一行就够）。
@@ -2909,8 +2914,10 @@ function renderMsgs(): void {
       box.appendChild(note);
       continue;
     }
+    const clean = stripToolNoise(m.content);
+    if (!clean.trim()) continue;
     const el = pushMsg('is-ai', '');
-    if (el) { el.classList.add('doc'); el.innerHTML = renderAi(m.content); bindAiLinks(el); }
+    if (el) { el.classList.add('doc'); el.innerHTML = renderAi(clean); bindAiLinks(el); }
   }
   box.scrollTop = box.scrollHeight;
 }
