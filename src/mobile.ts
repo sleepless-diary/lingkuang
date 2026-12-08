@@ -540,11 +540,42 @@ async function renderRecon(): Promise<void> {
 interface MsSession { id: string; name: string; count: number }
 const MS_KEY = 'lk-m-sessions';
 const MS_HIST = 'lk-m-hist';
-/** 自动压缩（第三百二十四轮）：历史超过这个条数就把前一半压成摘要，只留最近 MS_KEEP_RECENT 条原话。
- *  以前是硬砍到 16 条，聊久了前面的设定就"没发生过"了 —— 长剧情直接断片。 */
-const MS_COMPACT_AT = 18;
-const MS_KEEP_RECENT = 8;
+/** 自动压缩（第三百二十四轮；第三百二十五轮改成按上下文比例留）。
+ *  用户：「有点少了吧，要不留多一点，比如 25% 最长上下文」。
+ *  所以不再按条数留，而是**按字数预算**留最近 25% 上下文的原话，更早的压进摘要。
+ *  ⚠️ 没有 tokenizer，按"1 token ≈ 1.5 个汉字"粗算（中文多；纯英文会偏保守，宁可多留）。 */
+const MS_KEEP_RATIO = 0.25;
+const MS_CHARS_PER_TOKEN = 1.5;
+const MS_MSG_MAX = 400;             /* 条数硬上限，只防 localStorage 爆 */
 const MS_SUM = 'lk-m-sum';          /* { [sid]: 摘要正文 } */
+
+/** 这个模型的上下文窗口（token）。常见的几个写死，认不出就给 64k。 */
+function modelCtxTokens(model: string): number {
+  const m = String(model || '').toLowerCase();
+  if (m.includes('deepseek')) return 128000;      /* deepseek-chat v3.2 起 128k */
+  if (m.includes('qwen3') || m.includes('qwen-max') || m.includes('qwen-plus')) return 128000;
+  if (m.includes('gpt-4.1') || m.includes('gpt-5')) return 1000000;
+  if (m.includes('gemini')) return 1000000;
+  if (m.includes('claude')) return 200000;
+  if (m.includes('gpt-4o') || m.includes('gpt-4-turbo')) return 128000;
+  return 64000;
+}
+
+/** 原话最多占多少字（25% 上下文） */
+function keepBudgetChars(): number {
+  const cfg = loadCfg();
+  return Math.round(modelCtxTokens(cfg.model) * MS_KEEP_RATIO * MS_CHARS_PER_TOKEN);
+}
+
+/** 从后往前累加，返回"够预算"的那几条的起始下标 */
+function keepFromIndex(list: { content?: string }[], budget: number): number {
+  let sum = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    sum += String(list[i].content || '').length;
+    if (sum > budget) return i + 1;
+  }
+  return 0;
+}
 
 function msList(): MsSession[] {
   try {
@@ -572,7 +603,19 @@ function msHistPush(
   const arr = all[id] || [];
   /* 思考内容也要存 —— 不存的话切屏重画只剩正文，那条「◌ 思考」就没了。 */
   arr.push({ role, content: content.slice(0, 4000), ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}) });
-  all[id] = arr.slice(-MS_COMPACT_AT * 3);   /* 硬上限只防 localStorage 爆；正常由 compactSession 压成摘要 */
+  /* 硬上限只防 localStorage 爆：先按 2 倍预算裁（给压缩留余量），再卡条数 */
+  const budget = keepBudgetChars() * 2;
+  let kept = arr.slice(-MS_MSG_MAX);
+  if (budget > 0) {
+    let sum = 0;
+    let cut = 0;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      sum += String(kept[i].content || '').length;
+      if (sum > budget) { cut = i + 1; break; }
+    }
+    if (cut > 0) kept = kept.slice(cut);
+  }
+  all[id] = kept;
   try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满了就算了 */ }
   const list = msList();
   const hit = list.find((x) => x.id === id);
@@ -601,16 +644,18 @@ function msSetSum(id: string, text: string): void {
  */
 async function compactSession(sid: string): Promise<void> {
   const hist = (msHist()[sid] || []);
-  if (hist.length <= MS_COMPACT_AT) return;
-  const cut = hist.length - MS_KEEP_RECENT;
+  const cut = keepFromIndex(hist, keepBudgetChars());
+  if (cut <= 0) return;                       /* 全在预算内：不用压 */
   const dropped = hist.slice(0, cut);
+  const droppedChars = dropped.reduce((n, m) => n + String(m.content || '').length, 0);
+  if (droppedChars < 800) return;             /* 太少的别压，省一次调用 */
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) return;
   const prev = msSumOf(sid);
   const convo = dropped
     .map((m) => `${m.role === 'user' ? '我' : '你'}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 400)}`)
     .join('\n');
-  const prompt = '把下面的对话压成不超过 200 字的摘要，保留：设定事实、人物关系、已经做出的决定、还没定的事。'
+  const prompt = '把下面的对话压成不超过 400 字的摘要，保留：设定事实、人物关系、已经做出的决定、还没定的事。'
     + '只输出摘要正文，不要评论、不要客套、不要「好的」。\n\n'
     + (prev ? `【已有摘要】\n${prev}\n\n` : '')
     + `【要并进去的】\n${convo}`;
@@ -625,7 +670,7 @@ async function compactSession(sid: string): Promise<void> {
           { role: 'user', content: prompt },
         ],
         stream: false,
-        max_tokens: 600,
+        max_tokens: 900,
       }),
     });
     if (!res.ok) return;
@@ -637,7 +682,7 @@ async function compactSession(sid: string): Promise<void> {
     const cur = now[sid] || [];
     now[sid] = cur.slice(Math.min(dropped.length, cur.length));
     try { localStorage.setItem(MS_HIST, JSON.stringify(now)); } catch (e) { /* 算了 */ }
-    msSetSum(sid, text.slice(0, 1200));
+    msSetSum(sid, text.slice(0, 2400));
     const list = msList();
     const hit = list.find((x) => x.id === sid);
     if (hit) { hit.count = (now[sid] || []).length; msSaveList(list); }
