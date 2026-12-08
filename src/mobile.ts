@@ -604,7 +604,8 @@ export interface MapLine { id: string; kind: string; points: [number, number][];
  *  ⭐ 这是「把 B（world-map 的图层）整合进 A（灵框地图页）」的第一步：先能看。
  *     之后再把 regions / markers / paths 叠上去，以及多层叠加。 */
 const MAP_LAYERS: { tag: string; label: string }[] = [
-  { tag: 'v8-hypsometric', label: '地形分层' },
+  { tag: 'base', label: '地形（无字 4K）' },
+  { tag: 'v8-hypsometric', label: '地形分层（旧 · 带字）' },
   { tag: 'v8-class', label: '生物群系' },
   { tag: 'v9-terrain-ice', label: '地形与冰盖' },
   { tag: 'v9-climate', label: '气候带' },
@@ -619,6 +620,13 @@ const MAP_LAYERS: { tag: string; label: string }[] = [
   { tag: 'v22-routes', label: '路线' },
   { tag: 'v25-caverns', label: '洞窟' },
 ];
+
+
+/** 图层 → 图片地址。base 是无字 4K 底图（2026-12-08 用 p8_render 从 h_m.npy 重渲的），
+ *  其余是旧的 2048 带字缩略图。 */
+function mapSrc(tag: string): string {
+  return tag === 'base' ? './worldmap/base-4096.jpg' : `./worldmap/world-${tag}-2048.jpg`;
+}
 
 /** 当前看的是哪一层（记在 localStorage，下次进来接着看） */
 function mapLayer(): string {
@@ -640,7 +648,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
     <div class="maptip" id="maptip"></div>
     <div class="mapwrap" id="mapwrap">
       <div class="mapplane" id="mapplane">
-        <img class="mapimg" id="mapimg" src="./worldmap/world-${cur}-2048.jpg" alt="" draggable="false" />
+        <img class="mapimg" id="mapimg" src="${mapSrc(cur)}" alt="" draggable="false" />
         <svg class="mapvec" id="mapvec" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
       </div>
     </div>`;
@@ -727,7 +735,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
     sel2.addEventListener('change', () => {
       const t = sel2.value;
       try { localStorage.setItem('lk-map-layer', t); } catch (e) { /* 无痕 */ }
-      img.src = `./worldmap/world-${t}-2048.jpg`;
+      img.src = mapSrc(t);
       /* 换图层保持当前视野 */
       img.addEventListener('load', () => { measure(); clamp(); paint(); }, { once: true });
     });
