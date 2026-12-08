@@ -2649,20 +2649,19 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         if (DEBUG_SSE) console.log('[tool]', c.name, c.args, '→', out.slice(0, 200));
         msgs.push({ role: 'user', content: `【工具 ${c.name} 的结果】\n${out}` });
       }
+      /* 补一次**不带 thinking、不带 tools** 的请求拿最终答案 ——
+         带 thinking 时 API 要求回传 reasoning_content，这里的历史没那个字段，容易 400。 */
       const r2 = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify({
-          model: cfg.model,
-          messages: msgs,
-          thinking: { type: 'enabled' },
-          reasoning_effort: 'high',
-          stream: false,
-        }),
+        body: JSON.stringify({ model: cfg.model, messages: msgs, stream: false }),
       });
+      if (DEBUG_SSE) console.log('[followup] status=' + r2.status);
       if (r2.ok) {
-        const j2 = (await r2.json()) as { choices?: { message?: { content?: string } }[] };
+        const j2 = (await r2.json()) as { choices?: { message?: { content?: string; reasoning_content?: string } }[] };
         acc = String(j2.choices?.[0]?.message?.content || '');
+      } else {
+        if (DEBUG_SSE) console.log('[followup] body=' + (await r2.text()).slice(0, 300));
       }
     }
     acc = stripToolNoise(acc);
