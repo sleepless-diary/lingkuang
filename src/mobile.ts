@@ -847,6 +847,10 @@ async function renderMap(box: HTMLElement): Promise<void> {
     wrap.setPointerCapture(ev.pointerId);
     pts.set(ev.pointerId, local(ev));
     if (pts.size === 2) {
+      /* 双指缩放期间藏掉矢量层 —— 那条 path 有几百万字符，
+         每帧跟着缩放开销太大，必卡。松手再显示。 */
+      const sv = document.getElementById('mapvec');
+      if (sv) sv.style.visibility = 'hidden';
       const [a, b] = [...pts.values()];
       pinch = {
         d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
@@ -873,7 +877,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
       tx = cx - wx * nz;
       ty = cy - wy * nz;
       clamp();
-      moveOnly();          /* 缩放实时改宽度太贵，松手时统一 paint */
+      paint();
       return;
     }
     if (pts.size === 1) {
@@ -887,7 +891,11 @@ async function renderMap(box: HTMLElement): Promise<void> {
   const up = (ev: PointerEvent) => {
     pts.delete(ev.pointerId);
     if (pts.size < 2) pinch = null;
-    if (pts.size === 0) paint();     /* 松手才按新缩放重排一次 */
+    if (pts.size === 0) {
+      paint();                                    /* 按最终缩放重排一次 */
+      const sv = document.getElementById('mapvec');
+      if (sv) sv.style.visibility = 'visible';    /* 矢量层恢复 */
+    }
   };
   wrap.addEventListener('pointerup', up);
   wrap.addEventListener('pointercancel', up);
@@ -1432,6 +1440,10 @@ async function renderGraph(pane: HTMLElement): Promise<void> {
     pts.set(ev.pointerId, p);
     if (pts.size === 1) { start = { ...p, t: Date.now() }; moved = false; pinch = null; }
     if (pts.size === 2) {
+      /* 双指缩放期间藏掉矢量层 —— 那条 path 有几百万字符，
+         每帧跟着缩放开销太大，必卡。松手再显示。 */
+      const sv = document.getElementById('mapvec');
+      if (sv) sv.style.visibility = 'hidden';
       const [a, b] = [...pts.values()];
       pinch = {
         d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
