@@ -687,6 +687,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
     <div class="mapwrap" id="mapwrap">
       <div class="mapplane" id="mapplane">
         <img class="mapimg" id="mapimg" src="${mapSrc(cur)}" alt="" draggable="false" />
+        <img class="mapbound" id="mapbound" src="./worldmap/bounds-inner.png?v=${Date.now()}" alt="" draggable="false" />
         <svg class="mapvec" id="mapvec" viewBox="0 0 2 1" preserveAspectRatio="none"></svg>
       </div>
     </div>`;
@@ -769,8 +770,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
           svg.appendChild(el);
         }
       };
-      addPaths(data.inner, '0.0009', '#2a2018');   /* 区与区之间：细 */
-      addPaths(data.outer, '0.0016', '#1d160f');   /* 陆地外轮廓：稍粗、更深 */
+      addPaths(data.outer, '0.0016', '#1d160f');   /* 陆地外轮廓（矢量）；区与区之间是那张位图 */
     } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
   })();
 
@@ -784,6 +784,8 @@ async function renderMap(box: HTMLElement): Promise<void> {
   const applyVec = (): void => {
     const v = document.getElementById('mapvec');
     if (v) v.style.display = vecOn ? '' : 'none';
+    const b = document.getElementById('mapbound');
+    if (b) b.style.display = vecOn ? '' : 'none';
     if (vecBtn) vecBtn.classList.toggle('is-on', vecOn);
   };
   applyVec();
