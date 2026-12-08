@@ -2437,6 +2437,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   ];
 
   /* ── 工具阶段：AI 要先读文件就让它读，最多 MAX_ROUND 轮 ── */
+  const usedTools: string[] = [];
   try {
     for (let round = 0; round < MAX_ROUND && !noTools; round++) {
       const r = await fetch(`${base}/chat/completions`, {
@@ -2469,7 +2470,9 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       for (const tc of m.tool_calls) {
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch (e) { /* 参数不是合法 JSON */ }
-        msgs.push({ role: 'tool', tool_call_id: tc.id, content: runTool(tc.function.name, args) });
+        const out = runTool(tc.function.name, args);
+        usedTools.push(tc.function.name);
+        msgs.push({ role: 'tool', tool_call_id: tc.id, content: out });
       }
     }
   } catch (e) { /* 工具阶段网络失败，继续按纯文本走 */ }
@@ -2521,11 +2524,25 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     /* 有些供应商不支持 tools，会把 {"name":"read","arguments":...} 当正文吐出来。
        这种情况把那坨东西剥掉，别让用户看见。 */
     acc = acc
+      /* 整块 JSON（```json ... ```） */
       .replace(/```(?:json)?\s*\{[\s\S]*?"(?:name|arguments)"[\s\S]*?\}\s*```/g, '')
+      /* 裸 JSON 对象 */
       .replace(/\{\s*"name"\s*:\s*"(?:read|search|children)"[\s\S]*?\}\s*\}/g, '')
+      /* 「调用 read(...)」「tool_call: ...」这类行 */
+      .replace(/^.*(?:tool_call|调用\s*(?:read|search|children)\s*\()[^\n]*$/gim, '')
       .trim();
     if (!acc.trim()) acc = '（模型没返回内容）';
     paint();
+    /* 工具调用记录：折叠成一行小字（用户要求：不要裸露代码，一行就够）。
+       放在正文前面，`<details>` 点开才展开。 */
+    if (usedTools.length && el) {
+      const uniq = [...new Set(usedTools)];
+      const note = document.createElement('details');
+      note.className = 'toolnote';
+      note.innerHTML = `<summary>调用了 ${uniq.join('、')} 共 ${usedTools.length} 次</summary>`
+        + `<div class="toolnote__body">${escapeHtml(usedTools.join(' · '))}</div>`;
+      el.parentElement?.insertBefore(note, el);
+    }
     msHistPush(sid, 'assistant', acc);
   } catch (e) {
     if (pending) { clearTimeout(pending); pending = 0; }
