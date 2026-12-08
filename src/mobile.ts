@@ -945,7 +945,9 @@ function renderShell(): void {
       <div class="chat__grip" id="grip"></div>
       <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
+      <div class="atts" id="atts"></div>
       <div class="say">
+        <button id="attach" class="say__att" aria-label="加文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
         <input id="say" autocomplete="off" />
         <button id="send" aria-label="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22 11 13 2 9 22 2Z"/></svg></button>
       </div>
@@ -991,6 +993,7 @@ function renderShell(): void {
     const e = worldEntries().find((x) => x.name === w.dataset.n);
     if (e) openDoc(e);
   });
+  document.getElementById('attach')?.addEventListener('click', () => pickAttachments());
   const send = () => { void say(); };
   (document.getElementById('send') as HTMLElement).addEventListener('click', send);
   (document.getElementById('say') as HTMLInputElement).addEventListener('keydown', (e) => {
@@ -3087,6 +3090,111 @@ async function load(force = false): Promise<void> {
   if (firstPaint) renderMsgs();
 }
 
+/* ── 给 AI 发文件（第三百二十七轮）──
+   文本（.md/.txt/…）直接读进来拼在消息前面，AI 拿它建条目；
+   图片先压到 ≤1280px 的 JPEG（省 token），再按"能不能读图"决定发不发。
+   ⚠️ 图片只喂给模型看，**不落库**（手机那份是 JSON，塞图片会撑爆 localStorage）。 */
+interface Attachment { id: string; name: string; kind: 'text' | 'image'; text?: string; dataUrl?: string; size: number }
+
+let atts: Attachment[] = [];
+
+/** 这个模型能不能读图（常见的几个；认不出就当不能，省得发出去报错） */
+function modelSeesImages(model: string): boolean {
+  const m = String(model || '').toLowerCase();
+  if (/(^|[-_/])(vl|vision|omni)([-_/]|$)/.test(m)) return true;
+  return /gpt-4o|gpt-4\.1|gpt-5|gemini|claude|qvq|qwen2\.5-vl|qwen3-vl|internvl|glm-4v|llava|pixtral/.test(m);
+}
+
+/** 图片压到最长边 1280、JPEG 0.82（够看清字，又不至于太大） */
+async function shrinkImage(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((res, rej) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = () => rej(new Error('图片读不出来'));
+      im.src = url;
+    });
+    const max = 1280;
+    const k = Math.min(1, max / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * k));
+    const h = Math.max(1, Math.round(img.height * k));
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const g = cv.getContext('2d');
+    if (!g) return '';
+    g.drawImage(img, 0, 0, w, h);
+    return cv.toDataURL('image/jpeg', 0.82);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function renderAtts(): void {
+  const box = document.getElementById('atts');
+  if (!box) return;
+  if (!atts.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  box.style.display = 'flex';
+  box.innerHTML = atts.map((a) => `<span class="att" data-id="${a.id}">`
+    + (a.kind === 'image' && a.dataUrl ? `<img src="${a.dataUrl}" alt="" />` : '<b>文</b>')
+    + `<i>${escapeHtml(a.name)}</i><em>×</em></span>`).join('');
+  box.querySelectorAll<HTMLElement>('.att').forEach((el) => {
+    el.addEventListener('click', () => {
+      atts = atts.filter((a) => a.id !== el.dataset.id);
+      renderAtts();
+    });
+  });
+}
+
+/** 选文件 → 读成附件（文本读文本、图片压成 dataURL） */
+function pickAttachments(): void {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.multiple = true;
+  inp.accept = 'image/*,.md,.markdown,.txt,.csv,.json';
+  inp.style.display = 'none';
+  document.body.appendChild(inp);
+  inp.addEventListener('change', async () => {
+    const files = Array.from(inp.files || []);
+    inp.remove();
+    for (const f of files) {
+      const id = `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+      if (f.type.startsWith('image/')) {
+        try {
+          const dataUrl = await shrinkImage(f);
+          if (dataUrl) atts.push({ id, name: f.name, kind: 'image', dataUrl, size: f.size });
+        } catch (e) { pushMsg('is-err', '这张图读不出来：' + f.name); }
+      } else if (f.size > 2 * 1024 * 1024) {
+        pushMsg('is-err', `「${f.name}」太大了（超过 2MB），先切小一点`);
+      } else {
+        try {
+          const text = await f.text();
+          atts.push({ id, name: f.name, kind: 'text', text, size: f.size });
+        } catch (e) { pushMsg('is-err', '这个文件读不出来：' + f.name); }
+      }
+    }
+    renderAtts();
+  });
+  inp.click();
+}
+
+/** 附件 → 拼进这一轮的消息：文本内联（截断），图片当 multimodal part */
+function attachToMessage(raw: string): { text: string; images: string[] } {
+  const texts = atts.filter((a) => a.kind === 'text');
+  const images = atts.filter((a) => a.kind === 'image' && a.dataUrl).map((a) => String(a.dataUrl));
+  let text = raw;
+  if (texts.length) {
+    const blocks = texts.map((a) => {
+      const body = String(a.text || '');
+      const cut = body.length > 12000 ? body.slice(0, 12000) + '\n…（后面截掉了）' : body;
+      return `【附件：${a.name}】\n${cut}`;
+    });
+    text = blocks.join('\n\n') + (raw ? '\n\n' + raw : '');
+  }
+  return { text, images };
+}
+
 /* ── 对话（SSE）── */
 let busy = false;
 
@@ -3920,7 +4028,7 @@ function stripToolNoise(t: string): string {
     .trim();
 }
 
-async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Promise<void> {
+async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, images: string[] = []): Promise<void> {
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
     ai?.remove();
@@ -3962,7 +4070,18 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     { role: 'system', content: sys },
     ...past.filter((m) => m.role === 'user' || m.role === 'assistant')
       .map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: ctx ? `${ctx}\n${raw}` : raw },
+    /* 有图且模型能读图 ⇒ 走 multimodal；否则只发文字并说明一句 */
+    ...(() => {
+      const text = ctx ? `${ctx}\n${raw}` : raw;
+      if (images.length && modelSeesImages(cfg.model)) {
+        return [{ role: 'user', content: [
+          { type: 'text', text },
+          ...images.map((u) => ({ type: 'image_url', image_url: { url: u } })),
+        ] }];
+      }
+      if (images.length) return [{ role: 'user', content: text + `\n\n（附了 ${images.length} 张图，但当前模型看不了图；换成支持视觉的模型再试）` }];
+      return [{ role: 'user', content: text }];
+    })(),
   ];
 
   const usedTools: string[] = [];
@@ -4110,14 +4229,19 @@ async function say(): Promise<void> {
   const input = document.getElementById('say') as HTMLInputElement | null;
   const btn = document.getElementById('send') as HTMLButtonElement | null;
   const raw = (input?.value || '').trim();
-  if (!raw || busy) return;
+  if ((!raw && !atts.length) || busy) return;
   const sid = ensureMsSession();
   const ctx = contextLine();
+  const att = attachToMessage(raw);
+  const shown = raw || atts.map((a) => a.name).join('、');
   const histBlock = msHistoryBlock(sid);
-  const text = [histBlock, ctx, raw].filter(Boolean).join('\n');
-  msHistPush(sid, 'user', raw);
+  const text = [histBlock, ctx, att.text].filter(Boolean).join('\n');
+  msHistPush(sid, 'user', atts.length ? `${shown}（附 ${atts.length} 个文件）` : raw);
   if (input) input.value = '';
-  pushMsg('is-user', raw);
+  pushMsg('is-user', atts.length ? `${shown}（附 ${atts.length} 个文件）` : raw);
+  const images = att.images;
+  atts = [];
+  renderAtts();
   busy = true;
   if (btn) btn.disabled = true;
   const ai = pushMsg('is-ai', '…');
@@ -4131,13 +4255,14 @@ async function say(): Promise<void> {
     if (!preferDesk || !(await deskAlive())) {
       /* 一轮 = 一次手机侧对话；结束时如果改过东西，底部浮「撤销」条 */
       beginTurn();
-      try { await sayDirect(raw, ctx, ai); } finally {
+      try { await sayDirect(att.text, ctx, ai, images); } finally {
         endTurn();
         /* 聊长了就把前面压成摘要（不阻塞这一轮） */
         try { void compactSession(ensureMsSession()); } catch (e) { /* 算了 */ }
       }
       return;
     }
+    if (images.length) pushMsg('is-note', `「用电脑的 AI」发不了图（${images.length} 张跳过了）—— 想让它读图就切回手机自己的 AI`);
     const res = await api('/api/say', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
