@@ -2580,6 +2580,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
       try {
         r = await call(true);
       } catch (e) {
+        console.warn('[ai] 带工具的请求失败：', e);
         /* 带 tools 报错 ⇒ 这个模型不认，记下来，退回纯问答 */
         if (String(e).includes('HTTP 4')) {
           try { localStorage.setItem('lk-ai-notools-' + String(cfg.model || ''), '1'); } catch (e2) { /* 无痕 */ }
@@ -2608,13 +2609,20 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
     if (!acc.trim()) {
       /* 模型一直要工具、不肯直接答 —— 那就**不给工具**再问一次，逼它出正文。 */
       msgs.push({ role: 'user', content: '（资料已经查到了，不要再调用任何工具，直接回答上面的问题。）' });
+      let err = '';
       try {
         const fin = await call(false);
         if (fin.think) think = fin.think;
         acc = stripToolNoise(fin.text);
-      } catch (e) { /* 这一步失败就保持空 */ }
+      } catch (e) {
+        err = e instanceof Error ? e.message : String(e);
+      }
+      if (!acc.trim()) {
+        acc = err
+          ? `请求失败：${err}`
+          : '（模型调了工具但没写正文。把问题再说具体一点，或者换个模型试试。）';
+      }
     }
-    if (!acc.trim()) acc = '（模型一直要调工具，没给出正文。换个说法再问一次试试。）';
     acc = stripToolNoise(acc);
 
     /* ── 逐字打出来（有打字感，不靠 SSE）── */
