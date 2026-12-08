@@ -632,6 +632,39 @@ function mapSrc(tag: string): string {
   return `./worldmap/${MAP_FILES[tag] || `world-${tag}-2048.jpg`}`;
 }
 
+
+/** 地图扩展（第二百四十一轮）：作者让 AI 自己写的功能。
+ *  约定见 `public/worldmap/ext/index.js`。加载失败一律吞掉 —— 扩展写坏不能把地图搞崩。
+ *  ⚠️ 这里**不做沙箱**：作者明确要求放开（连删数据也不拦），这是自用工具。 */
+async function loadMapExt(subbar: HTMLElement, api: {
+  layer: string; zoom: number; width: number; height: number;
+  toast: (m: string) => void;
+  toPx: (x: number, y: number) => [number, number];
+}): Promise<void> {
+  let mod: { ext?: { name?: string; buttons?: { label: string; run: (ctx: null, a: unknown) => void }[] } };
+  try {
+    /* 加时间戳避免浏览器缓存住旧版（AI 改完刷新就能生效） */
+    /* 相对**页面**而不是 JS bundle —— 否则会解析成 /assets/worldmap/... 直接 404 */
+    const url = new URL(`worldmap/ext/index.js?v=${Date.now()}`, location.href).href;
+    mod = await import(/* @vite-ignore */ url);
+  } catch (e) {
+    console.warn('[map-ext] 加载失败（不影响地图）：', e);
+    return;
+  }
+  const ext = mod && mod.ext;
+  if (!ext || !Array.isArray(ext.buttons)) return;
+  for (const b of ext.buttons) {
+    const btn = document.createElement('button');
+    btn.className = 'plain';
+    btn.textContent = b.label;
+    btn.style.cssText = 'font-size:12.5px;padding:5px 10px;flex:0 0 auto;';
+    btn.addEventListener('click', () => {
+      try { b.run(null, api); } catch (e) { api.toast('扩展出错：' + (e instanceof Error ? e.message : String(e))); }
+    });
+    subbar.appendChild(btn);
+  }
+}
+
 /** 当前看的是哪一层（记在 localStorage，下次进来接着看） */
 function mapLayer(): string {
   try {
@@ -659,6 +692,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
   const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
   const sel = document.getElementById('lw') as HTMLSelectElement | null;
+  const subbar = box.querySelector('.subbar') as HTMLElement | null;
   if (!wrap || !img) return;
 
   /* 相机：世界(图片显示尺寸) → 屏幕。默认就放大到 2 倍（第二百三十一轮）。
@@ -741,6 +775,21 @@ async function renderMap(box: HTMLElement): Promise<void> {
 
   /* 图片加载完才量得到尺寸 */
   if (img.complete) reset(); else img.addEventListener('load', reset);
+
+  /* 挂扩展示例按钮（没有扩展文件就什么也不做） */
+  if (subbar) {
+    void loadMapExt(subbar, {
+      layer: cur,
+      zoom: z,
+      width: wrap.clientWidth,
+      height: wrap.clientHeight,
+      toast: (m) => {
+        const tip = document.getElementById('maptip');
+        if (tip) { tip.textContent = m; tip.style.display = 'block'; }
+      },
+      toPx: (x, y) => [x * (iw * z) / 2 + tx, y * (ih * z) + ty],
+    });
+  }
 
   let sel2 = sel;
   if (sel2) {
