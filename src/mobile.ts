@@ -330,7 +330,13 @@ function entryMeta(e: Entry): string {
   return e.type || '设定';
 }
 
-function worldEntries(): Entry[] { return state?.worlds[activeWorld]?.entries ?? []; }
+function worldEntries(): Entry[] {
+  /* 跟着「当前看的世界」走（面包屑那一级）；根层没进世界时把全库合起来，
+     否则时间线/地图在根层永远是空的（第二百二十八轮 —— 用户在根层看时间线看到"没有事件"）。 */
+  const n = codexWorld();
+  if (!n) return (state?.worlds ?? []).flatMap((w) => w.entries);
+  return state?.worlds.find((w) => w.name === n)?.entries ?? [];
+}
 function worldName(): string { return state?.worlds[activeWorld]?.name ?? ''; }
 
 /* ── 设定库的层级（第一百八十三轮：世界 = 面包屑第一级，不再用下拉框）──
