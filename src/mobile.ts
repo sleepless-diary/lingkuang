@@ -753,7 +753,8 @@ async function renderMap(box: HTMLElement): Promise<void> {
     const svg = document.getElementById('mapvec') as unknown as SVGSVGElement | null;
     if (!svg) return;
     try {
-      const res = await fetch('./worldmap/boundaries.json');
+      /* 带时间戳：避免浏览器缓存住旧版边界文件 */
+      const res = await fetch(`./worldmap/boundaries.json?v=${Date.now()}`);
       const data = (await res.json()) as { outer?: string[]; inner?: string[] };
       const NS = 'http://www.w3.org/2000/svg';
       /** 加一个 path。外轮廓粗、内部分界细 —— 每条边只画一次，不会两遍叠出粗细差。 */
