@@ -2758,7 +2758,7 @@ function openSessDrawer(): void {
   if (!d) return;
   d.classList.add('is-on');
   document.getElementById('smask')?.classList.add('is-on');
-  ensureMsSession();      /* 第一次进来自动建一格，不然列表里没有"我的" */
+  if (!msList().length) msNew('手机会话');   /* 第一次进来自动建一格，不然列表里没有「我的」 */
   renderSessDrawer();
   const nd = document.getElementById('sdnew');
   if (nd) {
