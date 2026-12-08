@@ -701,7 +701,7 @@ async function renderMap(box: HTMLElement): Promise<void> {
         el.setAttribute('d', rg.path);
         el.setAttribute('fill', 'none');
         el.setAttribute('stroke', 'rgba(40,30,20,.55)');
-        el.setAttribute('stroke-width', '1.6');
+        el.setAttribute('stroke-width', '0.9');
         el.setAttribute('vector-effect', 'non-scaling-stroke');
         el.setAttribute('stroke-linejoin', 'round');
         el.style.pointerEvents = 'stroke';
