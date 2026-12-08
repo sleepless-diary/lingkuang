@@ -1235,6 +1235,24 @@ function remoteState() {
     /* 第一百八十二轮：带上 path —— 手机要按文件夹分层，平铺没法用 */
     w.entries.push({ id: e.id, name: e.name, kind: e.kind, type: e.type, timeline: e.timeline, year: e.year, text: e.text, path: e.path });
   }
+  /* 地图元数据（第三百一十五轮）：手机上的 AI 要能读"这个世界有哪些地图、上面有什么"。
+     只给元数据（名字/尺寸/标记坐标/区域名/路径点数），**不给 SVG path 和整条轨迹** ——
+     那些又长又用不上，白占手机的存储。 */
+  const data = readDataJson();
+  const mapsOf = (w) => {
+    const ws = data && data.worldsets ? data.worldsets[w] : null;
+    return ((ws && ws.maps) || []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      width: m.width,
+      height: m.height,
+      markers: (m.markers || []).map((k) => ({ label: k.label, x: k.x, y: k.y, entityId: k.entityId })),
+      regions: (m.regions || []).map((r) => ({ name: r.name, fill: r.fill })),
+      paths: (m.paths || []).map((pp) => ({ points: (pp.points || []).length })),
+      terrain: m.terrain ? { style: m.terrain.style, form: m.terrain.form, seed: m.terrain.seed } : undefined,
+    }));
+  };
+  for (const w of Object.values(worlds)) w.maps = mapsOf(w.name);
   return { ok: true, generatedAt: Date.now(), theme: remoteTheme, worlds: Object.values(worlds) };
 }
 

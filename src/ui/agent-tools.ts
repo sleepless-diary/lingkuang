@@ -73,6 +73,8 @@ const READ_TOOLS: ToolSpec[] = [
   { name: 'list_nodes', title: '列出事件', desc: '列出当前时间线上的事件（年份 + 标题 + 种类）', args: '{}' },
   { name: 'search', title: '搜一搜', desc: '在世界里按关键词搜设定与事件，给名字和年份', args: '{ q: 关键词 }' },
   { name: 'open_entity', title: '带创作者去看', desc: '把创作者当前的界面直接跳到某条设定（手机端会翻到那一条；桌面端不抢焦点）。创作者问「打开/看看/带我去 X」时用它，比只报名字好', args: '{ name: 名字 }' },
+  { name: 'list_maps', title: '列出地图', desc: '列出这个世界的每张地图：名字、尺寸、有几个标记 / 区域 / 路径', args: '{}' },
+  { name: 'read_map', title: '看一张地图', desc: '读一张地图的元数据：尺寸、地形参数摘要、每个标记的名字和坐标、区域名、路径条数', args: '{ name?: 地图名（不给就看第一张） }' },
   /* ⭐ 片 1（2026-09-28）：灵框**外**的文件 —— 只读三件，白名单由主进程把关（`src/ui/agent-fs.ts`） */
   { name: 'list_files', title: '列文件夹', desc: '列出某个文件夹里有什么（目录 / 名字 / 大小 / 改动时间）', args: '{ path: 文件夹绝对路径 }', needsFs: true },
   { name: 'read_file', title: '读文件', desc: '读一个文本文件的内容（2 MB 以内）', args: '{ path: 文件绝对路径 }', needsFs: true },
@@ -985,6 +987,29 @@ export async function runReadTool(call: ToolCall, store: Store): Promise<string>
       if (!e) return `没找到叫「${str(a.name)}」的设定。`;
       const doc = (e.doc ?? '').replace(/\s+/g, ' ').trim();
       return [`${e.name}（${typeName(ws, e)}）`, `字段：${fieldsLine(e)}`, doc ? `正文：${clip(doc, 600)}` : '正文：（空）'].join('\n');
+    }
+    case 'list_maps': {
+      const maps = ws?.maps ?? [];
+      if (!maps.length) return '这个世界还没有地图（桌面「地图」工具里可以生成一张）。';
+      return maps.map((m) => `- ${m.name}（${m.width}×${m.height}）：标记 ${(m.markers ?? []).length} · 区域 ${(m.regions ?? []).length} · 路径 ${(m.paths ?? []).length}`).join('\n');
+    }
+    case 'read_map': {
+      const maps = ws?.maps ?? [];
+      if (!maps.length) return '这个世界还没有地图。';
+      const want = str(a.name).trim();
+      const m = want ? maps.find((x) => x.name === want) : maps[0];
+      if (!m) return `没有叫「${want}」的地图。现有：${maps.map((x) => x.name).join('、')}`;
+      const t = (m as unknown as { terrain?: { style?: string; form?: string; seed?: number } }).terrain;
+      const out: string[] = [];
+      out.push(`地图「${m.name}」 ${m.width}×${m.height}`);
+      if (t) out.push(`地形：${[t.style, t.form, t.seed !== undefined ? '种子 ' + t.seed : ''].filter(Boolean).join(' · ') || '（没参数）'}`);
+      const ms = m.markers ?? [];
+      out.push(ms.length ? `标记（${ms.length}）：` + ms.slice(0, 24).map((k) => `${k.label}(${Math.round(k.x)},${Math.round(k.y)})`).join('、') : '标记：没有');
+      const rs = m.regions ?? [];
+      out.push(rs.length ? `区域（${rs.length}）：` + rs.slice(0, 24).map((r) => r.name).join('、') : '区域：没有');
+      const ps = m.paths ?? [];
+      out.push(ps.length ? `路径（${ps.length}）：` + ps.slice(0, 12).map((x) => `轨迹(${(x.points ?? []).length} 点)`).join('、') : '路径：没有');
+      return out.join('\n');
     }
     case 'list_nodes': {
       const tl = timelineOf(store, ws);

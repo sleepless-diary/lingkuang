@@ -45,7 +45,20 @@ interface Entry {
   /** vault 里的相对路径（`<世界>/_设定/<分类>/<文件名>.md`）—— 第一百八十二轮加，分层要用 */
   path?: string;
 }
-interface World { name: string; entries: Entry[] }
+/** 地图元数据（第三百一十五轮）：主进程 `/api/state` 顺手带的，只有名字/尺寸/标记/区域名。
+ *  ⚠️ 不含 SVG path、整条轨迹 —— 手机用不上，白占地方。 */
+interface MapMeta {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  markers: { label: string; x: number; y: number; entityId?: string }[];
+  regions: { name: string; fill?: string }[];
+  paths: { points: number }[];
+  terrain?: { style?: string; form?: string; seed?: number };
+}
+
+interface World { name: string; entries: Entry[]; maps?: MapMeta[] }
 interface State { ok: boolean; generatedAt: number; worlds: World[]; theme?: string }
 interface GraphNode { id: string; name: string; kind: string; type?: string; timeline?: string; year?: number; degree: number }
 interface Graph { nodes: GraphNode[]; edges: { from: string; to: string }[] }
@@ -2884,6 +2897,33 @@ const AI_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'list_maps',
+      description: '列出各地图：名字、尺寸、标记/区域/路径各有几个。',
+      parameters: {
+        type: 'object',
+        properties: { world: { type: 'string', description: '只看某个世界，空 = 全部' } },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_map',
+      description: '读一张地图的元数据：尺寸、地形参数摘要、每个标记的名字和坐标、区域名、路径条数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '地图名（不给就看第一张）' },
+          world: { type: 'string', description: '哪个世界，空 = 当前世界' },
+        },
+        required: [],
+      },
+    },
+  },
   /* ── 以下是写工具（第三百一十轮）──
      用户：手机侧所有工具都可以放开，AI 改就是改了，不用专门设计留痕。
      改动**只落在手机上这一份**（不影响电脑），见下面的 markOwned()。 */
@@ -3237,6 +3277,42 @@ function runTool(name: string, args: Record<string, unknown>): string {
     }
     const list = [...kids].sort().slice(0, 120);
     return list.length ? list.join('\n') : '这个目录是空的。';
+  }
+
+  /* ── 地图（第三百一十五轮）：只读 ── */
+  if (name === 'list_maps') {
+    const want = String(args.world || '').trim();
+    const rows: string[] = [];
+    for (const w of state?.worlds || []) {
+      if (want && w.name !== want) continue;
+      for (const m of w.maps || []) {
+        rows.push(`- ${w.name} / ${m.name}（${m.width}×${m.height}）：标记 ${m.markers.length} · 区域 ${m.regions.length} · 路径 ${m.paths.length}`);
+      }
+    }
+    return rows.length ? rows.join('\n') : '手机这边还没有地图数据（电脑上生成一张地图后重新连一下）。';
+  }
+  if (name === 'read_map') {
+    const asked = String(args.world || '').trim();
+    const wantWorld = asked || curWorldName();
+    const w = (state?.worlds || []).find((x) => x.name === wantWorld)
+      /* 没指定世界、当前世界又没图 ⇒ 退到"第一个有图的"，方便它先摸一遍 */
+      || (!asked ? (state?.worlds || []).find((x) => (x.maps || []).length) : undefined);
+    if (!w) return asked ? `没有「${asked}」这个世界。` : '手机这边还没有地图数据。';
+    const maps = w.maps || [];
+    if (!maps.length) return `「${w.name}」还没有地图。`;
+    const want = String(args.name || '').trim();
+    const m = want ? maps.find((x) => x.name === want) : maps[0];
+    if (!m) return `没有叫「${want}」的地图。现有：${maps.map((x) => x.name).join('、')}`;
+    const out: string[] = [`地图「${m.name}」 ${m.width}×${m.height}（${w.name}）`];
+    if (m.terrain) {
+      out.push(`地形：${[m.terrain.style, m.terrain.form, m.terrain.seed !== undefined ? '种子 ' + m.terrain.seed : ''].filter(Boolean).join(' · ') || '（没参数）'}`);
+    }
+    out.push(m.markers.length
+      ? `标记（${m.markers.length}）：` + m.markers.slice(0, 24).map((k) => `${k.label}(${Math.round(k.x)},${Math.round(k.y)})`).join('、')
+      : '标记：没有');
+    out.push(m.regions.length ? `区域（${m.regions.length}）：` + m.regions.slice(0, 24).map((r) => r.name).join('、') : '区域：没有');
+    out.push(m.paths.length ? `路径（${m.paths.length}）：` + m.paths.slice(0, 12).map((x) => `轨迹(${x.points} 点)`).join('、') : '路径：没有');
+    return out.join('\n');
   }
 
   /* ── 写工具（第三百一十轮）── */
