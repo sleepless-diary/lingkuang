@@ -308,6 +308,15 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 /** 同上，给「AI 工具」的守卫用：不经过模型，直接跑一次工具看数据有没有变 */
 (window as unknown as { __lkRunTool?: (n: string, a: Record<string, unknown>) => string }).__lkRunTool =
   (n: string, a: Record<string, unknown>) => runTool(n, a);
+/** 同上，给「本轮撤销」的守卫用：begin → run… → end，跟真实一轮一样 */
+(window as unknown as {
+  __lkTurn?: { begin: () => void; end: () => void; run: (n: string, a: Record<string, unknown>) => string; undo: () => void };
+}).__lkTurn = {
+  begin: beginTurn,
+  end: endTurn,
+  run: (n, a) => runTool(n, a),
+  undo: undoThisTurn,
+};
 
 /* ── 未配对 ── */
 function renderLogin(): void {
@@ -2848,6 +2857,74 @@ function afterWrite(): void {
   saveOwnState();
   graphCache = null;
   renderView();
+  if (turnOpen && turnSnapshot) turnCount++;      /* 这一轮改了几处（撤销浮窗用） */
+}
+
+/* ── 本轮撤销（第三百一十一轮）──
+   用户：AI 对文件做出的改动要留一个撤销 —— 底部一个提示浮窗，后面接「撤销」，点一下撤掉本轮改动。
+   做法：**改之前**拍一张整份 state 的快照（一轮最多拍一次），这一轮结束时如果改过东西，
+   底部浮一条「改了 N 处 · 撤销」；点撤销 = 还原快照（连同"手机自己那份"的存在状态一起还原）。
+   不做逐条历史，就这一张快照 —— 够用，也简单。 */
+let turnSnapshot: { state: State; owned: boolean } | null = null;
+let turnOpen = false;
+let turnCount = 0;
+let undoToastEl: HTMLElement | null = null;
+let undoTimer = 0;
+
+/** 一轮 AI 对话开始（sayDirect 里调） */
+function beginTurn(): void {
+  turnOpen = true;
+  turnSnapshot = null;
+  turnCount = 0;
+  hideUndoToast();
+}
+
+/** 改之前拍快照（写工具进来时调；失败的那次不算改动） */
+function beforeWrite(): void {
+  if (!turnOpen || turnSnapshot || !state) return;
+  turnSnapshot = {
+    state: JSON.parse(JSON.stringify(state)) as State,
+    owned: hasOwnState(),
+  };
+}
+
+/** 一轮结束：有改动就浮撤销条 */
+function endTurn(): void {
+  turnOpen = false;
+  if (!turnSnapshot || !turnCount) { turnSnapshot = null; turnCount = 0; return; }
+  showUndoToast(turnCount);
+}
+
+function hideUndoToast(): void {
+  window.clearTimeout(undoTimer);
+  if (undoToastEl) { undoToastEl.remove(); undoToastEl = null; }
+}
+
+function showUndoToast(n: number): void {
+  hideUndoToast();
+  const chat = document.getElementById('chat');
+  const host: HTMLElement = (chat && chat.classList.contains('is-on') ? chat : document.body) as HTMLElement;
+  const el = document.createElement('div');
+  el.className = 'undo';
+  el.innerHTML = `<span class="undo__t">改了 ${n} 处</span><button class="plain undo__b" id="undoBtn">撤销</button>`;
+  host.appendChild(el);
+  undoToastEl = el;
+  requestAnimationFrame(() => el.classList.add('is-on'));
+  el.querySelector('#undoBtn')!.addEventListener('click', () => undoThisTurn());
+  undoTimer = window.setTimeout(() => { hideUndoToast(); }, 9000);
+}
+
+function undoThisTurn(): void {
+  if (!turnSnapshot) return;
+  const snap = turnSnapshot;
+  turnSnapshot = null;
+  turnCount = 0;
+  state = snap.state;
+  if (snap.owned) saveOwnState(); else dropOwnState();
+  graphCache = null;
+  renderView();
+  hideUndoToast();
+  pushMsg('is-note', '已撤销本轮改动');
 }
 
 function curWorldName(): string {
@@ -2933,6 +3010,10 @@ function runTool(name: string, args: Record<string, unknown>): string {
   }
 
   /* ── 写工具（第三百一十轮）── */
+  if (name === 'create_entity' || name === 'set_doc' || name === 'append_doc'
+    || name === 'rename_entry' || name === 'delete_entry' || name === 'create_node' || name === 'set_year') {
+    beforeWrite();            /* 撤销用的快照：改之前拍 */
+  }
   if (name === 'create_entity') {
     const nm = String(args.name || '').trim();
     if (!nm) return '名字是空的。';
@@ -3305,7 +3386,9 @@ async function say(): Promise<void> {
       try { return localStorage.getItem('lk-ai-where') === 'desk'; } catch (e) { return false; }
     })();
     if (!preferDesk || !(await deskAlive())) {
-      await sayDirect(raw, ctx, ai);
+      /* 一轮 = 一次手机侧对话；结束时如果改过东西，底部浮「撤销」条 */
+      beginTurn();
+      try { await sayDirect(raw, ctx, ai); } finally { endTurn(); }
       return;
     }
     const res = await api('/api/say', {

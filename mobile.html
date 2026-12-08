@@ -462,6 +462,26 @@
 
       /* 时间线：左边一根年份尺，右边卡片流 */
 
+      /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
+         AI 抽屉开着的时候它挂在抽屉里（贴着输入框上沿），否则贴页面底部（在胶囊和球上面）。 */
+      .undo {
+        position: fixed; left: 14px; right: 14px; bottom: calc(136px + var(--safe-b)); z-index: 65;
+        display: flex; align-items: center; gap: 10px;
+        padding: 9px 10px 9px 16px;
+        background: var(--surface); background: color-mix(in srgb, var(--surface) 96%, transparent);
+        border: 1px solid var(--border); border-radius: 999px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, .26);
+        opacity: 0; visibility: hidden; transform: translateY(10px);
+        transition: opacity var(--t-in) var(--ease-in), transform var(--t-in) var(--ease-in), visibility var(--t-in);
+      }
+      .undo.is-on { opacity: 1; visibility: visible; transform: none; }
+      .undo__t { flex: 1 1 auto; min-width: 0; font-size: 13.5px; color: var(--fg); }
+      .undo__b { flex: 0 0 auto; font-size: 13px; padding: 6px 14px; }
+      #chat .undo {
+        position: absolute; left: 12px; right: 12px; bottom: calc(72px + var(--safe-b)); z-index: 7;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, .3);
+      }
+
 
       /* 灵感触发器（第二百五十七轮重做）：配方 tab · 逐项锁定 · 收藏 */
       .insp-tabs { display: flex; gap: 6px; padding: 10px 12px 6px; flex-wrap: wrap; }
