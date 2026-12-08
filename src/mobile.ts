@@ -2394,6 +2394,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
   let acc = '';
+  let thinking = false;   /* R1 的思考阶段：正文还没来，先显示占位 */
 
   /* 流式：边收边渲染。markdown 每来一小段就整段重渲染一次太费，攒到 60ms 一次。 */
   /* 每来一段就画一次。原来是攒 60ms 再画 —— 加上服务端本身就成块吐，
@@ -2402,7 +2403,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   const paint = (): void => {
     if (!el) return;
     el.classList.add('doc');
-    el.innerHTML = renderAi(acc || '…');
+    el.innerHTML = renderAi(acc || (thinking ? '思考中…' : '…'));
     bindAiLinks(el);
     const box = document.getElementById('msgs');
     if (box) box.scrollTop = box.scrollHeight;
@@ -2413,6 +2414,9 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
   };
 
   const base = cfg.baseUrl.replace(/\/+$/, '');
+  /* deepseek-reasoner（R1）**不支持 function calling** —— 硬发 tools 它会忽略，
+     然后把 {"name":"read",...} 当成正文吐出来。R1 走纯问答。 */
+  const noTools = /reasoner|r1/i.test(String(cfg.model || ''));
   const msgs: Record<string, unknown>[] = [
     { role: 'system', content: sys },
     ...past.map((m) => ({ role: m.role, content: m.content })),
@@ -2421,11 +2425,11 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
 
   /* ── 工具阶段：AI 要先读文件就让它读，最多 MAX_ROUND 轮 ── */
   try {
-    for (let round = 0; round < MAX_ROUND; round++) {
+    for (let round = 0; round < MAX_ROUND && !noTools; round++) {
       const r = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify({ model: cfg.model, messages: msgs, tools: AI_TOOLS, stream: false }),
+        body: JSON.stringify(noTools ? { model: cfg.model, messages: msgs, stream: false } : { model: cfg.model, messages: msgs, tools: AI_TOOLS, stream: false }),
       });
       if (!r.ok) break;                    /* 工具阶段失败就直接落到纯文本请求，别卡住 */
       const j = (await r.json()) as {
@@ -2470,9 +2474,16 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
           const d = line.slice(5).trim();
           if (d && d !== '[DONE]') {
             try {
-              const j = JSON.parse(d) as { choices?: { delta?: { content?: string } }[] };
-              const delta = j.choices?.[0]?.delta?.content;
-              if (delta) { acc += delta; schedule(); }
+              const j = JSON.parse(d) as { choices?: { delta?: { content?: string; reasoning_content?: string } }[] };
+              const dl = j.choices?.[0]?.delta;
+              /* R1 先吐一大段 reasoning_content（思考过程），**然后**才吐正文。
+                 原来只接 content ⇒ 思考阶段屏幕上一直空白，正文一到就是整坨蹦出来。
+                 现在思考也驱动重绘（用「想…」占位），打字感就连续了。 */
+              if (dl?.reasoning_content) {
+                thinking = true;
+                schedule();
+              }
+              if (dl?.content) { acc += dl.content; schedule(); }
             } catch (e) { /* 半截 JSON，跳过 */ }
           }
         }
