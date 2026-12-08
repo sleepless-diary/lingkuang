@@ -237,17 +237,23 @@ function msList(): MsSession[] {
 function msSaveList(list: MsSession[]): void {
   try { localStorage.setItem(MS_KEY, JSON.stringify(list)); } catch (e) { /* 无痕 */ }
 }
-function msHist(): Record<string, { role: string; content: string }[]> {
+function msHist(): Record<string, { role: string; content: string; reasoning?: string }[]> {
   try {
     const o = JSON.parse(localStorage.getItem(MS_HIST) || '{}');
     return o && typeof o === 'object' ? o : {};
   } catch (e) { return {}; }
 }
-function msHistPush(id: string, role: 'user' | 'assistant', content: string): void {
+function msHistPush(
+  id: string,
+  role: 'user' | 'assistant',
+  content: string,
+  reasoning?: string,
+): void {
   if (!id) return;
   const all = msHist();
   const arr = all[id] || [];
-  arr.push({ role, content: content.slice(0, 4000) });
+  /* 思考内容也要存 —— 不存的话切屏重画只剩正文，那条「◌ 思考」就没了。 */
+  arr.push({ role, content: content.slice(0, 4000), ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}) });
   all[id] = arr.slice(-MS_KEEP * 2);
   try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满了就算了 */ }
   const list = msList();
@@ -2616,7 +2622,7 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null): Prom
         el.parentElement?.insertBefore(note, el);
       }
     }
-    msHistPush(sid, 'assistant', acc);
+    msHistPush(sid, 'assistant', acc, think || undefined);
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
@@ -2924,7 +2930,16 @@ function renderMsgs(): void {
     const clean = stripToolNoise(m.content);
     if (!clean.trim()) continue;
     const el = pushMsg('is-ai', '');
-    if (el) { el.classList.add('doc'); el.innerHTML = renderAi(clean); bindAiLinks(el); }
+    if (el) {
+      el.classList.add('doc');
+      /* 思考折叠条也要还原（切屏回来才跟刚说完时一样） */
+      const th = m.reasoning
+        ? `<details class="think"><summary>思考 · ${escapeHtml(m.reasoning.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
+          + `<div class="think__body">${escapeHtml(m.reasoning)}</div></details>`
+        : '';
+      el.innerHTML = th + renderAi(clean);
+      bindAiLinks(el);
+    }
   }
   box.scrollTop = box.scrollHeight;
 }
