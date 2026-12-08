@@ -764,10 +764,16 @@ async function renderMap(box: HTMLElement): Promise<void> {
       el.setAttribute('d', data.merged);
       el.setAttribute('fill', 'none');
       el.setAttribute('stroke', '#4a3c2c');
-      el.setAttribute('stroke-width', '0.7');
-      el.setAttribute('vector-effect', 'non-scaling-stroke');
       el.setAttribute('stroke-linecap', 'butt');
       el.setAttribute('stroke-linejoin', 'round');
+      el.setAttribute('data-lw', '1');
+      /* ⚠️ 不能用 vector-effect: non-scaling-stroke —— 这个 SVG 带 preserveAspectRatio="none"，
+         多数浏览器会忽略它，于是 stroke-width 被当成「viewBox 单位」（1 单位 = 半个图宽），
+         0.35 就变成一百多像素。
+         改成自己算：viewBox 宽 2，图在屏幕上是 iw*z 像素 ⇒ 1 单位 = iw*z/2 像素；
+         要屏幕上恒定 1.1px，就是 1.1 ÷ (iw*z/2)。 */
+      const unitPx = (iw * z) / 2;
+      el.setAttribute('stroke-width', String(unitPx > 0 ? 1.1 / unitPx : 0.001));
       svg.appendChild(el);
     } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
   })();
