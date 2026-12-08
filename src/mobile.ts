@@ -502,6 +502,14 @@ function syncTabs(): void {
   document.querySelectorAll<HTMLElement>('.other-only').forEach((el) => { el.style.display = isCodex ? 'none' : ''; });
   const vw = document.getElementById('vw');
   if (vw) vw.textContent = codexView === 'list' ? '图' : '列表';
+  /* 世界下拉要跟着**当前看的世界**走，不是跟着 activeWorld（第二百二十五轮）。
+     原来进了某个文件夹再看时间线，下拉还停在旧世界，跟正文对不上。 */
+  const sel = document.getElementById('w') as HTMLSelectElement | null;
+  if (sel && state) {
+    const cur = codexWorld();
+    const idx = state.worlds.findIndex((x) => x.name === cur);
+    if (idx >= 0) sel.value = String(idx);
+  }
 }
 
 function renderWorlds(): void {
