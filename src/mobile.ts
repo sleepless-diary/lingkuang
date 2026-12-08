@@ -604,8 +604,8 @@ export interface MapLine { id: string; kind: string; points: [number, number][];
  *  ⭐ 这是「把 B（world-map 的图层）整合进 A（灵框地图页）」的第一步：先能看。
  *     之后再把 regions / markers / paths 叠上去，以及多层叠加。 */
 const MAP_LAYERS: { tag: string; label: string }[] = [
-  { tag: 'base', label: '地形（无字 4K）' },
-  { tag: 'v8-hypsometric', label: '地形分层（旧 · 带字）' },
+  { tag: 'base', label: '地形' },
+  { tag: 'v8-hypsometric', label: '地形分层' },
   { tag: 'v8-class', label: '生物群系' },
   { tag: 'v9-terrain-ice', label: '地形与冰盖' },
   { tag: 'v9-climate', label: '气候带' },
