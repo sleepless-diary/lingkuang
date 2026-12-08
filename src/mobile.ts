@@ -755,17 +755,19 @@ async function renderMap(box: HTMLElement): Promise<void> {
     if (!svg) return;
     try {
       const res = await fetch(`./worldmap/regions.json?v=${Date.now()}`);
-      const data = (await res.json()) as { regions?: { path: string }[] };
+      /* regions.json 现在是「按距离合并过的线段」：相邻区共享的边只留一条，
+         所以线宽不用再减半补偿了。 */
+      const data = (await res.json()) as { merged?: string };
+      if (!data.merged) return;
       const NS = 'http://www.w3.org/2000/svg';
-      for (const rg of data.regions || []) {
-        const el = document.createElementNS(NS, 'path');
-        el.setAttribute('d', rg.path);
-        el.setAttribute('fill', 'none');
-        el.setAttribute('stroke', '#2a2018');
-        el.setAttribute('stroke-width', '0.0006');
-        el.setAttribute('stroke-linejoin', 'round');
-        svg.appendChild(el);
-      }
+      const el = document.createElementNS(NS, 'path');
+      el.setAttribute('d', data.merged);
+      el.setAttribute('fill', 'none');
+      el.setAttribute('stroke', '#2a2018');
+      el.setAttribute('stroke-width', '0.0011');
+      el.setAttribute('stroke-linecap', 'round');
+      el.setAttribute('stroke-linejoin', 'round');
+      svg.appendChild(el);
     } catch (e) { /* 没有轮廓就不画，不影响底图 */ }
   })();
 
