@@ -2347,11 +2347,18 @@ const AI_TOOLS = [
   },
 ];
 
-/** 所有条目摊平成一维（带世界名） */
+/** 所有条目摊平成一维。
+ *  ⚠️ `e.path` **已经带世界名**（如 `元设定/_设定/设定/世界与物种.md`），
+ *  这里**不能**再拼一次 —— 原来拼成 `元设定/元设定/_设定/...`，
+ *  AI 拿到的路径全是双份前缀，越查越乱、最后干脆一直要工具不给答案。 */
 function allEntries(): (Entry & { world: string })[] {
   const out: (Entry & { world: string })[] = [];
   for (const w of state?.worlds || []) {
-    for (const e of w.entries || []) out.push({ ...e, world: w.name });
+    for (const e of w.entries || []) {
+      const p = String(e.path || '');
+      /* 没带世界名的（老数据）才补上 */
+      out.push({ ...e, world: w.name, path: p.startsWith(w.name + '/') || !p ? p : `${w.name}/${p}` });
+    }
   }
   return out;
 }
@@ -2373,7 +2380,7 @@ function runTool(name: string, args: Record<string, unknown>): string {
     const p = String(args.path || '');
     const hit = all.find((e) => (e.path || '') === p) || all.find((e) => (e.path || '').endsWith(p));
     if (!hit) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
-    return `【${hit.name}】${hit.world}/${hit.path || ''}\n\n${String(hit.text || '（空）').slice(0, 6000)}`;
+    return `【${hit.name}】\n\n${String(hit.text || '（空）').slice(0, 6000)}`;
   }
   if (name === 'search') {
     const q = String(args.q || '').trim();
@@ -2384,13 +2391,13 @@ function runTool(name: string, args: Record<string, unknown>): string {
       .filter((e) => e.name.toLowerCase().includes(low) || String(e.text || '').toLowerCase().includes(low))
       .slice(0, lim);
     if (!hits.length) return `没搜到「${q}」。`;
-    return hits.map((e) => `- ${e.world}/${e.path || e.name}：${summaryOf(e)}`).join('\n');
+    return hits.map((e) => `- ${e.path || e.name}：${summaryOf(e)}`).join('\n');
   }
   if (name === 'children') {
     const p = String(args.path || '').replace(/\/+$/, '');
     const kids = new Set<string>();
     for (const e of all) {
-      const full = `${e.world}/${e.path || ''}`;
+      const full = String(e.path || '');
       if (p && !full.startsWith(p)) continue;
       const rest = p ? full.slice(p.length).replace(/^\/+/, '') : full;
       if (!rest) continue;
