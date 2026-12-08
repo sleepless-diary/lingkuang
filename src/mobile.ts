@@ -615,17 +615,22 @@ function worldsWithEvents(): string[] {
 
 /* 世界下拉改成自绘浮层后（第二百六十三轮），这里不再往 div 里写 <option> ——
    选项由 syncTabs() 里的 mountPicker 负责。留着这个空调用点只为标记位置。 */
+let lastSearchMode = false;
+
 function renderView(fade = true): void {
   const box = document.getElementById('view');
   if (!box) return;
+  /* 「在搜索」↔「在浏览」是一次界面切换，必须过渡；但同一次搜索里每敲一个字的重画不能淡入
+     （否则一直在闪）—— 所以打字那条路传 fade=false，这里只在模式变了时强行补一次。 */
+  const searching = tab === 'codex' && !!query.trim();
+  const modeChanged = searching !== lastSearchMode;
+  lastSearchMode = searching;
+  if (tab !== 'codex' || !searching) lastHitIds = '';   /* 离开搜索就忘掉上一批命中 */
   if (tab === 'timeline') renderTimeline(box);
   else if (tab === 'map') void renderMap(box);
   else if (tab === 'lab') renderLab(box);
   else renderCodex(box);
-  /* 切页 / 换世界：内容区 140ms 淡入（原来是硬切）。
-     重启动画要先摘类再强制 reflow，否则同一个类加回去不重播。
-     ⚠️ 搜索框每敲一个字都会重画，那种重画**不能**淡入（会一直闪），所以给了 fade=false。 */
-  if (!fade) return;
+  if (!fade && !modeChanged) return;
   box.classList.remove('is-fade');
   void box.offsetWidth;
   box.classList.add('is-fade');
@@ -1575,9 +1580,34 @@ function renderCodex(box: HTMLElement): void {
   if (codexView === 'list') {
     pane.innerHTML = listHtml();
     bindRows(pane);
+    animateNewHits(pane);
   } else {
     void renderGraph(pane);
   }
+}
+
+/* ── 搜索的动效（打字时不能闪，所以只给"新出现的命中行"播进场）──
+   每敲一个字都会重画整个结果列表；如果给整块加淡入，会一直在闪。
+   做法：记住上一批命中的 id，只给这一批**新增**的行加 is-stagger；
+   消失的行不播 —— 它是"筛掉"，留在原位的行不动，看起来就是列表在收窄，不是硬切。 */
+let lastHitIds = '';
+
+function animateNewHits(pane: HTMLElement): void {
+  const q = query.trim();
+  if (!q) { lastHitIds = ''; return; }
+  const prev = new Set(lastHitIds ? lastHitIds.split('|') : []);
+  let n = 0;
+  pane.querySelectorAll<HTMLElement>('.hit').forEach((h) => {
+    if (!prev.has(h.dataset.id || '')) {
+      /* 只给前 12 行播（跟列表一样的上限），后面的直接出现 */
+      if (n < 12) {
+        h.classList.add('is-stagger');
+        h.style.setProperty('--i', String(n));
+      }
+      n++;
+    }
+  });
+  lastHitIds = [...pane.querySelectorAll<HTMLElement>('.hit')].map((h) => h.dataset.id || '').join('|');
 }
 
 /** 面包屑点哪层回哪层（顺便把搜索清掉） */

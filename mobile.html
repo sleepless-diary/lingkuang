@@ -780,10 +780,18 @@
       .toolnote { animation: lk-row-in var(--t-in) var(--ease-in) both; }
       /* 「改了 N 处」卡：从下面轻轻落位 */
       .msg.is-card { animation: lk-row-in var(--t-in) var(--ease-in) both; }
+      /* 空态（没搜到 / 这里还没有条目 / 连不上电脑）：不要"啪"地出现 */
+      .empty { animation: lk-row-in var(--t-in) var(--ease-in) both; }
+
+      /* 输入框聚焦：边框颜色 120ms 过渡（原来是一瞬间变绿） */
+      .searchbox, .search input, .cfgin, .login input, .say input {
+        transition: border-color var(--t-state) ease-out, background-color var(--t-state) ease-out;
+      }
+      .searchbox:focus, .search input:focus, .cfgin:focus, .login input:focus { border-color: var(--accent); }
 
       /* 用户明确要求过：减少动效的系统设置要尊重 */
       @media (prefers-reduced-motion: reduce) {
-        .msg.is-fresh, .is-stagger, .panel,
+        .msg.is-fresh, .is-stagger, .panel, .empty,
         .col-list, .smenu, #view.is-fade, .toolnote,
         .insp-item__word.is-out, .insp-item__word.is-in, .is-pop { animation: none !important; }
         .sheet, .chat, .sdrawer, .cmask, .smask, .mapimg--fade { transition-duration: 1ms !important; }
