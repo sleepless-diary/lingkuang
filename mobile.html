@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#d8d5cc" />
     <title>灵框 · 手机</title>
     <style>
@@ -389,9 +389,17 @@
 
       /* 时间线：左边一根年份尺，右边卡片流 */
 
-      /* 世界地图：整张图按宽度铺满，纵向可滚（第二百三十轮） */
-      .mapwrap { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 12px 96px; }
-      .mapimg { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--surface-2); }
+      /* 世界地图：容器吃掉手势，自己缩放/平移（第二百三十一轮）。
+         不能让它 overflow: auto —— 浏览器会把双指当页面缩放，连 UI 一起放大。 */
+      .mapwrap {
+        flex: 1 1 auto; min-height: 0; overflow: hidden; position: relative;
+        padding: 0 0 76px; touch-action: none; background: var(--bg);
+      }
+      .mapimg {
+        display: block; width: 100%; height: auto;
+        transform-origin: 0 0; will-change: transform;
+        user-select: none; -webkit-user-drag: none;
+      }
       .tl { flex: 1 1 auto; min-height: 0; display: flex; }
       .tl__rail {
         flex: 0 0 60px; overflow-y: auto; border-right: 1px solid var(--border);

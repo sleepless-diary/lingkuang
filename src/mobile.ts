@@ -640,17 +640,118 @@ async function renderMap(box: HTMLElement): Promise<void> {
     <div class="mapwrap" id="mapwrap">
       <img class="mapimg" id="mapimg" src="./worldmap/world-${cur}-2048.jpg" alt="" draggable="false" />
     </div>`;
+  const wrap = document.getElementById('mapwrap') as HTMLElement | null;
   const img = document.getElementById('mapimg') as HTMLImageElement | null;
   const sel = document.getElementById('lw') as HTMLSelectElement | null;
-  if (sel) {
-    sel.addEventListener('change', () => {
-      const t = sel.value;
+  if (!wrap || !img) return;
+
+  /* 相机：世界(图片显示尺寸) → 屏幕。默认就放大到 2 倍（第二百三十一轮）。
+     钳制规则按创作者的说法：**图边缘最多拖到屏幕中心**，再远就拉不出去。 */
+  const BASE_Z = 2;
+  let z = BASE_Z, tx = 0, ty = 0;
+  let iw = 0, ih = 0;      /* 图片在 z=1 时的显示尺寸 */
+
+  const measure = (): void => {
+    iw = wrap.clientWidth;
+    ih = img.naturalHeight && img.naturalWidth ? (iw * img.naturalHeight) / img.naturalWidth : iw * 0.5;
+  };
+
+  const clamp = (): void => {
+    const W = wrap.clientWidth;
+    const H = wrap.clientHeight;
+    const zx = iw * z;       /* 缩放后的图宽 */
+    const zy = ih * z;
+    /* 图边缘最多拖到屏幕中心 —— 再远就拉不出去（创作者要的手感） */
+    tx = Math.max(W / 2 - zx, Math.min(W / 2, tx));
+    ty = Math.max(H / 2 - zy, Math.min(H / 2, ty));
+    if (zx <= W) tx = (W - zx) / 2;      /* 图比屏窄就居中 */
+    if (zy <= H) ty = (H - zy) / 2;
+  };
+
+  const paint = (): void => {
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+  };
+
+  const reset = (): void => {
+    measure();
+    z = BASE_Z;
+    /* 默认把图**水平居中**（纵向从顶开始，因为地图是 2:1 的宽图） */
+    tx = (wrap.clientWidth - iw * z) / 2;
+    ty = 0;
+    clamp();
+    paint();
+  };
+
+  /* 图片加载完才量得到尺寸 */
+  if (img.complete) reset(); else img.addEventListener('load', reset);
+
+  let sel2 = sel;
+  if (sel2) {
+    sel2.addEventListener('change', () => {
+      const t = sel2.value;
       try { localStorage.setItem('lk-map-layer', t); } catch (e) { /* 无痕 */ }
-      if (img) img.src = `./worldmap/world-${t}-2048.jpg`;
+      img.src = `./worldmap/world-${t}-2048.jpg`;
+      /* 换图层保持当前视野 */
+      img.addEventListener('load', () => { measure(); clamp(); paint(); }, { once: true });
     });
   }
-}
 
+  /* ── 手势：单指拖 / 双指缩放（自己算，浏览器已经不让缩页面了）── */
+  const pts = new Map<number, { x: number; y: number }>();
+  let pinch: { d: number; z: number; cx: number; cy: number; tx: number; ty: number } | null = null;
+  const local = (ev: PointerEvent) => {
+    const r = wrap.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  };
+
+  wrap.addEventListener('pointerdown', (ev) => {
+    wrap.setPointerCapture(ev.pointerId);
+    pts.set(ev.pointerId, local(ev));
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = {
+        d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, tx, ty,
+      };
+    }
+  });
+
+  wrap.addEventListener('pointermove', (ev) => {
+    if (!pts.has(ev.pointerId)) return;
+    const prev = pts.get(ev.pointerId)!;
+    const p = local(ev);
+    pts.set(ev.pointerId, p);
+
+    if (pts.size >= 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const nz = Math.max(1, Math.min(8, pinch.z * (d / pinch.d)));
+      /* 以双指中点为锚缩放 */
+      const wx = (pinch.cx - pinch.tx) / pinch.z;
+      const wy = (pinch.cy - pinch.ty) / pinch.z;
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      z = nz;
+      tx = cx - wx * nz;
+      ty = cy - wy * nz;
+      clamp();
+      paint();
+      return;
+    }
+    if (pts.size === 1) {
+      tx += p.x - prev.x;
+      ty += p.y - prev.y;
+      clamp();
+      paint();
+    }
+  });
+
+  const up = (ev: PointerEvent) => {
+    pts.delete(ev.pointerId);
+    if (pts.size < 2) pinch = null;
+  };
+  wrap.addEventListener('pointerup', up);
+  wrap.addEventListener('pointercancel', up);
+}
 
 /* ── 实验室：灵感 / 结构体 / 回收站 / 备份（全是只读，除了灵感是本地抽卡）── */
 function renderLab(box: HTMLElement): void {
