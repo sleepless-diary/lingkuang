@@ -4465,7 +4465,15 @@ function runTool(name: string, args: Record<string, unknown>): string {
   if (name === 'read') {
     const p = String(args.path || '');
     const hit = all.find((e) => (e.path || '') === p) || all.find((e) => (e.path || '').endsWith(p));
-    if (!hit) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
+    if (!hit) {
+      /* 给的是目录（或者写了半截路径）⇒ 直接把这一层列出来，省得它再猜 */
+      const pref = p.replace(/\/+$/, '');
+      const kids = all.filter((e) => String(e.path || '').startsWith(pref + '/'));
+      if (kids.length) {
+        return `「${pref}」是个目录，里面：\n` + kids.slice(0, 40).map((e) => e.path).join('\n') + '\n\n挑一条再 read。';
+      }
+      return `没找到「${p}」。先用 search 或 children 找准确路径。`;
+    }
     return `【${hit.name}】\n\n${String(hit.text || '（空）').slice(0, 6000)}`;
   }
   if (name === 'search') {
@@ -4481,17 +4489,36 @@ function runTool(name: string, args: Record<string, unknown>): string {
   }
   if (name === 'children') {
     const p = String(args.path || '').replace(/\/+$/, '');
-    const kids = new Set<string>();
+    const prefix = p ? p + '/' : '';
+    /* ⚠️ 第三百四十轮修：以前只列**目录名**，AI 拿不到任何 `read(path)` 能用的路径，
+       于是一直 children → children → 被"别再调工具"逼着交白卷（用户 2026-12-09 报的）。
+       现在：子目录带 `/`，同层的**文件给完整路径 + 一行摘要**。 */
+    const folders = new Map<string, number>();
+    const files: Entry[] = [];
     for (const e of all) {
-      const full = String(e.path || '');
-      if (p && !full.startsWith(p)) continue;
-      const rest = p ? full.slice(p.length).replace(/^\/+/, '') : full;
+      const full = String(e.path || '') || String(e.name || '');
+      if (prefix && !full.startsWith(prefix)) continue;
+      const rest = prefix ? full.slice(prefix.length) : full;
       if (!rest) continue;
-      const head = rest.split('/')[0];
-      kids.add(rest.includes('/') ? `${head}/` : head);
+      if (rest.includes('/')) {
+        const head = rest.split('/')[0];
+        folders.set(head, (folders.get(head) || 0) + 1);
+      } else {
+        files.push(e);
+      }
     }
-    const list = [...kids].sort().slice(0, 120);
-    return list.length ? list.join('\n') : '这个目录是空的。';
+    const lines: string[] = [];
+    for (const [f, n] of [...folders.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh'))) {
+      lines.push(`${prefix}${f}/  （${n} 条）`);
+    }
+    for (const e of files.slice(0, 60)) {
+      lines.push(`${e.path || e.name}  —— ${summaryOf(e).slice(0, 40)}`);
+    }
+    if (!lines.length) return '这个目录是空的。';
+    const hint = files.length
+      ? '（要看正文：read(上面那条完整路径)）'
+      : '（这一层只有目录：继续 children(某个子目录) 往下看）';
+    return lines.join('\n') + '\n\n' + hint;
   }
 
   /* ── 地图（第三百一十五轮只读，第三百一十九轮起可写标记）── */
@@ -4714,7 +4741,7 @@ function runTool(name: string, args: Record<string, unknown>): string {
  * 注意：工具调用那几轮**不流式渲染**（边流边解析 tool_calls 太容易出错），
  *      最后一轮纯文本时才走流式。
  */
-const MAX_ROUND = 3;
+const MAX_ROUND = 6;      /* 第三百四十轮：3 轮常常只够翻目录，读正文就没轮次了 */
 
 
 
@@ -4787,7 +4814,9 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
      ⚠️ 别再改回塞正文（用户明确要求）。 */
   const watching = cur ? `${cur.name}（路径 ${cur.path || '无'}）` : '没打开任何条目';
   let sys = '你是灵框的助手，帮创作者想世界观、解释设定、找前后矛盾。回答用中文。坦诚、直给，该反对就反对，别客套、别堆免责声明。'
-    + '\n\n读：read(path) 读一条正文、search(q) 搜关键词、children(path) 列目录。需要具体内容就调，别猜、别编。'
+    + '\n\n读：children(path) 列目录（列出来的文件带**完整路径**）、read(path) 读一条正文、search(q) 搜关键词。'
+    + '要摸清一个世界：先 children(「世界名」) 看有哪几层，再 children(「世界名/_设定/类型」) 或 search 拿路径，最后 read 那几条。'
+    + '需要具体内容就调，别猜、别编。'
     + '\n改：create_entity（新建设定）、set_doc（整篇替换）、append_doc（末尾追加）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
     + '要动手就直接动手，不用先问；改完界面会立刻变。'
@@ -4924,7 +4953,11 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
     }
     if (!acc.trim()) {
       /* 模型一直要工具、不肯直接答 —— 那就**不给工具**再问一次，逼它出正文。 */
-      msgs.push({ role: 'user', content: '（资料已经查到了，不要再调用任何工具，直接回答上面的问题。）' });
+      msgs.push({
+        role: 'user',
+        content: '（工具轮次用完了，不要再调用工具：直接根据**上面已经拿到的内容**回答。'
+          + '如果确实没读到需要的东西，就照实说"我没读到 X"，并说清还需要读哪个路径 —— 不要编。）',
+      });
       let err = '';
       try {
         const fin = await call(false);
