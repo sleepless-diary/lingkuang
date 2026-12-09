@@ -4934,8 +4934,10 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
       }
       if (r.think) think = r.think;
       if (!r.calls.length) { acc = r.text; break; }
-      /* 已经调了好几轮还在要工具 ⇒ 这一轮的文本先存着当底，下面是最后一轮 */
-      if (r.text.trim()) acc = stripToolNoise(r.text);
+      /* ⚠️ 轮次用完、但模型**还在要工具**时，它那一轮的文本不能当答案 ——
+         那多半是过程语（"我现在直接打开几条核心设定""让我先查一下"），
+         把它当答案的后果就是：用户看到 AI 说要干件事，然后对话就断了。
+         所以这里**故意不存文本**，留给下面「逼它回答」那条路。 */
       if (round === MAX_ROUND - 1) break;
 
       /* 要工具：报个状态，跑掉，把结果塞回对话 */
