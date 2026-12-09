@@ -1263,7 +1263,7 @@ function renderShell(): void {
       </div>
     </div>
     <div class="sheet" id="sheet">
-      <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dfav" aria-label="收藏">☆</button><button class="plain" id="dback">返回</button></div>
+      <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dfav" aria-label="收藏">☆</button><button class="plain" id="dsave" aria-label="导出这一条"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg></button><button class="plain" id="dback">返回</button></div>
       <div class="sheet__body"><div class="doc__meta" id="dm"></div><div class="doc" id="db"></div></div>
     </div>
     <div class="sheet" id="cfg"></div>`;
@@ -1282,6 +1282,7 @@ function renderShell(): void {
   });
   (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
   (document.getElementById('dfav') as HTMLElement).addEventListener('click', () => { toggleFav(curDoc as Entry | null); });
+  (document.getElementById('dsave') as HTMLElement).addEventListener('click', () => { exportDoc(curDoc as Entry | null); });
   (document.getElementById('gear') as HTMLElement).addEventListener('click', () => { openCfg(); });
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => { openChat(); });
   (document.getElementById('cx') as HTMLElement).addEventListener('click', () => { closeChat(); });
@@ -2062,6 +2063,55 @@ function fmtDate(ms?: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 自绘输入框（替掉 `window.prompt`）：胶囊输入 + 取消/确定，跟全局控件一个形状。
+ *  回车=确定，Esc/点空白=取消。 */
+function askText(title: string, value: string, onOk: (v: string) => void, placeholder = ''): void {
+  const el = document.createElement('div');
+  el.className = 'dlg';
+  el.innerHTML = `
+    <div class="dlg__box">
+      <h3 class="dlg__t">${escapeHtml(title)}</h3>
+      <input class="cfgin" id="dlgIn" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" autocapitalize="off" />
+      <div class="dlg__row">
+        <button class="plain" data-no>取消</button>
+        <button class="plain dlg__ok" data-yes>确定</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const inp = el.querySelector('#dlgIn') as HTMLInputElement;
+  const close = (): void => { el.classList.remove('is-on'); window.setTimeout(() => el.remove(), 160); };
+  const ok = (): void => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } close(); onOk(v); };
+  el.querySelector('[data-yes]')!.addEventListener('click', ok);
+  el.querySelector('[data-no]')!.addEventListener('click', close);
+  el.addEventListener('click', (ev) => { if (ev.target === el) close(); });
+  inp.addEventListener('keydown', (ev) => {
+    const k = (ev as KeyboardEvent).key;
+    if (k === 'Enter') { ev.preventDefault(); ok(); }
+    if (k === 'Escape') close();
+  });
+  requestAnimationFrame(() => { el.classList.add('is-on'); inp.focus(); inp.select(); });
+}
+
+/** 自绘确认框（替掉 `window.confirm`） */
+function askConfirm(text: string, onYes: () => void, yes = '确定'): void {
+  const el = document.createElement('div');
+  el.className = 'dlg';
+  el.innerHTML = `
+    <div class="dlg__box">
+      <p class="dlg__t">${escapeHtml(text)}</p>
+      <div class="dlg__row">
+        <button class="plain" data-no>再想想</button>
+        <button class="plain dlg__ok" data-yes>${escapeHtml(yes)}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const close = (): void => { el.classList.remove('is-on'); window.setTimeout(() => el.remove(), 160); };
+  el.querySelector('[data-yes]')!.addEventListener('click', () => { close(); onYes(); });
+  el.querySelector('[data-no]')!.addEventListener('click', close);
+  el.addEventListener('click', (ev) => { if (ev.target === el) close(); });
+  requestAnimationFrame(() => el.classList.add('is-on'));
 }
 
 function openPanel(title: string): HTMLElement {
@@ -3997,6 +4047,23 @@ function toggleFav(e: Entry | null): boolean {
   return i < 0;
 }
 
+/** 把当前这条导出成 .md（第三百三十五轮）：标题 + 一行元信息 + 正文，够拿去分享/贴别处 */
+function exportDoc(e: Entry | null): void {
+  if (!e) return;
+  const meta = [e.type, e.timeline, e.year !== undefined ? `${e.year} 年` : ''].filter(Boolean).join(' · ');
+  /* 电脑那边带下来的 text 前面有 #正文： 那行，导出时去掉 */
+  const body = normDoc(String(e.text || ''));
+  const md = [`# ${e.name}`, meta ? `\n> ${meta}` : '', body ? `\n${body}` : ''].filter(Boolean).join('\n') + '\n';
+  try {
+    const a = document.createElement('a');
+    a.download = `${safeFile(e.name)}.md`;
+    a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  } catch (err) { pushMsg('is-err', '导出失败：' + (err instanceof Error ? err.message : String(err))); }
+}
+
 /** 文档面板上那颗星跟着当前条目走 */
 function paintFav(): void {
   const b = document.getElementById('dfav');
@@ -4816,16 +4883,16 @@ function openSessMenu(anchor: HTMLElement, id: string, name: string, mine: boole
       closeSessMenu();
       const act = b.dataset.act;
       if (act === 'rename') {
-        const n = window.prompt('改个名字', name);
-        if (!n) return;
-        if (mine) {
-          msRename(id, n);
-          if (id === sessionId) { sessionName = n; paintSessionName(); }
-          renderSessDrawer();
-        } else {
-          void api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id, name: n } }) })
-            .then(() => renderSessDrawer());
-        }
+        askText('改个名字', name, (n) => {
+          if (mine) {
+            msRename(id, n);
+            if (id === sessionId) { sessionName = n; paintSessionName(); }
+            renderSessDrawer();
+          } else {
+            void api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: { kind: 'rename', id, name: n } }) })
+              .then(() => renderSessDrawer());
+          }
+        });
         return;
       }
       if (act === 'copy') {
@@ -4844,22 +4911,23 @@ function openSessMenu(anchor: HTMLElement, id: string, name: string, mine: boole
         return;
       }
       if (act === 'del') {
-        if (!window.confirm(`删掉「${name}」？这段对话就没了。`)) return;
-        msSaveList(msList().filter((x) => x.id !== id));
-        const all = msHist();
-        delete all[id];
-        try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满 */ }
-        if (id === sessionId) {
-          const rest = msList()[0];
-          if (rest) { sessionId = rest.id; sessionName = rest.name; }
-          else { const s = msNew('手机会话'); sessionId = s.id; sessionName = s.name; }
-          try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
-          paintSessionName();
-          /* ⚠️ 这里原来漏了重画 —— 删掉当前会话后 `#msgs` 还挂着刚删那段的内容，
-             看着就像「删了但记录还在」。删的是当前这段，界面必须跟着换。 */
-          renderMsgs();
-        }
-        renderSessDrawer();
+        askConfirm(`删掉「${name}」？这段对话就没了。`, () => {
+          msSaveList(msList().filter((x) => x.id !== id));
+          const all = msHist();
+          delete all[id];
+          try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满 */ }
+          if (id === sessionId) {
+            const rest = msList()[0];
+            if (rest) { sessionId = rest.id; sessionName = rest.name; }
+            else { const s2 = msNew('手机会话'); sessionId = s2.id; sessionName = s2.name; }
+            try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+            paintSessionName();
+            /* ⚠️ 这里原来漏了重画 —— 删掉当前会话后 `#msgs` 还挂着刚删那段的内容，
+               看着就像「删了但记录还在」。删的是当前这段，界面必须跟着换。 */
+            renderMsgs();
+          }
+          renderSessDrawer();
+        }, '删掉');
       }
     });
   });
@@ -4947,14 +5015,14 @@ function openSessDrawer(): void {
   const nd = document.getElementById('sdnew');
   if (nd) {
     nd.onclick = () => {
-      const name = window.prompt('新会话叫什么', '新会话');
-      if (!name) return;
-      const s = msNew(name);
-      sessionId = s.id;
-      sessionName = s.name;
-      try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
-      paintSessionName();
-      renderSessDrawer();
+      askText('新会话叫什么', '新会话', (name) => {
+        const s = msNew(name);
+        sessionId = s.id;
+        sessionName = s.name;
+        try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
+        paintSessionName();
+        renderSessDrawer();
+      });
     };
   }
   const cl = document.getElementById('sdclose');
