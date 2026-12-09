@@ -5258,6 +5258,7 @@ async function sayDirect(
   if (sum) sys += '\n\n【前面聊过的摘要（更早的原话已经压成这一段）】\n' + sum;
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
+  markStreaming(el);
   let think = '';
   let acc = '';
 
@@ -5364,7 +5365,6 @@ async function sayDirect(
     const thHtml = thinkHtml(think, !acc);
     el.innerHTML = thHtml + renderAi(acc || '…');
     bindAiLinks(el);
-    wrapTip(el);
     const box = document.getElementById('msgs');
     if (box) box.scrollTop = box.scrollHeight;
   };
@@ -5803,30 +5803,15 @@ function putFoot(box: HTMLElement, n: MsNode, t: MsTree): void {
   if (born === undefined || Date.now() - born < 1500) el.classList.add('is-enter');
 }
 
-/** 流式时给最后几个字套一层 `.lk-tip`：从下面轻轻弹上来 + 渐亮（第三百六十三轮）。
+/** 流式时的「底部渐亮」：给气泡打 `.is-streaming`，靠 CSS 的贴底渐变遮罩（见 mobile.html ⑨）。
  *
- *  为什么只处理尾部：正文是每次 16ms **整段重绘**的（`renderAi` 每次重新渲染 markdown），
- *  文字本身就是"换掉"的，所以逐字动画只能在尾部做；整段淡入会闪，也不像在写字。
- *  上一批的 `.lk-tip` 会先还原成纯文本再重包，所以文本不会丢。 */
-function wrapTip(el: HTMLElement): void {
-  for (const s of Array.from(el.querySelectorAll('.lk-tip'))) {
-    s.replaceWith(document.createTextNode(s.textContent || ''));
-  }
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let last: Text | null = null;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const txt = (n as Text).data;
-    if (txt && txt.trim()) last = n as Text;
-  }
-  if (!last) return;
-  const txt = last.data;
-  const cut = Math.min(4, txt.length);
-  const sp = document.createElement('span');
-  sp.className = 'lk-tip';
-  sp.textContent = txt.slice(txt.length - cut);
-  last.data = txt.slice(0, txt.length - cut);
-  last.parentNode?.insertBefore(sp, last.nextSibling);
+ *  为什么不用逐字动画：正文每 16ms **整段重绘**（`renderAi` 每次重新渲染 markdown），
+ *  刚包上的字符下一次重绘就没了 —— 第三百六十三轮那版 `.lk-tip` 就是这么白做的。
+ *  遮罩是跟着元素盒子走的：字往下长 ⇒ 最下面那两行一直暗 ⇒ 被顶上去就自然全亮，连续无跳变。 */
+function markStreaming(el: HTMLElement | null): void {
+  el?.classList.add('is-streaming');
 }
+
 
 
 /** 气泡下面那一行：翻页器（有兄弟才出现）+ 图标按钮。
@@ -5838,16 +5823,17 @@ function footHtml(n: MsNode, t: MsTree): string {
   if (sib.length >= 2) {
     const idx = sib.findIndex((x) => x.id === n.id) + 1;
     pager = '<span class="pager">'
-      + `<button class="pager__b" data-pager="-1" data-nid="${n.id}" aria-label="上一版">‹</button>`
+      + `<button class="pager__b" style="--i:0" data-pager="-1" data-nid="${n.id}" aria-label="上一版">‹</button>`
       + `<span class="pager__n">${idx}/${sib.length}</span>`
-      + `<button class="pager__b" data-pager="1" data-nid="${n.id}" aria-label="下一版">›</button>`
+      + `<button class="pager__b" style="--i:1" data-pager="1" data-nid="${n.id}" aria-label="下一版">›</button>`
       + '</span>';
   }
   const acts = n.role === 'assistant'
     ? [['copy', ICO_COPY, '复制'], ['regen', ICO_REGEN, '重新生成'], ['del', ICO_DEL, '删除']]
     : [['copy', ICO_COPY, '复制'], ['edit', ICO_EDIT, '修改'], ['del', ICO_DEL, '删除']];
-  const btns = acts.map(([a, ico, label]) =>
-    `<button class="mtool" data-act="${a}" data-nid="${n.id}" aria-label="${label}" title="${label}">${ico}</button>`).join('');
+  /* `--i` 是给图标错开落位用的（进场动画的 delay，见 mobile.html ⑩） */
+  const btns = acts.map(([a, ico, label], i) =>
+    `<button class="mtool" style="--i:${i + (pager ? 2 : 0)}" data-act="${a}" data-nid="${n.id}" aria-label="${label}" title="${label}">${ico}</button>`).join('');
   return `<div class="mfoot${n.role === 'user' ? ' mfoot--user' : ''}">${pager}${btns}</div>`;
 }
 
@@ -6147,7 +6133,7 @@ function flashMsgs(): void {
   box.classList.remove('is-swap');
   void box.offsetWidth;           /* 读一次布局，让动画能重新播 */
   box.classList.add('is-swap');
-  window.setTimeout(() => box.classList.remove('is-swap'), 400);
+  window.setTimeout(() => box.classList.remove('is-swap'), 520);
 }
 
 /** 重画消息列表。
