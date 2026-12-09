@@ -4154,6 +4154,53 @@ function handleBack(): boolean {
   return false;
 }
 
+/* ── 拖到列表边缘的回弹（第三百七十五轮）──
+   只接管"已经到顶/到底还继续拖"的那一段：**不 preventDefault、不拦滚动**，
+   只是把那个容器轻轻拉开一点（最多 26px），松手弹回。
+   覆盖聊天列表和设定库/文件列表（`.msgs` / `.list` / `.fill` / 面板正文）。 */
+const BOUNCE_MAX = 26;
+const BOUNCE_K = 0.36;
+let bounceEl: HTMLElement | null = null;
+let bounceFrom = 0;
+let bounceDir = 0;
+
+function settleBounce(): void {
+  const el = bounceEl;
+  bounceEl = null;
+  if (!el) return;
+  el.style.transition = 'transform 340ms cubic-bezier(.34, 1.56, .64, 1)';
+  el.style.transform = '';
+  window.setTimeout(() => { el.style.transition = ''; }, 380);
+}
+
+function initEdgeBounce(): void {
+  const SEL = '.msgs, .list, .fill, .sheet__body';
+  document.addEventListener('touchstart', (ev) => {
+    if (ev.touches.length !== 1) { settleBounce(); return; }
+    const t = ev.target as Element | null;
+    const el = t && t.closest ? t.closest<HTMLElement>(SEL) : null;
+    if (!el) return;
+    const atTop = el.scrollTop <= 0;
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    if (!atTop && !atBottom) return;
+    bounceEl = el;
+    bounceFrom = ev.touches[0].clientY;
+    bounceDir = atTop ? 1 : -1;      /* 顶部往下拖 = 1；底部往上拖 = -1 */
+    el.style.transition = 'none';
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (ev) => {
+    if (!bounceEl || ev.touches.length !== 1) return;
+    const out = (ev.touches[0].clientY - bounceFrom) * bounceDir;   /* 朝外的位移 */
+    if (out <= 0) { bounceEl.style.transform = ''; return; }
+    const over = Math.min(BOUNCE_MAX, out * BOUNCE_K);
+    bounceEl.style.transform = `translateY(${(over * bounceDir).toFixed(1)}px)`;
+  }, { passive: true });
+
+  document.addEventListener('touchend', settleBounce, { passive: true });
+  document.addEventListener('touchcancel', settleBounce, { passive: true });
+}
+
 async function initBackButton(): Promise<void> {
   try {
     const { Capacitor } = await import('@capacitor/core');
@@ -6587,6 +6634,7 @@ function onEvent(ev: string, data: string, ai: HTMLElement | null): void {
 
 /* 进来就拉一次；回到前台再拉一次，别让人看着旧数据改东西 */
 void initBackButton();
+initEdgeBounce();
 void (async () => {
   if (!token()) { renderLogin(); return; }
   try { await load(true); } catch (e) { renderLogin(); }

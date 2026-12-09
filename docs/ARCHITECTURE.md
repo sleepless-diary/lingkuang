@@ -5084,3 +5084,23 @@ npm run guard:msmotion    # 动效那套（量像素）
 
 实测（Playwright）：全新进入 ⇒「手机这份还没有数据」；点两次「电脑 → 手机（整份）」⇒ 有数据了；
 断网重开（`/api/**` 全 abort）⇒ 仍显示 `第一世界 1 条`，无报错。
+
+## 2026-12-09 · 列表到边缘的回弹（第三百七十五轮）
+
+用户：「聊天列表或者文件列表，拖到边缘时给一点反馈」。
+
+做法：`initEdgeBounce()` —— **一个 document 级委托**，覆盖 `.msgs`（聊天）、`.list` / `.fill`（设定库、文件列表）、
+`.sheet__body`（文档面板正文）。这些容器都是每次重画新建的，所以不逐个绑定。
+
+只接管"**已经到顶/到底还继续拖**"的那一段：
+
+- `touchstart` 时判断 `scrollTop` 是不是在边缘，记下方向和起点；
+- `touchmove` 时朝外的位移 `out = (y - 起点) * dir`，拉开 `min(26px, out * 0.36)`（带阻力）；
+- `touchend` 用 `transform 340ms cubic-bezier(.34,1.56,.64,1)` 弹回，然后清掉 inline transition。
+
+**不 `preventDefault`、不拦滚动** —— 原生滚动照常，只是整块被轻轻拉开，所以不会跟手势打架
+（动效规范里"手势层不加过渡"那条说的是别给滚动本身加过渡，这里动的是松手后的回位）。
+
+实测（合成 TouchEvent）：到顶往下拖 ⇒ `translateY(26px)`；到底往上拖 ⇒ `translateY(-26px)`；
+拖到中间（不在边缘）⇒ 不动；松手后 `transform` 清空 + 带上 340ms 弹性过渡。
+守卫加进 `tools/e2e/ms-motion.py` 第 ⑥ 步。版本 3.9.5。

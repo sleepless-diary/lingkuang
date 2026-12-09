@@ -128,6 +128,34 @@ def main():
           el.classList.remove('is-swap'); return d; }""")
         step("⑤b 切分支淡入 340ms", {"swap": swap}, lambda d: d["swap"] == "0.34s")
 
+        # ⑥ 拖到列表边缘回弹（第三百七十五轮）：到顶继续往下拖 ⇒ 容器被拉开；中间拖不动
+        page.evaluate("""() => { window.__lkMs.clear();
+          for (let i = 0; i < 8; i++) { window.__lkMs.push('user', '问题' + i); window.__lkMs.push('assistant', '回答' + i); }
+          window.__lkMs.paint(); document.getElementById('chat')?.classList.add('is-on'); }""")
+        page.wait_for_timeout(400)
+        bounce = page.evaluate("""() => {
+          const box = document.getElementById('msgs');
+          const mk = (type, y) => { const t = new Touch({ identifier: 1, target: box, clientX: 100, clientY: y });
+            return new TouchEvent(type, { bubbles: true, cancelable: true,
+              touches: type === 'touchend' ? [] : [t], changedTouches: [t] }); };
+          box.scrollTop = 0;
+          box.dispatchEvent(mk('touchstart', 300));
+          box.dispatchEvent(mk('touchmove', 400));
+          const top = box.style.transform;
+          box.dispatchEvent(mk('touchend', 400));
+          const back = box.style.transition;
+          box.scrollTop = Math.floor(box.scrollHeight / 2);
+          box.style.transform = '';
+          box.dispatchEvent(mk('touchstart', 300));
+          box.dispatchEvent(mk('touchmove', 400));
+          const mid = box.style.transform;
+          box.dispatchEvent(mk('touchend', 400));
+          box.scrollTop = 0; box.style.transform = '';
+          return { top, back, mid };
+        }""")
+        step("⑥ 到边缘再拖有回弹（中间不弹）", bounce,
+             lambda d: d["top"].startswith("translateY(2") and "340ms" in d["back"] and d["mid"] == "")
+
         out["errors"] = errs
         b.close()
 
