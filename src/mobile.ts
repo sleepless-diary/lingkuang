@@ -250,7 +250,10 @@ export interface SimpleRes {
   text: () => Promise<string>;
 }
 
-/** 打供应商用这个（浏览器 = fetch；原生壳 = CapacitorHttp，绕开 CORS） */
+/** 打供应商用这个（浏览器 = fetch；原生壳 = CapacitorHttp，绕开 CORS）
+ *  ⚠️ CapacitorHttp 在 Capacitor 6 里**默认关闭**（要 capacitor.config.json 里 `plugins.CapacitorHttp.enabled`）。
+ *  没开 / 调用失败 / 超过 45 秒 —— 一律退回普通 fetch，绝不能让一个请求吊在那儿不动
+ *  （第三百七十七轮：插件没开，第一句话发出去就"卡住"）。 */
 async function providerFetch(url: string, init: RequestInit = {}): Promise<SimpleRes> {
   const http = await getNativeHttp();
   if (!http) return fetch(url, init) as unknown as Promise<SimpleRes>;
@@ -260,13 +263,20 @@ async function providerFetch(url: string, init: RequestInit = {}): Promise<Simpl
     const ct = String(headers['content-type'] || '');
     data = ct.includes('json') ? (() => { try { return JSON.parse(init.body as string); } catch (e) { return init.body; } })() : init.body;
   }
-  const r = await http.request({ url, method: (init.method || 'GET').toUpperCase(), headers, data });
-  return {
-    ok: r.status >= 200 && r.status < 300,
-    status: r.status,
-    json: async () => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
-    text: async () => (typeof r.data === 'string' ? r.data : JSON.stringify(r.data)),
-  };
+  try {
+    const r = await Promise.race([
+      http.request({ url, method: (init.method || 'GET').toUpperCase(), headers, data }),
+      new Promise<never>((_, rej) => { window.setTimeout(() => rej(new Error('native-timeout')), 45000); }),
+    ]) as { status: number; data: unknown };
+    return {
+      ok: r.status >= 200 && r.status < 300,
+      status: r.status,
+      json: async () => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
+      text: async () => (typeof r.data === 'string' ? r.data : JSON.stringify(r.data)),
+    };
+  } catch (e) {
+    return fetch(url, init) as unknown as Promise<SimpleRes>;
+  }
 }
 
 /* ── AI 设置（第一百九十六轮）──

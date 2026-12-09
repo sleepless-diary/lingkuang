@@ -5124,3 +5124,20 @@ npm run guard:msmotion    # 动效那套（量像素）
 
 留一手：如果以后真要在手机上"边想边说"，得改成流式 —— 但那要先把 DSML 工具调用从正文里剥干净，
 不是这轮的事。版本 3.9.6。
+
+## 2026-12-09 · 修「发一句话就卡住」（第三百七十七轮）
+
+用户：「我就刚发第一句话，测试，然后就卡住了」。
+
+是上一轮（第三百七十一轮）埋的：我把直连供应商的请求改走 `CapacitorHttp`，
+但 **Capacitor 6 里它默认是关的**（要 `capacitor.config.json` 的 `plugins.CapacitorHttp.enabled: true`）。
+开关没开时那条调用既不返回也不抛错 ⇒ 界面一直停在「思考中…」。
+
+两处修：
+1. `capacitor.config.json` 加 `plugins.CapacitorHttp.enabled: true`（`cap sync` 会写进
+   `android/app/src/main/assets/capacitor.config.json`，构建日志里能核对）。
+2. `providerFetch` 加兜底：**调用失败 / 45 秒超时 → 退回普通 `fetch`**。
+   最坏情况变成"报个错"，不会再吊在那儿 —— 一个请求必须有尽头。
+
+教训：换传输层（fetch ↔ 原生）时，第一件事是给它**超时**和**退路**，
+否则配置错了就是"卡住"这种最难查的症状。
