@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('lingkuangAPI', {
   simRun: (job) => ipcRenderer.invoke('sim:run', job),
   remoteInfo: () => ipcRenderer.invoke('remote:info'),
   setRemoteTheme: (id) => ipcRenderer.send('remote:theme', id),
+  /* 手机对账快照（第三百六十八轮）：手机打开「对账」时推过来的那份 {at, rows, base} */
+  phoneRecon: () => ipcRenderer.invoke('phone-recon:get'),
   /* 「帮助」面板：打开使用手册 / 打开数据目录 / 版本信息 */
   openExternal: (url) => ipcRenderer.invoke('app:open-external', { url }),
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),

@@ -57,11 +57,11 @@ fs.writeFileSync(gradlePath, gradle);
 console.log(`版本 ${pkgVersion}（versionCode ${versionCode}）→ android/app/build.gradle`);
 
 /* ── release 签名：没有 keystore.properties 就直接说清楚怎么弄 ── */
-const ksProps = path.join(androidDir, 'keystore.properties');
+const ksProps = path.join(androidDir, 'app', 'keystore.properties');
 if (RELEASE && !fs.existsSync(ksProps)) {
-  console.error('\n没有 android/keystore.properties —— release 签名还没生成。');
+  console.error('\n没有 android/app/keystore.properties —— release 签名还没生成。');
   console.error('先跑一次：npm run apk:keystore');
-  console.error('（会在 .tools/keys/ 下生成密钥，并把口令写进 android/keystore.properties）');
+  console.error('（会在 .tools/keys/ 下生成密钥，并把口令写进 android/app/keystore.properties）');
   console.error('⚠️ 这个密钥文件要自己备份：丢了以后老用户装不上新版本。');
   process.exit(1);
 }

@@ -840,6 +840,54 @@ async function reconDiff(): Promise<{
   };
 }
 
+/** 把「手机这份改了哪些」推一份给电脑，好让电脑那边也能看对账（第三百六十八轮）。
+ *
+ *  只推**结论**，不推正文：手机自己已经算好「手机 vs 基线」的变更行，
+ *  再把基线导成一个紧凑表（key/名字/种类/正文指纹）—— 电脑拿自己那份跟基线一比，
+ *  「只有电脑变 / 两边都变」也能算出来，而不用把整份世界搬过去。
+ *  推失败（没连电脑 / 离线）就安静算了，这只是顺带。 */
+async function pushReconSnapshot(): Promise<void> {
+  const phone = loadOwnState();
+  if (!phone) return;
+  const base = loadBaseState();
+  const rows = base
+    ? diffPair(entryMapOf(base), entryMapOf(phone))
+      .concat(diffMarkers(base, phone), diffShapes(base, phone))
+    : [];
+  /* 指纹：正文归一后的 32 位哈希（不传正文，省流量也不用担心隐私） */
+  const fp = (t?: string): string => {
+    const s = normDoc(String(t || ''));
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return h.toString(36) + ':' + s.length;
+  };
+  const pack = (s: State | null): { k: string; n: string; kd: string; fp: string }[] => {
+    const out: { k: string; n: string; kd: string; fp: string }[] = [];
+    for (const w of s?.worlds || []) {
+      for (const e of w.entries || []) {
+        out.push({
+          k: entryKey(w.name, e.kind || 'entity', e.name),
+          n: e.name,
+          kd: e.kind || 'entity',
+          fp: fp(e.text),
+        });
+      }
+    }
+    return out;
+  };
+  try {
+    await api('/api/phone-state', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        at: Date.now(),
+        rows: rows.map((r) => ({ id: r.id, name: r.name, tag: r.tag, kind: r.kind || 'entry' })),
+        base: pack(base),
+      }),
+    });
+  } catch (e) { /* 没连电脑就下一次再说 */ }
+}
+
 async function renderRecon(): Promise<void> {
   const host = document.getElementById('recon');
   if (!host) return;
@@ -847,6 +895,8 @@ async function renderRecon(): Promise<void> {
     host.innerHTML = '<p class="cfghint" style="margin:0">手机现在看的还是电脑那份（手机还没有自己的改动），不用对账。</p>';
     return;
   }
+  /* 顺手给电脑推一份（电脑那边「手机对账」面板看的就是它） */
+  void pushReconSnapshot();
   const phone = loadOwnState();
   const base = loadBaseState();
   let desk: State | null = null;

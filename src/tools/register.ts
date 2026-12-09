@@ -5,6 +5,7 @@ import { isAgentPanelOpen, closeAgentPanel, openAgentPanel } from '../ui/agent';
 import { isMapStudioOpen, closeMapStudio, openMapStudio } from '../ui/map-studio';
 import { isHelpPanelOpen, closeHelpPanel, openHelpPanel } from '../ui/help-panel';
 import { isImportPanelOpen, closeImportPanel, openImportPanel } from '../ui/import-panel';
+import { isPhoneReconPanelOpen, closePhoneReconPanel, openPhoneReconPanel } from '../ui/phone-recon';
 
 /** Lucide 风格图标（内联 SVG，线性） */
 const IC = {
@@ -156,6 +157,19 @@ export function registerAllTools(): void {
     open(_host, store) {
       if (!store) return;
       return openAgentPanel(store);
+    },
+  });
+  /* 手机对账（`panel: true`，第三百六十八轮）：手机打开「对账」时会推一份快照过来，
+     这里把三类差异（只有手机变 / 只有电脑变 / 两边都变）在电脑上也列出来。
+     **只读** —— 推/拉/AI 挑仍然在手机上做，两套合并逻辑一定会漂。 */
+  registerTool({
+    id: 'phonerecon', name: '手机对账', icon: IC.archive, group: 'manage',
+    panel: true,
+    isOpen: () => isPhoneReconPanelOpen(),
+    close: () => closePhoneReconPanel(),
+    open(_host, store) {
+      if (!store) return;
+      return openPhoneReconPanel(store);
     },
   });
 }

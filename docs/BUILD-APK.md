@@ -70,5 +70,6 @@ npm run apk:release    # 之后每次打 release 包
 - **图标/启动图**：现在是 Capacitor 默认的蓝图标 —— 要换成灵框自己的（`android/app/src/main/res/mipmap-*`）。
 - **安卓返回键**：还没接管（设计要求见 `OFFLINE-2026-12-07.md` §四点五）。
 - **真机验证**：本机没有模拟器/真机，只验到「构建成功 + manifest 正确 + 页面已打进 assets」。
-- ~~**release 签名**~~：第三百六十七轮铺好了（`npm run apk:keystore` → `npm run apk:release`），密钥还没生成，等你点头。
+- **release 签名**：第三百六十七轮铺好、第三百六十八轮**已生成密钥**（`.tools/keys/lingkuang-release.jks` + `android/app/keystore.properties`）。`npm run apk:release` 出 `app-release.apk`（18.9 MB）。
+
 

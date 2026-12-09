@@ -19,7 +19,7 @@ const ROOT = path.resolve(__dirname, '..');
 const TOOLS = path.join(ROOT, '.tools');
 const KEY_DIR = path.join(TOOLS, 'keys');
 const KS = path.join(KEY_DIR, 'lingkuang-release.jks');
-const PROPS = path.join(ROOT, 'android', 'keystore.properties');
+const PROPS = path.join(ROOT, 'android', 'app', 'keystore.properties');
 
 function pickJdk() {
   const base = path.join(TOOLS, 'jdk');

@@ -40,5 +40,5 @@ android/app/src/main/assets/public/
 # python 缓存
 __pycache__/
 *.pyc
-android/keystore.properties
+android/app/keystore.properties
 

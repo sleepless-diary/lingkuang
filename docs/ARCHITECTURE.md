@@ -4912,3 +4912,37 @@ npm run guard:msmotion    # 动效那套（量像素）
   - `npm run apk:release` → `assembleRelease`，产物 `apk/release/app-release.apk`。
   - ⚠️ 密钥没生成（等用户点头）：生成前 `apk:release` 会直接报错并提示先跑 `apk:keystore`。
 - 实测 `npm run apk`（debug）通过：`19.8 MB, 3.9.0, debug 签名`，gradle 里版本号已同步成 30900 / 3.9.0。
+
+## 2026-12-09 · 桌面端对账面板（第三百六十八轮）
+
+手机能看三类差异，电脑看不到 —— 这一轮补上，数据靠**手机推快照**（用户选的方向 A）。
+
+### 数据怎么过去
+
+```
+手机打开「对账」（renderRecon）→ pushReconSnapshot()
+   POST /api/phone-state  { at, rows, base }
+     rows = 手机自己算好的「手机 vs 基线」变更行
+     base = 基线的紧凑表：key + 名字 + 种类 + **正文指纹**（32 位哈希，不传正文）
+电脑：remote-server.js 的 onPhoneState → main.js 写 userData/phone-state.json
+面板：IPC phone-recon:get 读回来，拿**自己现在的 store** 跟 base 比 ⇒ 「只有电脑变」
+      两边都出现在变更行里 ⇒ 「两边都变」
+```
+
+只推结论和指纹，不搬整份世界（省流量、也不把正文挪出手机）。
+**面板是只读的**：推 / 拉 / AI 挑仍然在手机上做 —— 两套合并逻辑一定会漂。
+
+### 代码
+
+- `src/mobile.ts`：`pushReconSnapshot()`（在 `renderRecon` 里 fire-and-forget，连不上就安静算了）。
+- `remote-server.js`：`/api/phone-state`（POST，4MB 上限）→ `onPhoneState(body)`。
+- `main.js`：`remotePhoneState()` 落盘 + `ipcMain.handle('phone-recon:get')`。
+- `preload.js`：`lingkuangAPI.phoneRecon()`。
+- `src/ui/phone-recon.ts`：悬浮面板（`panel: true` 工具，左栏「实验室 → 手机对账」）。
+  `deskRows()` 用与手机**同一条**归一规则（剥 `#正文：` 行、统一换行、去首尾空白）再比指纹。
+- `tools/e2e/phone-recon.cjs` + `tools/e2e/seed-phone-state.cjs`：隔离实例里点开面板，
+  断言「手机那两条要么在『只有手机变』、要么在『两边都变』」（`phone + both == 2`），不绑定用户数据量。
+
+实测（隔离 userData + 造一份快照）：面板打开、读到「快照 12-09 14:34」、
+`只有手机变了 1 条 · 只有电脑变了 224 条 · 两边都变了 1 条`（电脑那边 224 是因为基线只放了 1 条，
+所以 store 里其余条目都算"电脑新加"—— 面板算得对，是造的数据不真实）。
