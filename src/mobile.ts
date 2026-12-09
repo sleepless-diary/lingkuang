@@ -74,6 +74,9 @@ const THEME_MODE_KEY = 'lk-theme-mode';
 const THEME_CUSTOM_KEY = 'lk-theme-custom';
 /** 字号（第三百三十三轮）：整页按 zoom 缩放 —— 界面上全是 px，改 root font-size 不会生效。 */
 const FS_KEY = 'lk-fs';
+/** 搜索历史 / 收藏（第三百三十四轮） */
+const QHIST_KEY = 'lk-q-hist';
+const FAV_KEY = 'lk-fav';
 const FS_LEVELS: { id: string; label: string; zoom: number }[] = [
   { id: 's', label: '小一点', zoom: 0.92 },
   { id: 'm', label: '标准', zoom: 1 },
@@ -285,6 +288,12 @@ function openCfg(): void {
         <p class="cfghint" style="margin:0">发图片时用；「自动」是按模型名猜，猜错了就手动选。</p>
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
+      <div class="cfgrow">
+        <label class="cfglab">备份</label>
+        <button class="plain cfgmini" id="cfexport">导出手机这份（.json）</button>
+        <button class="plain cfgmini" id="cfimport">从文件恢复</button>
+        <p class="cfghint" id="cfbakmsg" style="margin:0">导出的是手机这一份（含条目 + 地图标记），换机/重装前存一份。</p>
+      </div>
       ${hasOwnState() ? `<div class="cfgrow">
         <label class="cfglab">手机上的数据</label>
         <p class="cfghint" style="margin:0">AI 在手机上改过东西，所以这份是手机自己的（不影响电脑那份）。</p>
@@ -506,6 +515,49 @@ function openCfg(): void {
       window.setTimeout(() => pk.classList.remove('is-on'), 700);
     };
   }
+  /* 导出 / 恢复（第三百三十四轮） */
+  const bakMsg = document.getElementById('cfbakmsg');
+  const say2 = (t: string): void => { if (bakMsg) bakMsg.textContent = t; };
+  document.getElementById('cfexport')?.addEventListener('click', () => {
+    const st = loadOwnState() || state;
+    if (!st) { say2('现在没有可导出的数据。'); return; }
+    try {
+      const payload = { app: 'lingkuang', v: 1, at: new Date().toISOString(), state: st };
+      const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
+      const a = document.createElement('a');
+      const d = new Date();
+      const pad = (n: number): string => String(n).padStart(2, '0');
+      a.download = `灵框-手机-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+      a.href = URL.createObjectURL(blob);
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      say2('已导出：' + a.download);
+    } catch (e) { say2('导出失败：' + (e instanceof Error ? e.message : String(e))); }
+  });
+  document.getElementById('cfimport')?.addEventListener('click', () => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json';
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', async () => {
+      const f = inp.files && inp.files[0];
+      inp.remove();
+      if (!f) return;
+      try {
+        const raw = JSON.parse(await f.text()) as { state?: State } & Partial<State>;
+        /* 兼容两种情况：我们导出的 `{app,v,at,state}`，或者别人直接给的 state */
+        const st = (raw && raw.state ? raw.state : raw) as State;
+        if (!st || !Array.isArray(st.worlds)) { say2('这个文件里没有世界观数据。'); return; }
+        await idb.put(OWN_KEY, st);
+        say2(`恢复好了：${st.worlds.length} 个世界、${st.worlds.reduce((n, w) => n + (w.entries || []).length, 0)} 条。`);
+        void load(true);
+      } catch (e) { say2('读不出来：' + (e instanceof Error ? e.message : String(e))); }
+    });
+    inp.click();
+  });
+
   void renderRecon();
 }
 
@@ -1179,6 +1231,7 @@ function renderShell(): void {
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v0a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
+    <div class="qhist" id="qhist"></div>
     <div id="view" class="view"></div>
     <nav class="tabs" id="tabs">
       <span class="tabs__ink" id="tabsInk" aria-hidden="true"></span>
@@ -1210,7 +1263,7 @@ function renderShell(): void {
       </div>
     </div>
     <div class="sheet" id="sheet">
-      <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dback">返回</button></div>
+      <div class="sheet__head"><h2 id="dt"></h2><button class="plain" id="dfav" aria-label="收藏">☆</button><button class="plain" id="dback">返回</button></div>
       <div class="sheet__body"><div class="doc__meta" id="dm"></div><div class="doc" id="db"></div></div>
     </div>
     <div class="sheet" id="cfg"></div>`;
@@ -1228,6 +1281,7 @@ function renderShell(): void {
     });
   });
   (document.getElementById('dback') as HTMLElement).addEventListener('click', () => { docUp(); });
+  (document.getElementById('dfav') as HTMLElement).addEventListener('click', () => { toggleFav(curDoc as Entry | null); });
   (document.getElementById('gear') as HTMLElement).addEventListener('click', () => { openCfg(); });
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => { openChat(); });
   (document.getElementById('cx') as HTMLElement).addEventListener('click', () => { closeChat(); });
@@ -1249,6 +1303,27 @@ function renderShell(): void {
   });
   /* 搜索框里的清空按钮（第三百零五轮）：有字才露出来 */
   const qIn = document.getElementById('q') as HTMLInputElement | null;
+  /* 搜索历史（第三百三十四轮）：停手 900ms 或回车才算"真搜了" */
+  let qTimer = 0;
+  const noteQuery = (): void => {
+    if (!qIn) return;
+    const v = qIn.value.trim();
+    if (v.length < 2) return;
+    pushQHist(v);
+    renderQHist();
+  };
+  if (qIn) {
+    qIn.addEventListener('input', () => {
+      window.clearTimeout(qTimer);
+      qTimer = window.setTimeout(noteQuery, 900);
+      renderQHist();
+    });
+    qIn.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') noteQuery();
+    });
+    qIn.addEventListener('focus', () => renderQHist(true));
+    qIn.addEventListener('blur', () => window.setTimeout(() => renderQHist(), 180));
+  }
   const qClr = document.getElementById('qclear') as HTMLElement | null;
   if (qIn && qClr) {
     qIn.addEventListener('input', syncSearchClear);
@@ -1902,13 +1977,70 @@ async function renderMap(box: HTMLElement): Promise<void> {
   wrap.addEventListener('pointercancel', up);
 }
 
+/** 搜索框下面的"最近搜过"：只有在输入框聚焦、且还没打字时才露出来 */
+function renderQHist(force = false): void {
+  const box = document.getElementById('qhist');
+  const q = document.getElementById('q') as HTMLInputElement | null;
+  if (!box || !q) return;
+  const list = qHist();
+  const focused = document.activeElement === q;
+  if (!list.length || (!force && !focused) || (q.value || '').trim()) {
+    box.classList.remove('is-on');
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = list.slice(0, 8).map((t) => `<button class="qchip" data-q="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('')
+    + '<button class="qchip qchip--clear" data-clear="1">清空</button>';
+  box.classList.add('is-on');
+  box.querySelectorAll<HTMLElement>('[data-q]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const v = b.dataset.q || '';
+      q.value = v;
+      q.dispatchEvent(new Event('input'));
+      renderQHist();
+    });
+  });
+  box.querySelector('[data-clear]')?.addEventListener('click', () => {
+    try { localStorage.removeItem(QHIST_KEY); } catch (e) { /* 算了 */ }
+    renderQHist();
+  });
+}
+
+/** 收藏面板：点一条就打开它（找不到就提示"这条没了"） */
+function openFavs(): void {
+  const list = favs();
+  /* ⚠️ openPanel() 返回的是 **body**（不是 panel） */
+  const body = openPanel('收藏');
+  if (!list.length) {
+    body.innerHTML = '<div class="empty">还没收藏过。打开一条，右上角点 ☆ 就能收。</div>';
+    return;
+  }
+  body.innerHTML = list.map((f, i) => `<div class="row favrow" data-i="${i}">`
+    + `<span class="row__name">${escapeHtml(f.name)}</span>`
+    + `<span class="row__meta">${f.path ? '条目' : '按名字'}</span></div>`).join('');
+  body.querySelectorAll<HTMLElement>('.favrow').forEach((row) => {
+    row.addEventListener('click', () => {
+      const f = list[Number(row.dataset.i)];
+      const hit = allEntries().find((e) => (f.path && e.path === f.path) || e.name === f.name);
+      if (!hit) { pushMsg('is-err', `「${f.name}」已经不在了`); return; }
+      const panel = row.closest('.panel') as HTMLElement | null;
+      if (panel) {
+        panel.classList.add('is-off');
+        window.setTimeout(() => panel.remove(), 160);
+      }
+      window.setTimeout(() => openDoc(hit), 200);
+    });
+  });
+}
+
 /* ── 实验室：灵感 / 结构体 / 回收站 / 备份（全是只读，除了灵感是本地抽卡）── */
 function renderLab(box: HTMLElement): void {
   box.innerHTML = `
     <div class="fill">
       <div class="labrow${staggerCls(0)}"${staggerVar(0)} data-lab="inspire"><b>灵感触发器</b><span>抽组合，看看能撞出什么</span></div>
       <div class="labrow${staggerCls(1)}"${staggerVar(1)} data-lab="cfg"><b>设置</b><span>风格 / AI / 连接 / 数据</span></div>
-      <div class="labrow${staggerCls(2)}"${staggerVar(2)} data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
+      <div class="labrow${staggerCls(2)}"${staggerVar(2)} data-lab="fav"><b>收藏</b><span>${favs().length ? favs().length + ' 条' : '还没收藏过'}</span></div>
+      <div class="labrow${staggerCls(3)}"${staggerVar(3)} data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
       <div class="labrow${staggerCls(3)}"${staggerVar(3)} data-lab="trash"><b>回收站</b><span>删掉的东西还在这儿（只读）</span></div>
       <div class="labrow${staggerCls(4)}"${staggerVar(4)} data-lab="backups"><b>备份</b><span>数据文件的快照（只读）</span></div>
     </div>`;
@@ -1916,6 +2048,7 @@ function renderLab(box: HTMLElement): void {
     row.addEventListener('click', () => {
       const which = row.dataset.lab;
       if (which === 'inspire') void openInspire();
+      if (which === 'fav') openFavs();
       if (which === 'cfg') { openCfg(); return; }
       else if (which === 'schema') void openSchema();
       else if (which === 'trash') void openList('回收站', '/api/trash', (it: any) => [it.name, fmtDate(it.at)]);
@@ -3823,6 +3956,56 @@ function summaryOf(e: Entry): string {
    所以这里**不做改动日志、不做撤回**：AI 一写就直接改 `state`，并把整份存到本机
    （`localStorage`），`load()` 以后优先用它 —— 这份就是手机自己的世界，不跟电脑自动对齐。
    想让手机重新跟电脑对齐：AI 设置里「丢掉手机这份」。 */
+/* ── 搜索历史 + 收藏（第三百三十四轮）──
+   搜索历史：最近 10 条，只在「真搜了」的时候记（停手 900ms 或按回车），不是每敲一个字都记。
+   收藏：存 `{ path, name }` —— 路径可能为空（老数据），那就按名字认。 */
+function qHist(): string[] {
+  try {
+    const a = JSON.parse(localStorage.getItem(QHIST_KEY) || '[]');
+    return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [];
+  } catch (e) { return []; }
+}
+
+function pushQHist(q: string): void {
+  const v = q.trim();
+  if (v.length < 2) return;
+  const list = qHist().filter((x) => x !== v);
+  list.unshift(v);
+  try { localStorage.setItem(QHIST_KEY, JSON.stringify(list.slice(0, 10))); } catch (e) { /* 无痕 */ }
+}
+
+function favs(): { path: string; name: string }[] {
+  try {
+    const a = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+    return Array.isArray(a) ? a.filter((x) => x && typeof x.name === 'string') : [];
+  } catch (e) { return []; }
+}
+
+function isFav(e: Entry | null): boolean {
+  if (!e) return false;
+  return favs().some((f) => (f.path && e.path && f.path === e.path) || f.name === e.name);
+}
+
+function toggleFav(e: Entry | null): boolean {
+  if (!e) return false;
+  const list = favs();
+  const i = list.findIndex((f) => (f.path && e.path && f.path === e.path) || f.name === e.name);
+  if (i >= 0) list.splice(i, 1);
+  else list.unshift({ path: String(e.path || ''), name: e.name });
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, 200))); } catch (err) { /* 无痕 */ }
+  paintFav();
+  return i < 0;
+}
+
+/** 文档面板上那颗星跟着当前条目走 */
+function paintFav(): void {
+  const b = document.getElementById('dfav');
+  if (!b) return;
+  const on = isFav(curDoc as Entry | null);
+  b.textContent = on ? '★' : '☆';
+  b.classList.toggle('is-on', on);
+}
+
 const OWN_KEY = 'lk-phone-own-v1';
 /* 对账基线：手机这份**第一次**跟电脑分家时那一刻的样子。
    有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */

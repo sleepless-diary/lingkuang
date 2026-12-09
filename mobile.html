@@ -500,7 +500,19 @@
         border-radius: 9px; background: var(--surface);
       }      /* 字号（第三百三十三轮）：整页缩放（界面全是 px，改 root font-size 没用）。
          用 zoom 而不是 transform: scale —— transform 不参与布局，会留白/错位。 */
-      #app { zoom: var(--ui-zoom, 1); }      /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
+      #app { zoom: var(--ui-zoom, 1); }      /* 搜索历史（第三百三十四轮）：聚焦且还没打字时，搜索框下面露一排 */
+      .qhist { display: none; }
+      .qhist.is-on {
+        display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 12px 8px;
+        border-bottom: 1px solid var(--border);
+      }
+      .qchip {
+        font: inherit; font-size: 12px; color: var(--fg); background: var(--surface);
+        border: 1px solid var(--border); border-radius: 999px; padding: 4px 11px;
+      }
+      .qchip--clear { color: var(--muted); }
+      #dfav.is-on { color: var(--accent); }
+      .favrow { cursor: pointer; }      /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
          AI 抽屉开着的时候它挂在抽屉里（输入框上方留一段空），否则飘在页面偏下的位置 ——
          不贴底、不占满宽，出现几秒自己淡出。 */
       .undo {
