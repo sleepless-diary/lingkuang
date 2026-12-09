@@ -27,17 +27,35 @@
    别从 PowerShell 传 `"platforms;android-34"`（会变成 "Package platforms not found"）。
 2. 这台环境的 shell 里带着 `ELECTRON_RUN_AS_NODE=1`，跟安卓无关，但跑 electron 测试时要删掉。
 
+
 ## 三、一次构建
 
 ```powershell
-npm run apk
+npm run apk            # debug 签名（自己装，默认）
+npm run apk:release    # release 签名（要发给别人才用）
 ```
 
 = `vite build` → `node tools/make-cap-web.cjs` → `cap sync android` → `node tools/build-apk.cjs`
-（最后这一步会写 `android/local.properties`、设好 `JAVA_HOME/ANDROID_HOME`、跑 `gradlew assembleDebug`）。
+（最后这一步会写 `android/local.properties`、**把 package.json 的版本号同步进 gradle**、
+设好 `JAVA_HOME/ANDROID_HOME`、跑 `gradlew`）。
 
-产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 19.5 MB，debug 签名）。
+- `versionName` 取 `package.json` 的 `version`；`versionCode = major*10000 + minor*100 + patch`
+  （3.9.0 → 30900，只增不减）。**桌面安装包和 APK 从此同一个号**，不用再手动改两处。
+- 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 19.5 MB）
+  或 `.../apk/release/app-release.apk`。
 
+### release 签名（第三百六十七轮铺好，密钥要你点头才生成）
+
+```powershell
+npm run apk:keystore   # 跑一次：生成 .tools/keys/lingkuang-release.jks + android/keystore.properties
+npm run apk:release    # 之后每次打 release 包
+```
+
+- 口令是随机 24 位，写在 `android/keystore.properties`（gitignored），**不在控制台打印**。
+- 别名固定 `lingkuang`，密钥有效期 10000 天。
+- ⚠️ **密钥 + properties 要自己备份**（`.tools/` 不进仓库，也不上云）。丢了以后：
+  老用户装不上新版本，只能卸载重装 —— 手机上的数据会一起没。
+- 没有 `keystore.properties` 时，`npm run apk` 照旧用 debug 签名；`npm run apk:release` 会直接报错并提示先跑 `apk:keystore`。
 ## 四、装到手机
 
 1. 把 APK 拷到手机（数据线 / `python -m http.server` / 网盘都行）；
@@ -52,4 +70,5 @@ npm run apk
 - **图标/启动图**：现在是 Capacitor 默认的蓝图标 —— 要换成灵框自己的（`android/app/src/main/res/mipmap-*`）。
 - **安卓返回键**：还没接管（设计要求见 `OFFLINE-2026-12-07.md` §四点五）。
 - **真机验证**：本机没有模拟器/真机，只验到「构建成功 + manifest 正确 + 页面已打进 assets」。
-- **release 签名**：现在是 debug 签名的 APK，自己装没问题；要发给别人得建 keystore（`npm run apk` 之外的事）。
+- ~~**release 签名**~~：第三百六十七轮铺好了（`npm run apk:keystore` → `npm run apk:release`），密钥还没生成，等你点头。
+

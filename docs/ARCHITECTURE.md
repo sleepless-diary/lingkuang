@@ -4899,3 +4899,16 @@ npm run guard:msmotion    # 动效那套（量像素）
 - `tools/e2e/run-py.cjs`：找一个**装了 playwright + Pillow + numpy 的 python** 再跑。
   按 `LINGKUANG_PYTHON` → `.tools/e2e-python.txt`（gitignored，每台机器自己填一行）→ `python` 的顺序试。
   （本机 PATH 里的 python 没装 playwright，所以需要这一步。）
+
+## 2026-12-09 · 版本号 3.9.0 + release 签名铺好（第三百六十七轮）
+
+- **版本号一处管**：`tools/build-apk.cjs` 每次构建前把 `package.json.version` 写进
+  `android/app/build.gradle`（`versionName "3.9.0"` / `versionCode = major*10000+minor*100+patch` = 30900）。
+  桌面安装包和 APK 从此同一个号，不用再手动改两处。`package.json` 已抬到 **3.9.0**。
+- **release 签名**：`android/app/build.gradle` 里读 `keystore.properties`（不进仓库），
+  有就用 release 签名，没有就退回 debug —— 不会因为缺文件把构建搞挂。
+  - `npm run apk:keystore` → `tools/apk-keystore.cjs`：用仓库自带 JDK 的 keytool 生成
+    `.tools/keys/lingkuang-release.jks`，随机 24 位口令写进 `android/keystore.properties`（不打印）。
+  - `npm run apk:release` → `assembleRelease`，产物 `apk/release/app-release.apk`。
+  - ⚠️ 密钥没生成（等用户点头）：生成前 `apk:release` 会直接报错并提示先跑 `apk:keystore`。
+- 实测 `npm run apk`（debug）通过：`19.8 MB, 3.9.0, debug 签名`，gradle 里版本号已同步成 30900 / 3.9.0。
