@@ -1852,7 +1852,7 @@ function renderShell(): void {
       <div class="atts" id="atts"></div>
       <div class="say">
         <button id="attach" class="say__att" aria-label="加文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
-        <input id="say" autocomplete="off" />
+        <textarea id="say" rows="1" autocomplete="off" spellcheck="false"></textarea>
         <button id="send" aria-label="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22 11 13 2 9 22 2Z"/></svg></button>
       </div>
       <div class="smask" id="smask"></div>
@@ -1902,9 +1902,17 @@ function renderShell(): void {
   document.getElementById('attach')?.addEventListener('click', () => pickAttachments());
   const send = () => { void say(); };
   (document.getElementById('send') as HTMLElement).addEventListener('click', send);
-  (document.getElementById('say') as HTMLInputElement).addEventListener('keydown', (e) => {
-    if ((e as KeyboardEvent).key === 'Enter') send();
-  });
+  /* 输入框是多行的（第三百八十一轮）：回车换行、发送走右边那颗键。
+     跟着内容长高，超过 132px 自己滚。 */
+  const sayEl = document.getElementById('say') as HTMLTextAreaElement | null;
+  const growSay = (): void => {
+    if (!sayEl) return;
+    sayEl.style.height = 'auto';
+    const full = sayEl.scrollHeight;
+    sayEl.style.height = Math.min(full, 132) + 'px';
+    sayEl.classList.toggle('is-multi', full > 46);
+  };
+  sayEl?.addEventListener('input', growSay);
   /* 搜索框里的清空按钮（第三百零五轮）：有字才露出来 */
   const qIn = document.getElementById('q') as HTMLInputElement | null;
   /* 搜索历史（第三百三十四轮）：停手 900ms 或回车才算"真搜了" */
@@ -4078,7 +4086,7 @@ function bindChatGrip(): void {
 function openChat(): void {
   document.getElementById('chat')?.classList.add('is-on');
   document.getElementById('cmask')?.classList.add('is-on');
-  (document.getElementById('say') as HTMLInputElement | null)?.focus();
+  (document.getElementById('say') as HTMLTextAreaElement | null)?.focus();
 }
 function closeChat(): void {
   closeSessDrawer();
@@ -5703,7 +5711,7 @@ async function retryLast(): Promise<void> {
 }
 
 async function say(): Promise<void> {
-  const input = document.getElementById('say') as HTMLInputElement | null;
+  const input = document.getElementById('say') as HTMLTextAreaElement | null;
   const btn = document.getElementById('send') as HTMLButtonElement | null;
   const raw = (input?.value || '').trim();
   if ((!raw && !atts.length) || busy) return;

@@ -5191,3 +5191,19 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 实测（Playwright，先把 `/chat/completions` 全部 abort，再放开）：
 失败 ⇒ `直连失败：Failed to fetch` + 按钮；点「重试」⇒ 出来「这次成功了」，消息历史里没有重复提问。
 版本 3.10.0。
+
+## 2026-12-09 · 输入框改成多行自增高（第三百八十一轮）
+
+用户：「打了很多字进入输入框后，输入框还是只有一行，不能长高成多行」。
+
+`<input id="say">` 换成 `<textarea rows="1">`：
+
+- `growSay()`（挂 `input` 事件）：`height = auto` → 读 `scrollHeight` → 封顶 **132px**，再高就内部滚动。
+- 一行时保持胶囊（`border-radius: 999px`）；超过一行加 `.is-multi` 换成 **16px 圆角矩形**
+  （高胶囊看着像药丸，多行字不好读）—— 形状切换走 `--t-state` 过渡，不是硬切。
+- `.say` 加 `align-items: flex-end`：长高之后发送键/附件键贴着底边。
+- **回车改成换行，发送走右边那颗箭头**（原来是回车发送；多行输入下回车发送会把换行吃掉）。
+- 发完自动清空并缩回一行。
+
+实测（Playwright）：1 行 44px 无 `is-multi`；塞 6 段长文本 → 132px + `is-multi` + 可滚；清空 → 回 44px。
+版本 3.10.1。

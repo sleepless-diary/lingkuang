@@ -391,14 +391,17 @@
       .msg.is-ai > :last-child { margin-bottom: 0; }
       .msg.is-note { align-self: flex-start; background: transparent; color: var(--muted); font-size: 12.5px; padding: 2px 4px; }
       .msg.is-err { align-self: flex-start; color: var(--danger); font-size: 13px; }
-      .say { display: flex; gap: 8px; padding: 10px 12px calc(10px + var(--safe-b)); border-top: 1px solid var(--border); }
-      /* 胶囊输入框 + 圆形图标发送键（第二百九十七轮） */
-      .say input {
+      .say { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px calc(10px + var(--safe-b)); border-top: 1px solid var(--border); }
+      /* 胶囊输入框 + 圆形图标发送键（第二百九十七轮）；第三百八十一轮改成多行自增高 */
+      .say textarea {
         flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 999px;
         background: var(--bg); color: var(--fg); padding: 11px 16px; font: inherit;
-        outline: none;
+        line-height: 1.45; outline: none; resize: none; overflow-y: auto; max-height: 132px;
+        transition: border-radius var(--t-state) ease-out, border-color var(--t-state) ease-out;
       }
-      .say input:focus { border-color: var(--accent); }
+      /* 长到一行装不下就把胶囊换成圆角矩形 —— 高胶囊看着像药丸，不好读 */
+      .say textarea.is-multi { border-radius: 16px; }
+      .say textarea:focus { border-color: var(--accent); }
       .say button {
         flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; border: none;
         display: flex; align-items: center; justify-content: center;
@@ -967,7 +970,7 @@
 
       /* 输入框聚焦：边框颜色 120ms 过渡（原来是一瞬间变绿）；默认那圈 outline 拿掉，
          否则暗底上会看到一圈白边（比 accent 边框还粗，像多了一层） */
-      .searchbox, .search input, .cfgin, .login input, .say input {
+      .searchbox, .search input, .cfgin, .login input, .say textarea {
         outline: none;
         transition: border-color var(--t-state) ease-out, background-color var(--t-state) ease-out;
       }
