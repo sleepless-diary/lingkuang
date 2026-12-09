@@ -1,0 +1,187 @@
+# -*- coding: utf-8 -*-
+"""会话树 v3 守卫（第三百六十轮）：显式 path
+
+验的是「不管怎么操作，消息都不该凭空消失或重复」：
+  ① 发四轮 → path = 4，没有翻页器
+  ② 重新生成最后一条 → 有 <1/2>，旧回答还在（切回去能看到）
+  ③ 深层分支：a1 后面接着聊过，重新生成 a1 再切回来 → 后面几条还在
+  ④ 删一轮 → path 截断到那一轮之前
+  ⑤ 压缩 → path 前 n 条没了，剩下的节点都还走得到
+  ⑥ 老数据（v2 数组）当空会话处理，不崩、不影响别的会话
+"""
+import json, os, sys
+from playwright.sync_api import sync_playwright
+
+URL = "http://127.0.0.1:8791/mobile.html"
+CHROME = r"C:\Users\cynyf\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe"
+
+STATE = {"ok": True, "generatedAt": 1, "worlds": [{"name": "第一世界", "entries": [], "maps": []}]}
+out = {"ok": True, "steps": [], "errors": []}
+
+
+def step(name, data, expect=None):
+    rec = {"step": name, "data": data}
+    if expect is not None:
+        ok = expect(data)
+        rec["pass"] = bool(ok)
+        if not ok:
+            out["ok"] = False
+    out["steps"].append(rec)
+
+
+def main():
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True, executable_path=CHROME)
+        ctx = b.new_context(**p.devices["iPhone 13"])
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: out["errors"].append("pageerror: " + str(e)))
+        page.on("console", lambda m: out["errors"].append("console." + m.type + ": " + m.text) if m.type == "error" else None)
+
+        page.route("**/api/**", lambda r: r.fulfill(
+            status=200, content_type="application/json", body=json.dumps(STATE, ensure_ascii=False)))
+
+        n = {"i": 0}
+        def on_chat(route, req):
+            n["i"] += 1
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(
+                {"choices": [{"message": {"content": "回答%d（%d 字）" % (n["i"], 20 + n["i"])}}]},
+                ensure_ascii=False))
+        page.route("**/chat/completions", on_chat)
+
+        ctx.add_init_script("""
+          try {
+            localStorage.setItem('lk-token', 'guard');
+            localStorage.setItem('lk-ai-cfg', JSON.stringify({
+              provider: 'custom', baseUrl: 'https://api.deepseek.com/v1',
+              apiKey: 'sk-guard', model: 'deepseek-chat' }));
+          } catch (e) {}
+        """)
+        page.goto(URL, wait_until="networkidle")
+        page.wait_for_function("() => !!window.__lkMs", timeout=20000)
+        page.wait_for_timeout(600)
+
+        page.evaluate("""() => {
+          window.__lkMs.clear();
+          const c = document.getElementById('chat');
+          if (c) c.classList.add('is-on');
+        }""")
+
+        def push(role, text):
+            page.evaluate("([r, t]) => window.__lkMs.push(r, t)", [role, text])
+
+        def snapshot():
+            return page.evaluate("""() => {
+              const t = window.__lkMs.tree();
+              return { n: t.path.length, path: t.path,
+                roles: t.path.map((id) => t.nodes[id].role),
+                texts: t.path.map((id) => t.nodes[id].content),
+                nodes: Object.keys(t.nodes).length,
+                pager: [...document.querySelectorAll('#msgs .pager .pager__n')].map((e) => e.textContent),
+                ai: [...document.querySelectorAll('#msgs .msg.is-ai')].map((e) => e.textContent.trim().slice(0, 12)) };
+            }""")
+
+        # ① 四轮 + 无翻页器
+        for r, t in [("user", "问一"), ("assistant", "答一"), ("user", "问二"), ("assistant", "答二")]:
+            push(r, t)
+        page.evaluate("() => window.__lkMs.paint()")
+        s = snapshot()
+        step("① 发四轮", {k: s[k] for k in ("n", "roles", "pager", "nodes")},
+             lambda d: d["n"] == 4 and d["roles"] == ["user", "assistant", "user", "assistant"]
+             and d["pager"] == [] and d["nodes"] == 4)
+
+        # ② 重新生成最后一条（走真的 UI 按钮 → doRegenerate → msHistPush）
+        page.evaluate("""() => {
+          const rows = [...document.querySelectorAll('#msgs .mfoot')];
+          rows[rows.length - 1].querySelector('[data-act="regen"]').click();
+        }""")
+        page.wait_for_function("() => document.querySelectorAll('#msgs .pager').length > 0", timeout=20000)
+        page.wait_for_timeout(400)
+        s = snapshot()
+        step("② 重新生成", {"n": s["n"], "pager": s["pager"], "ai": s["ai"], "nodes": s["nodes"]},
+             lambda d: d["n"] == 4 and d["pager"] == ["2/2"] and d["nodes"] == 5)
+
+        # ②b 切回第一版：旧回答要回来，问二/答二 不能丢
+        page.evaluate("""() => document.querySelector('#msgs .pager__b[data-pager="-1"]').click()""")
+        page.wait_for_timeout(500)
+        s = snapshot()
+        step("②b 切回上一版", {"n": s["n"], "pager": s["pager"], "ai": s["ai"]},
+             lambda d: d["n"] == 4 and d["pager"] == ["1/2"] and d["ai"] == ["答一", "答二"])
+
+        # ③ 深层分支：接着聊两轮，再重新生成**第一条**回答，然后切回去 —— 底下几条必须还在
+        push("user", "问三")
+        push("assistant", "答三")
+        page.evaluate("() => window.__lkMs.paint()")
+        page.evaluate("""() => {
+          const first = [...document.querySelectorAll('#msgs .mfoot')].find(
+            (f) => f.querySelector('[data-act="regen"]'));
+          first.querySelector('[data-act="regen"]').click();
+        }""")
+        page.wait_for_function("() => window.__lkMs.tree().path.length === 2", timeout=20000)
+        page.wait_for_timeout(500)
+        s = snapshot()
+        step("③ 重新生成第一条", {"n": s["n"], "pager": s["pager"], "texts": s["texts"]},
+             lambda d: d["n"] == 2 and d["pager"] == ["2/2"])
+
+        page.evaluate("""() => document.querySelector('#msgs .pager__b[data-pager="-1"]').click()""")
+        page.wait_for_timeout(600)
+        s = snapshot()
+        step("③b 切回原分支（底下消息还在）",
+             {"n": s["n"], "roles": s["roles"], "texts": s["texts"], "pager": s["pager"]},
+             lambda d: d["n"] == 6 and d["roles"] == ["user", "assistant", "user", "assistant", "user", "assistant"])
+
+        # ④ 删一轮：删掉「问三」这一轮 → path 回到 4，节点也变少
+        page.evaluate("""() => {
+          const t = window.__lkMs.tree();
+          const u3 = t.path[4];
+          window.__lkMs.del(u3, false);
+          window.__lkMs.paint();
+        }""")
+        page.wait_for_timeout(300)
+        s = snapshot()
+        step("④ 删一轮", {"n": s["n"], "nodes": s["nodes"], "texts": s["texts"]},
+             lambda d: d["n"] == 4 and d["texts"][-1].startswith("答二"))
+
+        # ⑤ 压缩：再推 8 条，砍掉前 6 条
+        for i in range(4):
+            push("user", "垫%d" % i)
+            push("assistant", "垫答%d" % i)
+        page.evaluate("() => window.__lkMs.dropHead(6)")
+        page.evaluate("() => window.__lkMs.paint()")
+        page.wait_for_timeout(300)
+        s = snapshot()
+        reach = page.evaluate("""() => {
+          const t = window.__lkMs.tree();
+          const seen = new Set(); const walk = (id) => { if (seen.has(id) || !t.nodes[id]) return;
+            seen.add(id); Object.values(t.nodes).forEach((n) => { if (n.parent === id) walk(n.id); }); };
+          t.path.forEach(walk);
+          return Object.keys(t.nodes).length - seen.size;
+        }""")
+        step("⑤ 压缩", {"n": s["n"], "nodes": s["nodes"], "unreachable": reach,
+                      "firstParent": page.evaluate("() => { const t = window.__lkMs.tree(); return t.nodes[t.path[0]].parent; }")},
+             lambda d: d["n"] == 6 and d["unreachable"] == 0 and d["firstParent"] is None)
+
+        # ⑥ 老数据不崩：塞一份 v2 数组和一份垃圾进别的会话，重开页面
+        page.evaluate("""() => {
+          const raw = JSON.parse(localStorage.getItem('lk-m-hist') || '{}');
+          const keep = Object.keys(raw)[0];
+          raw['m-legacy'] = [{ role: 'user', content: '老数据' }, { role: 'assistant', content: '老回答' }];
+          raw['m-junk'] = { v: 2, nodes: {}, rootId: null, leafId: null };
+          localStorage.setItem('lk-m-hist', JSON.stringify(raw));
+          localStorage.setItem('lk-session', keep);
+        }""")
+        page.reload(wait_until="networkidle")
+        page.wait_for_function("() => !!window.__lkMs", timeout=20000)
+        page.wait_for_timeout(700)
+        page.evaluate("() => window.__lkMs.paint()")
+        page.wait_for_timeout(300)
+        s = snapshot()
+        step("⑥ 老数据当空会话", {"n": s["n"], "rendered": page.evaluate("() => document.querySelectorAll('#msgs .msg').length")},
+             lambda d: d["n"] == 6 and d["rendered"] == 6)
+
+        b.close()
+
+
+if __name__ == "__main__":
+    main()
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    sys.exit(0 if out["ok"] else 1)

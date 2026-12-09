@@ -4716,3 +4716,58 @@ APK 已重打（19.9MB），因为 adb 的无线调试又断了，走微信发�
 `思考 · …（折叠）` + `答案正文。`，思考只出现一次；正常历史不受影响。无报错。
 
 > 用户 2026-12-09：以后不用 adb 了，手动安装更省事。APK 继续走微信链接。
+
+## 2026-12-09 · 会话树 v3：把「该显示什么」从推断改成显式 `path`（第三百六十轮）
+
+上一轮（`docs/HANDOFF-2026-12-09-b.md`）留下的问题：v2 只记 `leafId`，显示什么是靠
+**从叶子往上回溯 parent 链**推出来的。一分叉就推不出来，只好一层层补丁：`tail`、
+`deepestLeaf()`、`unlinkToolNodes()`、锚点还原 —— 每条都在补一个推不出来的场景。
+这一轮按交接文档 §四 把那层重写了。
+
+### 数据结构
+
+```ts
+interface MsNode { id; role; content; reasoning?; tools?; preferred?: string; parent: string | null; at: number }
+interface MsTree { v: 3; nodes: Record<string, MsNode>; path: string[] }   // ★ path 唯一真相
+```
+
+- `path` = **要显示的那条时间线**，正序。渲染 / 上下文 / 翻页器全走 `msPath(t)`，不再回溯。
+- `tail` 改名 `preferred`：从这一版往下走的**下一个孩子**。语义对了，而且它是**存下来的**。
+- 老数据不迁移：`v !== 3` 一律当空会话（用户 2026-12-09：「迁移完我也会把当前会话删掉」）。
+
+### 各操作（都只动 path）
+
+| 操作 | 实现 |
+| --- | --- |
+| 发消息 `msHistPush` | `parent = path[末]`，`path.push(新id)`，`msRemember(t)` |
+| 重新生成 `doRegenerate` | `path = path.slice(0, idx(旧回答))` → 再走正常一问一答；旧回答留成兄弟 |
+| 切分支 `msSwitchSibling` | `path.slice(0, idx)` + `preferredChain(目标)`，然后 `msRemember(t)` |
+| 删一轮 `msDeleteTurn` | `path.slice(0, idx(那一轮))`，`nodes` 里整棵子树删掉，顺手清悬空 `preferred` |
+| 压缩 `msDropPathHead` | `path.slice(n)` + `msPrune()`（剪掉从 path 走不到的节点，`path[0].parent = null`） |
+
+### ⚠️ 这一轮自己的坑：`preferred` 只写一次会丢分支
+
+一开始只在 push 时写 `父.preferred = 新节点`。实测（守卫第 ③b 步）发现：
+「重新生成答二 → 切回答二 → 接着问三」之后，`问二.preferred` 还是那个新回答，
+于是从别处切回来只走到新回答，**底下的问三/答三看着像丢了**。
+所以每次 path 变化都调 `msRemember(t)` 把整条时间线写进 `preferred`。
+
+### 顺手修的 bug
+
+`渲染会话抽屉里删会话` 原来是 `const all = msHist(); delete all[id]` 再整体写回 `lk-m-hist`。
+`msHist()` 返回的是**扁平数组**，写回等于把所有会话的树都冲掉 —— v2 时代靠自动迁移还能蒙混过去，
+v3 不兼容数组，那就变成「删一个会话 = 清空全部会话」。改成只删那一个 key。
+
+### 守卫
+
+这轮用 Playwright 在 app-dist 上跑真页面（`tools/e2e/ms-tree.py`，配 `tools/e2e/serve-app-dist.cjs`
+起本地静态站 8791 —— 不依赖桌面应用、不打真模型）。八步全过、无 console 报错：
+发四轮 → 重新生成（2/2，旧回答成兄弟）→ 切回（1/2）→ 深层重新生成 → 切回（6 条全回来）→
+删一轮（path 4，节点 8→6）→ 压缩（剪掉 6 条、无不可达节点、首节点无父）→ 老数据当空会话（不崩）。
+为了能测，加了 `window.__lkMs`（tree / push / switchTo / del / dropHead / paint / clear），
+和其它 `__lk*` 一样只给守卫用，不参与业务路径。
+
+### 删掉的东西
+
+`pathTo()`、`deepestLeaf()`、`unlinkToolNodes()`、`migrateFlat()`、`leafId`/`rootId` 字段、
+`renderMsgs` 里画 `role === 'tools'` 节点的兼容分支（v3 不会有这种节点）。

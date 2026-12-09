@@ -1062,6 +1062,29 @@ function msList(): MsSession[] {
 function msSaveList(list: MsSession[]): void {
   try { localStorage.setItem(MS_KEY, JSON.stringify(list)); } catch (e) { /* 无痕 */ }
 }
+/* ──────────────────────────────────────────────────────────────
+   消息树 v3（第三百六十轮）：**显式 path**
+
+   为什么是树（第三百四十七轮）：「重新生成」和「修改我的消息」本质是同一个
+   操作 —— 在某个父节点下再挂一个孩子，然后把指针挪过去。
+   扁平数组做不到，因为它没有「哪条接在哪条后面」的信息。
+
+   为什么要有 path（第三百六十轮）：v2 只记 `leafId`（停在哪个叶子），
+   「该显示什么」靠**从叶子往上回溯 parent 链**推断。一旦树有分叉就推不出来，
+   只好一层层补：`tail` / `deepestLeaf` / `unlinkToolNodes` / 锚点还原 ——
+   每一条都在补一个推不出来的场景（见 HANDOFF-2026-12-09-b.md §二）。
+
+   现在 `path` 是**唯一真相**，渲染直接遍历它，不再回溯：
+     · 发消息    → 新节点 parent = path 末，path.push
+     · 重新生成  → path 截到旧回答那一格之前，再 push 新回答（旧回答留在 nodes 里成兄弟）
+     · 切分支    → path 截到目标之前，接上目标 + 它记着的「首选孩子链」
+     · 删一轮    → path 截到那一轮之前（nodes 里整棵子树删掉）
+     · 压缩      → path = path.slice(n)，顺手剪掉已经走不到的祖先
+
+   老数据不迁移：v !== 3 一律当空会话（用户 2026-12-09：「迁移完我也会把
+   当前会话删掉，新开一个防止数据污染」）。
+   ────────────────────────────────────────────────────────────── */
+
 /** 一条消息节点（树的一格）。 */
 interface MsNode {
   id: string;
@@ -1070,104 +1093,48 @@ interface MsNode {
   reasoning?: string;
   /** 这一轮调了哪些工具（一行小字）。挂在回答节点上，不单独占一个节点。 */
   tools?: string;
-  /** 这一版作为分支起点时，上次停在哪个节点（切分支用，见 msSwitchSibling）。 */
-  tail?: string;
+  /** 从这一版往下走时，上次停在哪个孩子（切回来能看到它底下的消息）。
+   *  就是 v2 的 `tail`，只是名字对了 —— 它是**存下来的**，不是推断的。 */
+  preferred?: string;
   /** 上一条是谁。根消息是 null */
   parent: string | null;
   /** 按时间递增，用来给兄弟排序 */
   at: number;
 }
 
-/** 一个会话的历史：一棵树 + 当前停在哪个叶子。 */
+/** 一个会话的历史：一棵树 + 当前要显示的那条时间线。 */
 interface MsTree {
-  v: 2;
+  v: 3;
   nodes: Record<string, MsNode>;
-  rootId: string | null;
-  leafId: string | null;
+  /** ★ 唯一真相：要显示的节点 id，正序。渲染 / 上下文 / 翻页全走它。 */
+  path: string[];
 }
-
-/* ──────────────────────────────────────────────────────────────
-   为什么是树（第三百四十七轮）
-
-   「重新生成」和「修改我的消息」本质是**同一个操作**：在某个父节点下再挂一个
-   孩子，然后把当前指针挪过去。
-     · 重新生成  = 给 assistant 的父节点再加一个 assistant
-     · 修改消息  = 给 user 的父节点再加一个 user（然后重新生成回答）
-   扁平数组做不到，因为它没有「哪条接在哪条后面」的信息。
-   ────────────────────────────────────────────────────────────── */
 
 function newNodeId(): string {
   return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-const EMPTY_TREE = (): MsTree => ({ v: 2, nodes: {}, rootId: null, leafId: null });
+const EMPTY_TREE = (): MsTree => ({ v: 3, nodes: {}, path: [] });
 
-/** 老数据（扁平数组）串成一条单链。只在第一次读到时做一次。 */
-function migrateFlat(arr: { role: string; content: string; reasoning?: string }[]): MsTree {
-  const t = EMPTY_TREE();
-  let prev: string | null = null;
-  for (let i = 0; i < arr.length; i++) {
-    const m = arr[i];
-    const id = 'n' + i.toString(36) + Math.random().toString(36).slice(2, 5);
-    t.nodes[id] = {
-      id, role: String(m.role || 'user'), content: String(m.content || ''),
-      ...(m.reasoning ? { reasoning: String(m.reasoning) } : {}),
-      parent: prev, at: i,
-    };
-    if (!prev) t.rootId = id;
-    prev = id;
-  }
-  t.leafId = prev;
-  return t;
-}
-
-/** 读某个会话的树（自动迁移老数据；坏数据返回空树）。 */
+/** 读某个会话的树（v2 及更早的数据直接丢；坏数据返回空树）。 */
 function msTree(sid: string): MsTree {
   try {
-    const raw = JSON.parse(localStorage.getItem(MS_HIST) || '{}') as Record<string, unknown>;
+    const raw = JSON.parse(localStorage.getItem(MS_HIST) || '{}') as Record<string, MsTree | undefined>;
     const v = raw[sid];
-    if (!v) return EMPTY_TREE();
-    if (Array.isArray(v)) {
-      const t = migrateFlat(v as { role: string; content: string; reasoning?: string }[]);
-      raw[sid] = t;
-      try { localStorage.setItem(MS_HIST, JSON.stringify(raw)); } catch (e) { /* 满了 */ }
-      return t;
+    if (!v || v.v !== 3 || !v.nodes || typeof v.nodes !== 'object' || !Array.isArray(v.path)) {
+      return EMPTY_TREE();
     }
-    const t = v as MsTree;
-    if (!t.nodes || typeof t.nodes !== 'object') return EMPTY_TREE();
-    const cleaned = unlinkToolNodes(t);
-    if (cleaned) {
-      raw[sid] = t;
-      try { localStorage.setItem(MS_HIST, JSON.stringify(raw)); } catch (e) { /* 满了 */ }
-    }
-    return t;
+    /* 兜一下脏 path：指向已删节点的 id 剔掉（不做这只是防御，正常不会出现） */
+    const path = v.path.filter((id) => !!v.nodes[id]);
+    return path.length === v.path.length ? v : { ...v, path };
   } catch (e) {
     return EMPTY_TREE();
   }
 }
 
-/** 一次性清理：把 role='tools' 的独立节点摘掉 ——
- *  它的孩子直接挂到它父亲上，小字内容并进孩子的 `tools` 字段。
- *  返回是否改动过（改动过就让调用方存一次盘）。
- *
- *  为什么要清：第三百五十五轮之前，工具小字是独立节点，树是
- *  `提问 → 工具小字 → 回答`；于是「旧回答」的父是那条小字，跟「新回答」
- *  不是兄弟 ⇒ 重新生成后 pager 不出现。 */
-function unlinkToolNodes(t: MsTree): boolean {
-  const dead = Object.values(t.nodes).filter((n) => n.role === 'tools');
-  if (!dead.length) return false;
-  for (const d of dead) {
-    const text = String(d.content || '');
-    for (const child of Object.values(t.nodes)) {
-      if (child.parent !== d.id) continue;
-      child.parent = d.parent;
-      if (text) child.tools = text.slice(0, 200);
-    }
-    if (t.leafId === d.id) t.leafId = d.parent;
-    if (t.rootId === d.id) t.rootId = d.parent;
-    delete t.nodes[d.id];
-  }
-  return true;
+/** 当前要显示的那条时间线（正序节点）。**渲染和上下文都走它**，不再从叶子回溯。 */
+function msPath(t: MsTree): MsNode[] {
+  return t.path.map((id) => t.nodes[id]).filter((n): n is MsNode => !!n);
 }
 
 /** 写回某个会话的树。 */
@@ -1179,20 +1146,7 @@ function msTreeSave(sid: string, t: MsTree): void {
   } catch (e) { /* 失败不影响当前会话 */ }
 }
 
-/** 从某个节点往上回溯到根，得到一条路径（正序）。 */
-function pathTo(t: MsTree, id: string | null): MsNode[] {
-  const out: MsNode[] = [];
-  let cur = id;
-  const seen = new Set<string>();
-  while (cur && t.nodes[cur] && !seen.has(cur)) {
-    seen.add(cur);
-    out.push(t.nodes[cur]);
-    cur = t.nodes[cur].parent;
-  }
-  return out.reverse();
-}
-
-/** 同一个父节点下的所有孩子，按时间排序。 */
+/** 同一个父节点下的所有孩子，按时间排序（翻页器 / 切分支用）。 */
 function siblingsOf(t: MsTree, parent: string | null): MsNode[] {
   return Object.values(t.nodes).filter((n) => n.parent === parent).sort((a, b) => a.at - b.at);
 }
@@ -1204,7 +1158,7 @@ function msHist(): Record<string, { role: string; content: string; reasoning?: s
     const out: Record<string, { role: string; content: string; reasoning?: string }[]> = {};
     for (const sid of Object.keys(raw)) {
       const t = msTree(sid);
-      out[sid] = pathTo(t, t.leafId).map((n) => ({
+      out[sid] = msPath(t).map((n) => ({
         role: n.role, content: n.content,
         ...(n.reasoning ? { reasoning: n.reasoning } : {}),
         ...(n.tools ? { tools: n.tools } : {}),
@@ -1230,27 +1184,18 @@ function msHistPush(
     content: content.slice(0, 4000),
     ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}),
     ...(tools ? { tools: String(tools).slice(0, 200) } : {}),
-    parent: t.leafId,
+    parent: t.path.length ? t.path[t.path.length - 1] : null,
     at: Date.now(),
   };
-  /* 沿 parent 链把所有祖先的 tail 指到这个新节点 ——
-     于是「这条分支最深到哪」永远是最新的，切回来就知道该停哪儿。 */
-  let anc: string | null = node.parent;
-  const guard = new Set<string>();
-  while (anc && t.nodes[anc] && !guard.has(anc)) {
-    guard.add(anc);
-    t.nodes[anc].tail = node.id;
-    anc = t.nodes[anc].parent;
-  }
-
   t.nodes[node.id] = node;
-  if (!t.rootId) t.rootId = node.id;
-  t.leafId = node.id;
+  t.path.push(node.id);
+  /* 记下「我现在看到哪儿」：切走再回来，才知道该接着显示到哪儿 */
+  msRemember(t);
   msTreeSave(id, t);
 
   const list = msList();
   const hit = list.find((x) => x.id === id);
-  if (hit) { hit.count = pathTo(t, t.leafId).length; msSaveList(list); }
+  if (hit) { hit.count = t.path.length; msSaveList(list); }
 }
 
 /* ── 树形操作 ── */
@@ -1272,16 +1217,32 @@ function msSetNodeContent(
 }
 
 
-/** 切到同一父节点下的第 k 个兄弟（循环）。只停在它本身，不往下走。 */
-/** 从某节点往下走到最深的那个后代（同层多个孩子就取最晚的）。 */
-function deepestLeaf(t: MsTree, id: string): string {
-  let cur = id;
-  for (;;) {
-    const kids = siblingsOf(t, cur);
-    if (!kids.length) break;
-    cur = kids[kids.length - 1].id;
+/** 从 id 开始，沿 `preferred` 一路往下，得到「这条分支上次看到哪儿」。
+ *  切分支时用它接上后续消息 —— 记着的就接上，没记过的就停在目标本身。 */
+function preferredChain(t: MsTree, id: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let cur: string | null = id;
+  while (cur && t.nodes[cur] && !seen.has(cur)) {
+    seen.add(cur);
+    out.push(cur);
+    cur = t.nodes[cur].preferred ?? null;
   }
-  return cur;
+  return out;
+}
+
+/** 把「我现在看到的这条时间线」记进各节点的 `preferred`。
+ *
+ *  为什么必须记：`preferred` 单独一个字段记不住「我停在答二，然后接着问了问三」——
+ *  重新生成时会把 问二.preferred 改成新回答，之后切回答二再往下聊，
+ *  再从别处切回来就只走到那个新回答，底下的问三/答三看着像丢了。
+ *  每次 path 变了都写一遍，切回去才是**原样**恢复。 */
+function msRemember(t: MsTree): void {
+  for (let i = 0; i < t.path.length - 1; i++) {
+    const n = t.nodes[t.path[i]];
+    const nx = t.path[i + 1];
+    if (n && t.nodes[nx]) n.preferred = nx;
+  }
 }
 
 /** 切到同一父节点下的另一个兄弟。
@@ -1289,12 +1250,14 @@ function deepestLeaf(t: MsTree, id: string): string {
  *  「走到最深」和「只停在这条」各有毛病：
  *    · 走最深 ⇒ 如果这一版后面还有后续对话，翻页器会跑到中间，看着像"没了"
  *    · 只停这条 ⇒ 那一版下面后来发的消息被藏起来，看着像"丢了"
- *  所以两头都记：切走前把当前叶子记到**正在看的那一版**的 tail 上，
- *  切回来时优先用它自己的 tail，没记过才退回「走最深」。 */
+ *  现在两边都不靠推断：path 截到这一格之前，然后接上目标 + 它记着的
+ *  `preferred` 链。记过就接到底，没记过就停在它本身，两种都不会错。 */
 function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
   const t = msTree(sid);
   const n = t.nodes[nodeId];
   if (!n) return false;
+  const idx = t.path.indexOf(nodeId);
+  if (idx < 0) return false;
   const list = siblingsOf(t, n.parent);
   if (list.length < 2) return false;
   let i = list.findIndex((x) => x.id === nodeId);
@@ -1302,10 +1265,8 @@ function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
 
   i = (i + delta + list.length) % list.length;
   const target = list[i];
-  /* 目标那版记过 tail 就用它（前提是那个节点还在），否则走最深 */
-  const remembered = target.tail && t.nodes[target.tail] ? target.tail : null;
-  t.leafId = remembered || deepestLeaf(t, target.id);
-  if (!t.rootId) t.rootId = pathTo(t, t.leafId)[0]?.id ?? null;
+  t.path = t.path.slice(0, idx).concat(preferredChain(t, target.id));
+  msRemember(t);
   msTreeSave(sid, t);
   return true;
 }
@@ -1318,6 +1279,12 @@ function msDeleteTurn(sid: string, nodeId: string, whole: boolean): boolean {
   let top = n;
   if (whole && n.role === 'assistant' && n.parent && t.nodes[n.parent]) top = t.nodes[n.parent];
 
+  /* ① path 截到这一轮之前：这一轮和它后面的一起离开时间线 */
+  const idx = t.path.indexOf(top.id);
+  if (idx < 0) return false;
+  t.path = t.path.slice(0, idx);
+
+  /* ② nodes 里把这棵子树删掉（留着它们的父指着被删的节点，就是脏数据） */
   const kill = new Set<string>();
   const walk = (id: string): void => {
     if (kill.has(id)) return;
@@ -1325,38 +1292,42 @@ function msDeleteTurn(sid: string, nodeId: string, whole: boolean): boolean {
     for (const c of Object.values(t.nodes)) if (c.parent === id) walk(c.id);
   };
   walk(top.id);
-
-  const parentOfTop = top.parent;
   for (const id of kill) delete t.nodes[id];
+  /* ③ 谁还记着这个孩子，就忘了它 */
+  for (const m of Object.values(t.nodes)) if (m.preferred && kill.has(m.preferred)) delete m.preferred;
 
-  let leaf: string | null = parentOfTop;
-  while (leaf && !t.nodes[leaf]) leaf = null;   /* 父也没了就清空 */
-  if (leaf) {
-    let cur: string = leaf;
-    for (;;) {
-      const kids = siblingsOf(t, cur);
-      if (!kids.length) break;
-      cur = kids[kids.length - 1].id;
-    }
-    leaf = cur;
-  }
-  t.leafId = leaf;
-  t.rootId = leaf ? pathTo(t, leaf)[0].id : null;
   msTreeSave(sid, t);
 
   const list = msList();
   const hit = list.find((x) => x.id === sid);
-  if (hit) { hit.count = pathTo(t, t.leafId).length; msSaveList(list); }
+  if (hit) { hit.count = t.path.length; msSaveList(list); }
   return true;
 }
 
-/** 压缩用：丢掉当前路径最前面 n 条（顺带把树压成单链，分支不要了）。 */
+/** 剪掉从 path 走不到的节点（压缩后用：老的开头已经不在时间线上）。
+ *  剪完 `path[0]` 就是新的根 —— 于是「历史从头开始」这件事不用额外字段表示。 */
+function msPrune(t: MsTree): void {
+  const keep = new Set<string>();
+  const walk = (id: string): void => {
+    if (keep.has(id) || !t.nodes[id]) return;
+    keep.add(id);
+    for (const c of Object.values(t.nodes)) if (c.parent === id) walk(c.id);
+  };
+  for (const id of t.path) walk(id);
+  for (const id of Object.keys(t.nodes)) if (!keep.has(id)) delete t.nodes[id];
+  for (const m of Object.values(t.nodes)) {
+    if (m.preferred && !t.nodes[m.preferred]) delete m.preferred;
+  }
+  const first = t.path.length ? t.nodes[t.path[0]] : null;
+  if (first) first.parent = null;
+}
+
+/** 压缩用：丢掉当前路径最前面 n 条（树的分支照旧留着，不像以前那样压成单链）。 */
 function msDropPathHead(sid: string, n: number): void {
   const t = msTree(sid);
-  const path = pathTo(t, t.leafId).slice(Math.max(0, n));
-  msTreeSave(sid, migrateFlat(path.map((p) => ({
-    role: p.role, content: p.content, ...(p.reasoning ? { reasoning: p.reasoning } : {}),
-  }))));
+  t.path = t.path.slice(Math.max(0, n));
+  msPrune(t);
+  msTreeSave(sid, t);
 }
 
 function msSums(): Record<string, string> {
@@ -1470,6 +1441,33 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
   end: endTurn,
   run: (n, a) => runTool(n, a),
   undo: undoThisTurn,
+};
+
+/** 同上，给「会话树」的守卫用：不经过模型，直接推/切/删/压，看 path 对不对。
+ *  （`tools/e2e/ms-tree.py` 用它在真浏览器里跑一遍树的所有操作） */
+(window as unknown as {
+  __lkMs?: {
+    tree: () => { v: number; path: string[]; nodes: Record<string, MsNode> };
+    push: (role: 'user' | 'assistant', text: string) => void;
+    switchTo: (nid: string, delta: number) => boolean;
+    del: (nid: string, whole: boolean) => boolean;
+    dropHead: (n: number) => void;
+    paint: (keep?: boolean) => void;
+    clear: () => void;
+  };
+}).__lkMs = {
+  tree: () => {
+    const t = msTree(ensureMsSession());
+    return { v: t.v, path: t.path.slice(), nodes: t.nodes };
+  },
+  push: (role, text) => { msHistPush(ensureMsSession(), role, text); },
+  switchTo: (nid, delta) => msSwitchSibling(ensureMsSession(), nid, delta),
+  del: (nid, whole) => msDeleteTurn(ensureMsSession(), nid, whole),
+  dropHead: (n) => { msDropPathHead(ensureMsSession(), n); },
+  paint: (keep) => { renderMsgs(!!keep); },
+  clear: () => {
+    try { localStorage.removeItem(MS_HIST); } catch (e) { /* 算了 */ }
+  },
 };
 
 /* ── 未配对 ── */
@@ -5549,9 +5547,14 @@ function openSessMenu(anchor: HTMLElement, id: string, name: string, mine: boole
       if (act === 'del') {
         askConfirm(`删掉「${name}」？这段对话就没了。`, () => {
           msSaveList(msList().filter((x) => x.id !== id));
-          const all = msHist();
-          delete all[id];
-          try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满 */ }
+          /* ⚠️ 只删这一个 key。以前是 `const all = msHist(); delete all[id]` 再整体写回去 ——
+             msHist 返回的是**扁平数组**，写回 MS_HIST 等于把所有会话的树都冲掉
+             （v3 不再兼容数组，那样一删就把别的会话也删了）。 */
+          try {
+            const raw = JSON.parse(localStorage.getItem(MS_HIST) || '{}') as Record<string, unknown>;
+            delete raw[id];
+            localStorage.setItem(MS_HIST, JSON.stringify(raw));
+          } catch (e) { /* 满 */ }
           if (id === sessionId) {
             const rest = msList()[0];
             if (rest) { sessionId = rest.id; sessionName = rest.name; }
@@ -5833,15 +5836,14 @@ function openMsgMenu(nid: string, x: number, y: number): void {
   }, 0);
 }
 
-/** 重新生成某一条 AI 回答：在它的父节点下再挂一个空 assistant，然后重跑。 */
 /** 重新生成某一条 AI 回答。
  *
- *  做法：**把叶子退回到它的父节点（那条提问）**，然后走正常的一问一答。
- *  旧回答就成了同一父节点下的另一个孩子 ⇒ 自动变成 `<2/2>` 的第二版。
+ *  做法：**把 path 截到这条回答那一格之前**（它自己离开时间线），然后走正常的一问一答。
+ *  旧回答留在 `nodes` 里，成了同一父节点下的另一个孩子 ⇒ 自动变成 `<2/2>` 的第二版。
  *
- *  ⚠️ 不要"预建一个空 assistant 当叶子"：这一轮只要调了工具，
- *  `msHistPush('tools')` 就会把叶子再往前推，那个空节点掉出路径，
- *  最后的回答写进去也显示不出来（用户 2026-12-09 报的「旧消息还在」就是这个）。
+ *  ⚠️ 别"预建一个空 assistant 当叶子"：这一轮只要调了工具，push 出去的东西
+ *  就会把指针挪走，那个空节点掉出 path，最后的回答写进去也显示不出来
+ *  （用户 2026-12-09 报的「旧消息还在」就是这个）。
  */
 async function doRegenerate(nid: string): Promise<void> {
   if (busy) { toast('正在回答，等这轮说完'); return; }
@@ -5849,14 +5851,14 @@ async function doRegenerate(nid: string): Promise<void> {
   const n = t.nodes[nid];
   if (!n) return;
   if (n.role !== 'assistant') { toast('只有 AI 的回答能重新生成'); return; }
+  const idx = t.path.indexOf(nid);
+  if (idx < 0) { toast('这条已经不在当前时间线上了'); return; }
 
-  const parent = n.parent;
-  const ask = parent ? String(t.nodes[parent]?.content || '') : '';
+  const ask = n.parent ? String(t.nodes[n.parent]?.content || '') : '';
 
-  /* 叶子退回到提问那条：之后 push 出来的工具小字和新回答都挂在它下面 */
-  const t2 = msTree(sessionId);
-  t2.leafId = parent;
-  msTreeSave(sessionId, t2);
+  /* 旧回答让位：path 退到它自己那一格之前，新一轮的 push 就挂在同一个提问下 */
+  t.path = t.path.slice(0, idx);
+  msTreeSave(sessionId, t);
 
   renderMsgs();
   const ai = pushMsg('is-ai', '');
@@ -5990,17 +5992,9 @@ function renderMsgs(keepScroll = false): void {
   box.innerHTML = '';
 
   const t = msTree(sessionId);
-  /* 走当前路径（带 id），不是走扁平数组 —— 翻页器和长按菜单都需要 id */
-  for (const n of pathTo(t, t.leafId)) {
-    if (n.role === 'tools') {
-      /* 老数据里工具信息是独立节点，继续兼容着画 */
-      const note = document.createElement('div');
-      note.className = 'toolnote toolnote--plain';
-      note.textContent = n.content;
-      note.style.animation = 'none';
-      box.appendChild(note);
-      continue;
-    }
+  /* 走当前路径（带 id），不是走扁平数组 —— 翻页器和长按菜单都需要 id。
+     v3 里 path 就是唯一真相，不用再从叶子回溯。 */
+  for (const n of msPath(t)) {
     if (n.tools) {
       const note = document.createElement('div');
       note.className = 'toolnote toolnote--plain';
