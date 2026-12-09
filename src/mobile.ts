@@ -5335,6 +5335,9 @@ async function sayDirect(
     const accStore = stripReasoningFromContent(acc, think);
     if (writeTo) msSetNodeContent(sid, writeTo, accStore, think || undefined);
     else msHistPush(sid, 'assistant', accStore, think || undefined);
+    /* 重画一次：新气泡是 pushMsg 建的，没经过 renderMsgs，
+       所以底部那排图标（复制/重新生成/删除）不会自动挂上 —— 这里补。 */
+    renderMsgs();
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
