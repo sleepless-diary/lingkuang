@@ -949,8 +949,37 @@ async function pushReconSnapshot(): Promise<void> {
 async function renderRecon(): Promise<void> {
   const host = document.getElementById('recon');
   if (!host) return;
+  /* 手机这份还没有数据（刚装上 / 刚配对）：直接给"拉一份下来"这条路，别只说"不用对账" */
   if (!hasOwnState()) {
-    host.innerHTML = '<p class="cfghint" style="margin:0">手机现在看的还是电脑那份（手机还没有自己的改动），不用对账。</p>';
+    host.innerHTML = `<p class="cfghint" style="margin:0">手机这份还没有数据 —— 点下面把电脑那份拉下来。</p>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button class="plain cfgmini" id="reconDown">电脑 → 手机（整份）</button>
+      </div>
+      <p class="cfghint" id="reconMsg" style="margin:6px 0 0"></p>`;
+    const d0 = document.getElementById('reconDown') as HTMLButtonElement | null;
+    if (d0) {
+      let armed0 = false;
+      d0.onclick = async () => {
+        if (!armed0) { armed0 = true; d0.textContent = '再点一次：手机会变成电脑那份'; return; }
+        const say = document.getElementById('reconMsg');
+        try {
+          const res = await api('/api/state');
+          const d = (res.ok ? await res.json() : null) as State | null;
+          if (!d || !d.ok) { if (say) say.textContent = '连不上电脑'; armed0 = false; d0.textContent = '电脑 → 手机（整份）'; return; }
+          state = d;
+          setBaseState(d);
+          saveOwnState();
+          graphCache = null;
+          applyTheme(state.theme);
+          renderView();
+          void renderRecon();
+        } catch (e) {
+          if (say) say.textContent = '连不上电脑';
+          armed0 = false;
+          d0.textContent = '电脑 → 手机（整份）';
+        }
+      };
+    }
     return;
   }
   /* 顺手给电脑推一份（电脑那边「手机对账」面板看的就是它） */
@@ -1011,12 +1040,27 @@ async function renderRecon(): Promise<void> {
   const down = document.getElementById('reconDown') as HTMLButtonElement | null;
   if (down) {
     let armed = false;
-    down.onclick = () => {
+    const reset = (): void => { armed = false; down.textContent = '电脑 → 手机（整份）'; };
+    down.onclick = async () => {
       if (!armed) { armed = true; down.textContent = '再点一次：手机会变成电脑那份'; return; }
-      dropOwnState();
-      void load(true);
-      const pk = document.getElementById('cfg');
-      if (pk) window.setTimeout(() => pk.classList.remove('is-on'), 500);
+      const say = document.getElementById('reconMsg');
+      try {
+        const res = await api('/api/state');
+        const d = (res.ok ? await res.json() : null) as State | null;
+        if (!d || !d.ok) { if (say) say.textContent = '连不上电脑'; reset(); return; }
+        state = d;
+        /* 拉下来的这份就是基线（之后手机改了才算差异），并且**存成手机自己那份** —— 从此不依附电脑 */
+        setBaseState(d);
+        saveOwnState();
+        graphCache = null;
+        applyTheme(state.theme);
+        renderView();
+        const pk = document.getElementById('cfg');
+        if (pk) window.setTimeout(() => pk.classList.remove('is-on'), 300);
+      } catch (e) {
+        if (say) say.textContent = '连不上电脑';
+        reset();
+      }
     };
   }
 
@@ -1689,8 +1733,6 @@ let pickTimeline = '';
 /** 时间线页自己选的世界（第二百二十九轮）。空 = 全部世界合起来。
     它**独立于设定库的 folder** —— 在时间线页切世界不该把设定库的浏览位置也带跑。 */
 let tlWorld = '';
-/** 这一轮是不是没连上电脑（界面要提示「只在问答，没有数据」） */
-let disconnectNote = false;
 
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
 let sessionId = (() => { try { return localStorage.getItem('lk-session') || ''; } catch (e) { return ''; } })();
@@ -3352,9 +3394,7 @@ function listHtml(): string {
   if (!q && !codexWorld()) {
     const names = worldNames();
     if (!names.length) {
-      return disconnectNote
-        ? '<div class="empty">连不上电脑，读不到设定<br />—— AI 还能问答，只是不能浏览和改库。<br />要离线看库：登录页的「选择 vault 文件夹」。</div>'
-        : '<div class="empty">还没导入任何世界</div>';
+      return '<div class="empty">手机这份还没有数据<br />去「设置 → 对账」点「电脑 → 手机（整份）」拉一份，或者直接让 AI 建。</div>';
     }
     return names.map((n, i) => folderRow(n, n, `${countWorld(n)} 条`, '', i)).join('');
   }
@@ -4133,63 +4173,24 @@ async function load(force = false): Promise<void> {
 
   await hydrateVault();
 
-  /* 手机上有自己的一份（AI 在手机上写过东西）⇒ 就用它，不再去拉电脑的。
-     两边本来就是独立的世界，见 docs/OFFLINE-2026-12-07.md。 */
+  /* 手机这份**是它自己的**：只认 OWN_KEY。
+     电脑那份不自动跟 —— 要拿下来就手动点「对账 → 电脑 → 手机（整份）」。 */
   const own = loadOwnState();
   if (own) {
     state = own;
-    graphCache = null;
-    applyTheme(own.theme);
-    const first = !document.getElementById('view');
-    if (first) renderShell();
-    syncTabs();
-    renderView();
-    paintSessionName();
-    if (first) renderMsgs();
-    return;
-  }
-  /* 离线模式：直接用本地那份 md 现算，不发请求 */
-  if (wantLocal()) {
+  } else if (wantLocal()) {
+    /* 离线资料：直接用本地那份 md 现算，不发请求 */
     if (!localFiles) {
-      /* 上次导入过的离线资料：直接从本机读，不再弹"选文件夹" */
       const snap = loadVaultSnapshot();
       if (snap) localFiles = snap.files;
     }
     if (!localFiles) { renderLogin(); return; }
-    const local = parseVault(localFiles) as unknown as State;
-    state = local;
-    graphCache = null;
-    applyTheme(local.theme);
-    if (!document.getElementById('view')) renderShell();
-    syncTabs();          /* 世界下拉由 mountPicker 画（换过数据源要重挂） */
-    renderView();
-    paintSessionName();
-    return;
+    state = parseVault(localFiles) as unknown as State;
+  } else {
+    /* 还没从电脑拉过：就是一空世界的手机端，照样能进、能让 AI 建 */
+    state = { ok: true, generatedAt: Date.now(), worlds: [] } as State;
   }
 
-  try {
-    const res = await api('/api/state');
-    const data = (res.ok ? await res.json() : null) as State | null;
-    if (!data || !data.ok) {
-      /* 连不上 ≠ 没配对（第一百九十九轮）：电脑关了就只是没数据，
-         别把人赶回登录页 —— 给一份空 state 让界面开起来，AI 直连照样能用。
-         token 本身还留着，电脑一开刷新就恢复。
-         第三百七十二轮：**先用上次同步到的那份兜底**，空白页会让人以为"进不去"。 */
-      if (!token()) { renderLogin(); return; }
-      const last = loadLastState();
-      state = last || ({ ok: true, generatedAt: Date.now(), worlds: [] } as State);
-      disconnectNote = !last;
-    } else {
-      state = data;
-      disconnectNote = false;
-      setLastState(data);          /* 留一份给断网时用 */
-    }
-  } catch (e) {
-    if (!token()) { renderLogin(); return; }
-    const last = loadLastState();
-    state = last || ({ ok: true, generatedAt: Date.now(), worlds: [] } as State);
-    disconnectNote = !last;
-  }
   graphCache = null;
   applyTheme(state.theme);
   /* 只有**第一次**装外壳时才画对话。
@@ -4202,7 +4203,6 @@ async function load(force = false): Promise<void> {
   renderView();
   paintSessionName();
   if (firstPaint) renderMsgs();
-
 }
 
 /* ── 给 AI 发文件（第三百二十七轮）──
@@ -4728,14 +4728,12 @@ const OWN_KEY = 'lk-phone-own-v1';
 /* 对账基线：手机这份**第一次**跟电脑分家时那一刻的样子。
    有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */
 const BASE_KEY = 'lk-phone-base-v1';
-/* 上次从电脑同步到的那份：断网时兜底。和 OWN_KEY 不同 —— OWN 是"分家"后只认它，这个只是缓存。 */
-const LAST_KEY = 'lk-last-state-v1';
 
 /** 启动时把两份数据从 IndexedDB 灌进内存（顺便把旧的 localStorage 数据搬过来）。
  *  第三百二十九轮：以前整份 JSON 塞 localStorage（500KB、每次写都要 stringify 一遍），
  *  换成 IndexedDB 后**直接存对象**，写入量小、上限也大。 */
 async function hydratePhoneStore(): Promise<void> {
-  await idb.hydrate([OWN_KEY, BASE_KEY, LAST_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
+  await idb.hydrate([OWN_KEY, BASE_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
 }
 
 function validState(v: unknown): State | null {
@@ -4743,14 +4741,6 @@ function validState(v: unknown): State | null {
   return s && Array.isArray(s.worlds) ? s : null;
 }
 
-/** 上次从电脑同步到的那份（断网兜底用）。 */
-function loadLastState(): State | null {
-  return validState(idb.get<State>(LAST_KEY));
-}
-
-function setLastState(st: State): void {
-  void idb.put(LAST_KEY, st);
-}
 
 function loadBaseState(): State | null {
   return validState(idb.get<State>(BASE_KEY));
