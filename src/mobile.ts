@@ -1241,13 +1241,11 @@ function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
   let i = list.findIndex((x) => x.id === nodeId);
   if (i < 0) return false;
   i = (i + delta + list.length) % list.length;
-  let cur = list[i];
-  for (;;) {
-    const kids = siblingsOf(t, cur.id);
-    if (!kids.length) break;
-    cur = kids[kids.length - 1];
-  }
-  t.leafId = cur.id;
+  /* ⚠️ 只停在这一版本身，**不要**往下走到后代。
+     否则：那一版后面如果还挂着后续对话，走到最底之后最后一条是后续消息
+     （它没有兄弟）⇒ 翻页器消失，看起来就是「切回 1/2 之后 <1/2> 没了」。
+     它后面的对话属于另一条时间线，切过去就收起，切回来又出现（节点没删）。 */
+  t.leafId = list[i].id;
   if (!t.rootId) t.rootId = cur.id;
   msTreeSave(sid, t);
   return true;
