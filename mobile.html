@@ -530,6 +530,14 @@
       .dlg__t { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); line-height: 1.5; }
       .dlg__row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 2px; }
       .dlg__row button { font-size: 13px; padding: 7px 14px; }
+      /* 改消息用的多行框（第三百六十二轮）：装文字的是**容器** ⇒ 圆角矩形，不做胶囊 */
+      .dlg__box--wide { width: min(440px, 100%); }
+      .dlg__ta {
+        width: 100%; min-height: 130px; max-height: 46vh; resize: none; overflow: auto;
+        border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+        color: var(--fg); padding: 11px 13px; font: inherit; line-height: 1.6;
+      }
+      .dlg__ta:focus { outline: none; border-color: var(--accent); }
       .dlg .dlg__ok { background: var(--accent); color: var(--accent-on); border-color: var(--accent); }      /* 本轮改动的撤销条（第三百一十一轮）：底部浮窗，左边一句「改了 N 处」，右边一颗「撤销」。
          AI 抽屉开着的时候它挂在抽屉里（输入框上方留一段空），否则飘在页面偏下的位置 ——
          不贴底、不占满宽，出现几秒自己淡出。 */

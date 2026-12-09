@@ -2563,6 +2563,36 @@ function askText(title: string, value: string, onOk: (v: string) => void, placeh
   requestAnimationFrame(() => { el.classList.add('is-on'); inp.focus(); inp.select(); });
 }
 
+/** 自绘多行编辑框（第三百六十二轮）。
+ *  `askText` 是单行胶囊，改一条长消息会挤成一条线，所以这里用圆角矩形 textarea。 */
+function askLong(title: string, value: string, onOk: (v: string) => void): void {
+  const el = document.createElement('div');
+  el.className = 'dlg';
+  el.innerHTML = `
+    <div class="dlg__box dlg__box--wide">
+      <h3 class="dlg__t">${escapeHtml(title)}</h3>
+      <textarea class="dlg__ta" id="dlgTa" autocapitalize="off" spellcheck="false">${escapeHtml(value)}</textarea>
+      <div class="dlg__row">
+        <button class="plain" data-no>取消</button>
+        <button class="plain dlg__ok" data-yes>保存</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const ta = el.querySelector('#dlgTa') as HTMLTextAreaElement;
+  const close = (): void => { el.classList.remove('is-on'); window.setTimeout(() => el.remove(), 160); };
+  const ok = (): void => { const v = ta.value.trim(); if (!v) { ta.focus(); return; } close(); onOk(v); };
+  el.querySelector('[data-yes]')!.addEventListener('click', ok);
+  el.querySelector('[data-no]')!.addEventListener('click', close);
+  el.addEventListener('click', (ev) => { if (ev.target === el) close(); });
+  /* 回车换行、Esc 取消（回车当确定会毁掉多行消息） */
+  ta.addEventListener('keydown', (ev) => { if ((ev as KeyboardEvent).key === 'Escape') close(); });
+  requestAnimationFrame(() => {
+    el.classList.add('is-on');
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  });
+}
+
 /** 自绘确认框（替掉 `window.confirm`） */
 function askConfirm(text: string, onYes: () => void, yes = '确定'): void {
   const el = document.createElement('div');
@@ -5749,9 +5779,10 @@ function bindAiLinks(root: HTMLElement): void {
 const ICO_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.2A2.2 2.2 0 0 0 4 5.2v6.3A2.5 2.5 0 0 0 6.5 14"/></svg>';
 const ICO_REGEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4.5V10h-5.5"/></svg>';
 const ICO_DEL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h16"/><path d="M9.5 6.5V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5 7.4 19a1.6 1.6 0 0 0 1.6 1.5h6a1.6 1.6 0 0 0 1.6-1.5l.9-12.5"/><path d="M10.5 10.5v6M13.5 10.5v6"/></svg>';
+const ICO_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4.1L19.4 8.7a2.1 2.1 0 0 0 0-3l-1.1-1.1a2.1 2.1 0 0 0-3 0L4 15.9V20z"/><path d="M13.8 6.6l3.6 3.6"/></svg>';
 
 /** 气泡下面那一行：翻页器（有兄弟才出现）+ 图标按钮。
- *  AI 消息给三个（复制 / 重新生成 / 删除）；用户消息只给「复制」「删除」。 */
+ *  AI 消息给三个（复制 / 重新生成 / 删除）；用户消息给三个（复制 / **修改** / 删除）。 */
 function footHtml(n: MsNode, t: MsTree): string {
   if (n.role !== 'assistant' && n.role !== 'user') return '';
   const sib = siblingsOf(t, n.parent);
@@ -5766,7 +5797,7 @@ function footHtml(n: MsNode, t: MsTree): string {
   }
   const acts = n.role === 'assistant'
     ? [['copy', ICO_COPY, '复制'], ['regen', ICO_REGEN, '重新生成'], ['del', ICO_DEL, '删除']]
-    : [['copy', ICO_COPY, '复制'], ['del', ICO_DEL, '删除']];
+    : [['copy', ICO_COPY, '复制'], ['edit', ICO_EDIT, '修改'], ['del', ICO_DEL, '删除']];
   const btns = acts.map(([a, ico, label]) =>
     `<button class="mtool" data-act="${a}" data-nid="${n.id}" aria-label="${label}" title="${label}">${ico}</button>`).join('');
   return `<div class="mfoot${n.role === 'user' ? ' mfoot--user' : ''}">${pager}${btns}</div>`;
@@ -5821,7 +5852,7 @@ function openMsgMenu(nid: string, x: number, y: number): void {
   el.innerHTML = [
     '<button data-act="copy">复制</button>',
     '<button data-act="select">选择文本</button>',
-    !isUser ? '<button data-act="regen">重新生成</button>' : '',
+    isUser ? '<button data-act="edit">修改</button>' : '<button data-act="regen">重新生成</button>',
     '<button data-act="del" class="is-danger">删除</button>',
   ].filter(Boolean).join('');
   document.body.appendChild(el);
@@ -5855,6 +5886,7 @@ function openMsgMenu(nid: string, x: number, y: number): void {
         toast('已选中，可直接复制');
         return;
       }
+      if (act === 'edit') { void doEditUser(nid); return; }
       if (act === 'regen') { void doRegenerate(nid); return; }
       if (act === 'del') {
         askConfirm('删掉这一轮？这条和它后面的都会没。', () => {
@@ -5910,6 +5942,54 @@ async function doRegenerate(nid: string): Promise<void> {
     busy = false;
     renderMsgs();
   }
+}
+
+/** 改自己发过的一条消息（第三百六十二轮）—— 分叉的另一半。
+ *
+ *  跟「重新生成」是同一件事的两个方向：**在同一个父节点下再挂一个 user**，
+ *  旧的退成兄弟（`<m/n>` 切回来还在）。v3 的 path 让这件事很轻：
+ *  截到那条之前 → push 新提问 → 正常一问一答。
+ *
+ *  ⚠️ 改完必须重答：下面挂着的那些回答是对**旧问题**说的，留着就是错的。
+ *  （这也是它比「重新生成」更该自动跑一轮的原因。）
+ */
+async function doEditUser(nid: string): Promise<void> {
+  if (busy) { toast('正在回答，等这轮说完'); return; }
+  const t = msTree(sessionId);
+  const n = t.nodes[nid];
+  if (!n) return;
+  if (n.role !== 'user') { toast('只有自己发的消息能改'); return; }
+  const idx = t.path.indexOf(nid);
+  if (idx < 0) { toast('这条已经不在当前时间线上了'); return; }
+
+  askLong('改这条消息', n.content, (text) => {
+    const raw = text.trim();
+    if (!raw || raw === n.content) return;
+    void (async () => {
+      if (busy) { toast('正在回答，等这轮说完'); return; }
+      const t2 = msTree(sessionId);
+      /* 弹框期间时间线可能被翻页改了：位置不对就当没点 */
+      if (t2.path.indexOf(nid) !== idx) { toast('这条时间线刚变过，再点一次'); return; }
+      t2.path = t2.path.slice(0, idx);
+      msTreeSave(sessionId, t2);
+
+      msHistPush(sessionId, 'user', raw);
+      renderMsgs();
+      const ai = pushMsg('is-ai', '');
+      const btn = document.getElementById('send') as HTMLButtonElement | null;
+      busy = true;
+      if (btn) btn.disabled = true;
+      try {
+        beginTurn();
+        try { await sayDirect(raw, '', ai); } finally { endTurn(); }
+      } finally {
+        busy = false;
+        if (btn) btn.disabled = false;
+        renderMsgs();
+        try { void compactSession(ensureMsSession()); } catch (e) { /* 算了 */ }
+      }
+    })();
+  });
 }
 
 /** 给 `#msgs` 挂长按 + 翻页点击（只挂一次）。 */
@@ -5984,7 +6064,7 @@ function bindMsgGestures(box: HTMLElement): void {
       return;
     }
 
-    /* ③ 底部图标：复制 / 重新生成 / 删除 */
+    /* ③ 底部图标：复制 / 修改（用户消息）/ 重新生成（AI）/ 删除 */
     const tb = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
     if (!tb) return;
     ev.stopPropagation();
@@ -5996,6 +6076,7 @@ function bindMsgGestures(box: HTMLElement): void {
       void navigator.clipboard?.writeText(n.content).then(() => toast('已复制')).catch(() => toast('复制失败'));
       return;
     }
+    if (act === 'edit') { void doEditUser(nid); return; }
     if (act === 'regen') { void doRegenerate(nid); return; }
     if (act === 'del') {
       askConfirm('删掉这一轮？这条和它后面的都会没。', () => {

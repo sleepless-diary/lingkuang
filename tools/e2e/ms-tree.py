@@ -206,6 +206,43 @@ def main():
                                               "ai": s["ai"]},
              lambda d: d["n"] == 4 and d["pager"] == ["2/2"] and d["nodes"] == 5 and len(d["ai"]) == 2)
 
+        # ⑧ 改一条自己发过的消息（分叉的另一半）：改完自动重答，旧提问退成兄弟
+        page.evaluate("() => window.__lkMs.clear()")
+        ui_send("第一问", 2)
+        ui_send("第二问", 4)
+        opened = page.evaluate("""() => {
+          const t = window.__lkMs.tree();
+          const want = t.path.find((id) => t.nodes[id].role === 'user' && t.nodes[id].content === '第二问');
+          const f = [...document.querySelectorAll('#msgs .mfoot')].find(
+            (x) => x.querySelector('[data-act="edit"]') && x.querySelector('[data-act="edit"]').dataset.nid === want);
+          if (!f) return false;
+          f.querySelector('[data-act="edit"]').click();
+          return true;
+        }""")
+        page.wait_for_selector('.dlg.is-on #dlgTa', timeout=8000)
+        prefilled = page.evaluate("() => document.getElementById('dlgTa').value")
+        page.fill('#dlgTa', '第二问改')
+        page.click('.dlg.is-on [data-yes]')
+        page.wait_for_function(
+            "() => { const t = window.__lkMs.tree();"
+            " return t.path.length === 4 && t.nodes[t.path[2]] && t.nodes[t.path[2]].content === '第二问改'; }",
+            timeout=30000)
+        page.wait_for_timeout(500)
+        s = snapshot()
+        step("⑧ 改一条消息（旧提问退成兄弟）",
+             {"opened": opened, "prefilled": prefilled, "n": s["n"], "texts": s["texts"],
+              "pager": s["pager"], "nodes": s["nodes"]},
+             lambda d: d["opened"] and d["prefilled"] == "第二问" and d["n"] == 4
+             and d["texts"][2] == "第二问改" and d["pager"] == ["2/2"] and d["nodes"] == 6)
+
+        # ⑧b 切回改之前那一版：老提问 + 老回答整段回来
+        page.evaluate("""() => document.querySelector('#msgs .pager__b[data-pager="-1"]').click()""")
+        page.wait_for_timeout(700)
+        s = snapshot()
+        step("⑧b 切回旧版提问", {"n": s["n"], "roles": s["roles"], "texts": s["texts"]},
+             lambda d: d["n"] == 4 and d["roles"] == ["user", "assistant", "user", "assistant"]
+             and d["texts"][2] == "第二问")
+
         b.close()
 
 
