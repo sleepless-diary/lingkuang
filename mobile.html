@@ -1019,13 +1019,32 @@
         .mapload__ring { animation-duration: 2.4s; }
       }
 
-      /* ── 翻页器 / 小提示（第三百四十七轮；长按菜单第三百六十九轮删掉）──
+      /* ── 消息长按菜单 / 翻页器 / 小提示（第三百四十七轮；第三百七十轮定稿）──
 
-         原来自绘了一套长按菜单，但安卓 / 浏览器会先弹**它自己**的菜单，抢不过；
-         为了给它让路还把选字整个关了 —— 结果是「想选个字得先点我们的菜单」。
-         现在反过来：**长按就是系统选字**（可以选、可以复制），
-         复制 / 修改 / 重新生成 / 删除 全在那排底部图标里。 */
-      #msgs .msg { -webkit-user-select: text; user-select: text; }
+         为什么留着自绘菜单（用户 2026-12-09 拍板）：**以后要打包成 app**，
+         app 里没有"浏览器原生长按菜单"可让 —— 自绘才是那个手感（DeepSeek 移动端那套）。
+         所以选字要收起来，由菜单里的「选择文本」临时放开。 */
+      #msgs .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      #msgs .msg.is-selecting { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+      .mmenu {
+        position: fixed; z-index: 90; min-width: 136px;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, .5); overflow: hidden;
+        transform-origin: top center;
+        /* 进场复用浮层那条（⑥ lk-pop-in），**不带 both** —— 带了最终帧被钉死，退场过渡就失效 */
+        animation: lk-pop-in var(--t-out) var(--ease-in);
+        transition: opacity var(--t-out) var(--ease-out), transform var(--t-out) var(--ease-out);
+      }
+      .mmenu.is-off { opacity: 0; transform: translateY(-4px) scale(.97); }
+      .mmenu button {
+        display: block; width: 100%; text-align: left; border: none; background: transparent;
+        color: var(--fg); font: inherit; font-size: 14px; padding: 11px 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .mmenu button:last-child { border-bottom: none; }
+      .mmenu button:active { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+      .mmenu button.is-danger { color: var(--danger); }
 
       /* <m/n> 翻页器：气泡下面一行小字 */
       .pager {

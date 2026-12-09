@@ -355,6 +355,43 @@ def main():
               "moved": round(after_flip["top"] - flipped, 1), "atBottom": after_flip["atBottom"]},
              lambda d: abs(d["moved"]) <= 80 and not d["atBottom"])
 
+        # ⑫ 长按弹自绘菜单（第三百七十轮：打包成 app 后没有原生菜单可让，自绘才是正解）
+        # ⚠️ 前面几步可能把 AI 抽屉关了 —— 抽屉关着时气泡在屏幕外（x 会跑到 600+），
+        #    鼠标点过去落在别处，长按自然没反应。先确保抽屉开着。
+        page.evaluate("""() => {
+          window.__lkMs.clear();
+          document.getElementById('chat')?.classList.add('is-on');
+          document.getElementById('msgs').scrollTop = 0;
+        }""")
+        for r, t in [("user", "长按我"), ("assistant", "好的，长按能弹菜单")]:
+            page.evaluate("([r, t]) => window.__lkMs.push(r, t)", [r, t])
+        page.evaluate("() => window.__lkMs.paint()")
+        page.wait_for_timeout(300)
+        # ⚠️ 先滚到顶再长按：前面几步把列表滚到过下面，第一条可能在视口外
+        page.evaluate("(box) => { document.getElementById('msgs').scrollTop = 0; }", None)
+        page.wait_for_timeout(150)
+        rect = page.evaluate("""() => { const m = document.querySelector('#msgs .msg[data-nid]');
+          const r = m.getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height, vh: window.innerHeight }; }""")
+        page.mouse.move(rect["x"] + min(30, rect["w"] / 2), rect["y"] + min(14, rect["h"] / 2))
+        page.mouse.down()
+        page.wait_for_timeout(700)          # 长按阈值 480ms
+        page.mouse.up()
+        page.wait_for_timeout(250)
+        menu = page.evaluate("""() => { const m = document.querySelector('.mmenu');
+          return m ? { items: [...m.querySelectorAll('button')].map((b) => b.textContent.trim()),
+                       visible: getComputedStyle(m).opacity !== '0' } : null; }""")
+        step("⑫ 长按弹出自己画的菜单", {"rect": rect, "menu": menu},
+             lambda d: d["menu"] is not None and d["menu"]["visible"] and "复制" in d["menu"]["items"]
+             and "选择文本" in d["menu"]["items"] and len(d["menu"]["items"]) >= 3)
+
+        # ⑫b 点「复制」：菜单自己收掉（不能一直挂在屏幕上）
+        page.evaluate("""() => { const b = document.querySelector('.mmenu [data-act="copy"]'); if (b) b.click(); }""")
+        page.wait_for_timeout(500)
+        step("⑫b 点完菜单自己收",
+             {"left": page.evaluate("() => document.querySelectorAll('.mmenu').length")},
+             lambda d: d["left"] == 0)
+
         b.close()
 
 
