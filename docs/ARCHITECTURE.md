@@ -5216,3 +5216,13 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 补上：发完同时 `style.height = ''` + 移除 `.is-multi`，高度和圆角一起还原。
 实测：输入 4 段长文本（132px / `is-multi`）→ 点发送 → 46px、无 `is-multi`、`value` 空。
 版本 3.10.2。
+
+## 2026-12-09 · 新建会话后清空气泡区（第三百八十三轮）
+
+用户：「新建会话之后，原来的会话内容还是显示在屏幕上」。
+
+`#sdnew` 的回调里换了 `sessionId`、改了标题、重画了抽屉，**唯独没重画气泡区** ——
+而"点一行切会话"那条路一直有 `renderMsgs()`（`bindSessRows`）。新建这条漏了。
+
+补 `renderMsgs()`。实测：旧会话 2 条消息 → 建「新会话A」→ 气泡区 0 条、标题跟着变。
+版本 3.10.3。

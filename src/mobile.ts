@@ -5976,6 +5976,8 @@ function openSessDrawer(): void {
         sessionName = s.name;
         try { localStorage.setItem('lk-session', sessionId); } catch (e) { /* 无痕 */ }
         paintSessionName();
+        /* 换了会话就得重画气泡区 —— 不然新建之后屏幕上还是上一段对话（第三百八十三轮） */
+        renderMsgs();
         renderSessDrawer();
       });
     };
