@@ -3952,6 +3952,8 @@ const AI_TOOLS = [
         type: 'object',
         properties: {
           path: { type: 'string', description: '形如「第一世界/_设定/地理/气候区/07-xxx.md」' },
+          offset: { type: 'number', description: '从第几个字开始（默认 0）。返回里说「还有 N 字没读」时用它接着读。' },
+          limit: { type: 'number', description: '这次读多少字（默认 12000，最大 20000）。' },
         },
         required: ['path'],
       },
@@ -4474,7 +4476,19 @@ function runTool(name: string, args: Record<string, unknown>): string {
       }
       return `没找到「${p}」。先用 search 或 children 找准确路径。`;
     }
-    return `【${hit.name}】\n\n${String(hit.text || '（空）').slice(0, 6000)}`;
+    /* ⚠️ 别静默截断 —— 原来硬切 6000 字，长文档（如 待办设定.md 8379 字）
+       后半段 AI 根本没看到，却以为自己读完了。用户 2026-12-09 就是靠
+       「读到一句没写完就断了」发现这个的。
+       现在：给 offset/limit 分页，并在截断时**明说**还剩多少。 */
+    const full = String(hit.text || '（空）');
+    const off = Math.max(0, Number(args.offset) || 0);
+    const lim = Math.min(20000, Math.max(500, Number(args.limit) || 12000));
+    const part = full.slice(off, off + lim);
+    const more = off + part.length < full.length
+      ? `\n\n（还有 ${full.length - off - part.length} 字没读：再调 read，offset=${off + part.length}）`
+      : '';
+    const where = off > 0 ? `（从第 ${off} 字开始，共 ${full.length} 字）\n\n` : '';
+    return `【${hit.name}】\n\n${where}${part}${more}`;
   }
   if (name === 'search') {
     const q = String(args.q || '').trim();
