@@ -845,19 +845,29 @@
       }
       .srow { position: relative; }
 
-      /* 思考内容：折成一行，点开看全文 */
+      /* 思考折叠条（第三百五十二轮：换成自绘折叠，能做高度过渡）
+         details 元素不能对 height 做过渡，所以改用 button + div。 */
       .think { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
-      .think summary {
-        cursor: pointer; list-style: none; opacity: .8;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      .think__sum {
+        display: flex; align-items: center; gap: 5px; width: 100%;
+        border: none; background: transparent; color: var(--muted);
+        font: inherit; font-size: 12.5px; padding: 2px 0; text-align: left;
       }
-      .think summary::-webkit-details-marker { display: none; }
-      .think summary::before { content: '◌ '; opacity: .6; }
+      .think__caret {
+        flex: 0 0 auto; font-size: 10px; opacity: .7;
+        transition: transform .22s cubic-bezier(.22, 1.18, .36, 1);
+      }
+      .think.is-open .think__caret { transform: rotate(90deg); }
+      .think__txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .think__body {
+        max-height: 0; opacity: 0; overflow: hidden;
+        transition: max-height .28s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease;
+      }
+      .think.is-open .think__body { max-height: 280px; opacity: 1; overflow-y: auto; }
+      .think__inner {
         margin-top: 6px; padding: 8px 10px; border-radius: 9px;
         background: color-mix(in srgb, var(--muted) 10%, transparent);
-        white-space: pre-wrap; line-height: 1.6; max-height: 260px; overflow-y: auto;
-        font-size: 12px;
+        white-space: pre-wrap; line-height: 1.6; font-size: 12px;
       }
 
       /* 调用工具时的状态文字 */

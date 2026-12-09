@@ -5001,6 +5001,29 @@ function parseDsml(text: string): { name: string; args: Record<string, unknown> 
   return out;
 }
 
+/** 当前哪些思考条是展开的（key = 思考内容前 40 字）。
+ *  流式时 paintText 每帧都重建 innerHTML，不记住状态的话一展开就被关回去。 */
+const openThinks = new Set<string>();
+
+function thinkKey(r: string): string {
+  return String(r || '').trim().slice(0, 40);
+}
+
+/** 思考折叠条（自绘，能动画）。`live` = 正在流式输出，标题显示"思考中"。 */
+function thinkHtml(r: string, live = false): string {
+  if (!r.trim()) return '';
+  const key = thinkKey(r);
+  const open = openThinks.has(key);
+  const head = r.split('\n').find((x) => x.trim()) || '…';
+  return `<div class="think${open ? ' is-open' : ''}" data-think="${escapeHtml(key)}">`
+    + `<button class="think__sum" data-think-toggle="${escapeHtml(key)}">`
+    + `<span class="think__caret">▸</span>`
+    + `<span class="think__txt">${live ? '思考中' : '思考'} · ${escapeHtml(head).slice(0, 40)}</span>`
+    + `</button>`
+    + `<div class="think__body"><div class="think__inner">${escapeHtml(r)}</div></div>`
+    + `</div>`;
+}
+
 /** 把思考内容从正文里剥掉。
  *
  *  为什么要单独写一个：模型有时把 reasoning 也塞进 content（或者我们某次兜底
@@ -5204,11 +5227,8 @@ async function sayDirect(
   const paintText = (): void => {
     if (!el) return;
     el.classList.add('doc');
-    const thinkHtml = think
-      ? `<details class="think"><summary>思考 · ${escapeHtml(think.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
-        + `<div class="think__body">${escapeHtml(think)}</div></details>`
-      : '';
-    el.innerHTML = thinkHtml + renderAi(acc || '…');
+    const thHtml = thinkHtml(think, !acc);
+    el.innerHTML = thHtml + renderAi(acc || '…');
     bindAiLinks(el);
     const box = document.getElementById('msgs');
     if (box) box.scrollTop = box.scrollHeight;
@@ -5750,6 +5770,15 @@ function openMsgMenu(nid: string, x: number, y: number): void {
 }
 
 /** 重新生成某一条 AI 回答：在它的父节点下再挂一个空 assistant，然后重跑。 */
+/** 重新生成某一条 AI 回答。
+ *
+ *  做法：**把叶子退回到它的父节点（那条提问）**，然后走正常的一问一答。
+ *  旧回答就成了同一父节点下的另一个孩子 ⇒ 自动变成 `<2/2>` 的第二版。
+ *
+ *  ⚠️ 不要"预建一个空 assistant 当叶子"：这一轮只要调了工具，
+ *  `msHistPush('tools')` 就会把叶子再往前推，那个空节点掉出路径，
+ *  最后的回答写进去也显示不出来（用户 2026-12-09 报的「旧消息还在」就是这个）。
+ */
 async function doRegenerate(nid: string): Promise<void> {
   if (busy) { toast('正在回答，等这轮说完'); return; }
   const t = msTree(sessionId);
@@ -5760,16 +5789,16 @@ async function doRegenerate(nid: string): Promise<void> {
   const parent = n.parent;
   const ask = parent ? String(t.nodes[parent]?.content || '') : '';
 
-  const newId = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  t.nodes[newId] = { id: newId, role: 'assistant', content: '', parent, at: Date.now() };
-  t.leafId = newId;
-  msTreeSave(sessionId, t);
+  /* 叶子退回到提问那条：之后 push 出来的工具小字和新回答都挂在它下面 */
+  const t2 = msTree(sessionId);
+  t2.leafId = parent;
+  msTreeSave(sessionId, t2);
 
   renderMsgs();
   const ai = pushMsg('is-ai', '');
   busy = true;
   try {
-    await sayDirect(ask, '', ai, [], newId);
+    await sayDirect(ask, '', ai);
   } finally {
     busy = false;
     renderMsgs();
@@ -5836,7 +5865,19 @@ function bindMsgGestures(box: HTMLElement): void {
       if (nid && delta && msSwitchSibling(sessionId, nid, delta)) renderMsgs();
       return;
     }
-    /* ② 底部图标：复制 / 重新生成 / 删除 */
+    /* ② 思考折叠条：展开 / 收起（状态记在 openThinks 里，重绘不丢） */
+    const tk = (ev.target as HTMLElement).closest<HTMLElement>('[data-think-toggle]');
+    if (tk) {
+      ev.preventDefault();
+      const key = String(tk.dataset.thinkToggle || '');
+      const wrap = tk.closest<HTMLElement>('.think');
+      if (!wrap) return;
+      if (openThinks.has(key)) { openThinks.delete(key); wrap.classList.remove('is-open'); }
+      else { openThinks.add(key); wrap.classList.add('is-open'); }
+      return;
+    }
+
+    /* ③ 底部图标：复制 / 重新生成 / 删除 */
     const tb = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
     if (!tb) return;
     ev.stopPropagation();
@@ -5891,10 +5932,7 @@ function renderMsgs(): void {
     if (el) {
       el.classList.add('doc');
       el.dataset.nid = n.id;
-      const th = n.reasoning
-        ? `<details class="think"><summary>思考 · ${escapeHtml(n.reasoning.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
-          + `<div class="think__body">${escapeHtml(n.reasoning)}</div></details>`
-        : '';
+      const th = n.reasoning ? thinkHtml(n.reasoning) : '';
       el.innerHTML = th + renderAi(clean);
       bindAiLinks(el);
     }
