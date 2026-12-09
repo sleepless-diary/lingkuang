@@ -1135,10 +1135,39 @@ function msTree(sid: string): MsTree {
     }
     const t = v as MsTree;
     if (!t.nodes || typeof t.nodes !== 'object') return EMPTY_TREE();
+    const cleaned = unlinkToolNodes(t);
+    if (cleaned) {
+      raw[sid] = t;
+      try { localStorage.setItem(MS_HIST, JSON.stringify(raw)); } catch (e) { /* 满了 */ }
+    }
     return t;
   } catch (e) {
     return EMPTY_TREE();
   }
+}
+
+/** 一次性清理：把 role='tools' 的独立节点摘掉 ——
+ *  它的孩子直接挂到它父亲上，小字内容并进孩子的 `tools` 字段。
+ *  返回是否改动过（改动过就让调用方存一次盘）。
+ *
+ *  为什么要清：第三百五十五轮之前，工具小字是独立节点，树是
+ *  `提问 → 工具小字 → 回答`；于是「旧回答」的父是那条小字，跟「新回答」
+ *  不是兄弟 ⇒ 重新生成后 pager 不出现。 */
+function unlinkToolNodes(t: MsTree): boolean {
+  const dead = Object.values(t.nodes).filter((n) => n.role === 'tools');
+  if (!dead.length) return false;
+  for (const d of dead) {
+    const text = String(d.content || '');
+    for (const child of Object.values(t.nodes)) {
+      if (child.parent !== d.id) continue;
+      child.parent = d.parent;
+      if (text) child.tools = text.slice(0, 200);
+    }
+    if (t.leafId === d.id) t.leafId = d.parent;
+    if (t.rootId === d.id) t.rootId = d.parent;
+    delete t.nodes[d.id];
+  }
+  return true;
 }
 
 /** 写回某个会话的树。 */
