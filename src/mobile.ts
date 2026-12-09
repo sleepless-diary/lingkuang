@@ -67,14 +67,88 @@ interface Graph { nodes: GraphNode[]; edges: { from: string; to: string }[] }
 
 const TOKEN_KEY = 'lk-token';
 const THEME_KEY = 'lk-theme';
+/** 第三百三十二轮：手机可以自己选风格了 ——
+ *  `lk-theme-mode`：auto = 跟电脑一样（默认）/ manual = 按手机上选的；
+ *  `lk-theme-custom`：`{ base: 'night'|'paper'|'slate'|'warm', accent: '#a8c96e' }`，主色自定义。 */
+const THEME_MODE_KEY = 'lk-theme-mode';
+const THEME_CUSTOM_KEY = 'lk-theme-custom';
 
-/** 主题跟桌面走（桌面「设置 → 外观」选哪套，手机就是哪套）。
- *  拿不到就用上次记下的；一次都没拿到 = 夜读（手机多半在晚上看，深底不刺眼）。 */
+const THEME_PRESETS: { id: string; label: string }[] = [
+  { id: 'auto', label: '跟随电脑' },
+  { id: 'night', label: '夜读（深底）' },
+  { id: 'paper', label: '纸页（暖浅）' },
+  { id: 'slate', label: '石板（冷浅）' },
+  { id: 'warm', label: '暖灰（默认色）' },
+  { id: 'custom', label: '自定义主色…' },
+];
+
+/** 几个顺眼的备选主色（都能跟深/浅底搭） */
+const ACCENT_SWATCHES = ['#a8c96e', '#7ec8a6', '#7fb2e5', '#c79bea', '#e5a07a', '#e5c86a', '#d98b9c', '#9ad1d4'];
+
+function themeMode(): 'auto' | 'manual' {
+  try { return localStorage.getItem(THEME_MODE_KEY) === 'manual' ? 'manual' : 'auto'; } catch (e) { return 'auto'; }
+}
+
+function customTheme(): { base: string; accent: string } | null {
+  try {
+    const raw = localStorage.getItem(THEME_CUSTOM_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw) as { base?: string; accent?: string };
+    if (!o || !o.accent) return null;
+    return { base: o.base || 'night', accent: o.accent };
+  } catch (e) { return null; }
+}
+
+/** 主色亮就给深色字、暗就给亮色字（保证胶囊上的字看得清） */
+function onColor(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return '#191a12';
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? '#191a12' : '#f4f3ee';
+}
+
+/** 把自定义主色写成 :root 上的内联变量（其它色仍由 data-theme 决定） */
+function paintAccent(accent: string | null): void {
+  const root = document.documentElement;
+  if (!accent) {
+    root.style.removeProperty('--accent');
+    root.style.removeProperty('--accent-on');
+    root.style.removeProperty('--accent-ink');
+    return;
+  }
+  root.style.setProperty('--accent', accent);
+  root.style.setProperty('--accent-on', onColor(accent));
+  /* 正文里用主色强调时的"可读版"：亮底上用更深一档，深底上就用主色本身 */
+  const dark = document.documentElement.dataset.theme !== 'paper' && document.documentElement.dataset.theme !== 'slate';
+  root.style.setProperty('--accent-ink', dark ? accent : shade(accent, -0.25));
+}
+
+function shade(hex: string, k: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const f = (v: number): number => Math.max(0, Math.min(255, Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k)));
+  const r = f((n >> 16) & 255).toString(16).padStart(2, '0');
+  const g = f((n >> 8) & 255).toString(16).padStart(2, '0');
+  const b = f(n & 255).toString(16).padStart(2, '0');
+  return `#${r}${g}${b}`;
+}
+
+/** 主题跟桌面走（默认）；手机上手动选过就按手机的；自定义只换主色、底色仍按选的那套。 */
 function applyTheme(id?: string): void {
-  const t = id || (() => { try { return localStorage.getItem(THEME_KEY) || ''; } catch (e) { return ''; } })() || 'night';
+  const mode = themeMode();
+  const custom = customTheme();
+  /* 手动档：localStorage 的 lk-theme 就是用户选的那套（custom 时是底色那套） */
+  const manual = (() => { try { return localStorage.getItem(THEME_KEY) || 'night'; } catch (e) { return 'night'; } })();
+  const t = custom ? custom.base : (mode === 'manual' ? manual : (id || manual || 'night'));
   if (t === 'warm') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
   try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* 记不住就记不住 */ }
+  paintAccent(custom ? custom.accent : null);
 }
 applyTheme();
 const app = document.getElementById('app') as HTMLElement;
@@ -145,8 +219,20 @@ function openCfg(): void {
   if (!pk) return;
   const c = loadCfg();
   pk.innerHTML = `
-    <div class="sheet__head"><h2>AI 设置</h2><button class="plain" id="cfclose">关闭</button></div>
+    <div class="sheet__head"><h2>设置</h2><button class="plain" id="cfclose">关闭</button></div>
     <div class="sheet__body">
+      <div class="cfgrow">
+        <label class="cfglab">风格</label>
+        <div class="bar-picker" id="cftheme"></div>
+        <div id="cfcustom" style="display:none">
+          <div class="swatches" id="cfswatches"></div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+            <input type="color" id="cfaccent" value="${escapeHtml(customTheme()?.accent || '#a8c96e')}" />
+            <button class="plain cfgmini" id="cfaccentreset">恢复默认主色</button>
+          </div>
+          <p class="cfghint" style="margin:6px 0 0">底色跟着上面选的那套走，这里只换强调色（按钮/选中/标记）。</p>
+        </div>
+      </div>
       ${isLocalShell() || apiBase() ? `<div class="cfgrow">
         <label class="cfglab">电脑地址</label>
         <input id="cfbaseurl" class="cfgin" value="${escapeHtml(apiBase())}" placeholder="http://192.168.1.5:8789" autocapitalize="off" />
@@ -231,6 +317,66 @@ function openCfg(): void {
   const where = (() => {
     try { return localStorage.getItem('lk-ai-where') === 'desk' ? 'desk' : 'phone'; } catch (e) { return 'phone'; }
   })();
+  /* 风格：跟随电脑 / 预设 / 自定义主色 */
+  const curCustom = customTheme();
+  const mode = themeMode();
+  const themeVal = curCustom ? 'custom' : (mode === 'manual' ? ((() => { try { return localStorage.getItem(THEME_KEY) || 'night'; } catch (e) { return 'night'; } })()) : 'auto');
+  const swatchHost = q<HTMLElement>('cfswatches');
+  const customRow = q<HTMLElement>('cfcustom');
+  const accentInput = q<HTMLInputElement>('cfaccent');
+  const paintRow = (v: string): void => {
+    /* 自定义时露色板；选「自定义」但还没存过颜色，就先用当前主色 */
+    if (customRow) customRow.style.display = v === 'custom' ? 'block' : 'none';
+  };
+  if (swatchHost) {
+    swatchHost.innerHTML = ACCENT_SWATCHES.map((c) => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('');
+    swatchHost.querySelectorAll<HTMLElement>('.sw').forEach((b) => {
+      b.addEventListener('click', () => {
+        const c = b.dataset.c || '#a8c96e';
+        if (accentInput) accentInput.value = c;
+        saveCustom(c);
+      });
+    });
+  }
+  const saveCustom = (accent: string): void => {
+    const base = (() => { try { return localStorage.getItem(THEME_KEY) || 'night'; } catch (e) { return 'night'; } })();
+    const base2 = base === 'custom' || !base ? 'night' : base;
+    try { localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify({ base: base2, accent })); } catch (e) { /* 无痕 */ }
+    applyTheme();
+  };
+  if (accentInput) accentInput.addEventListener('input', () => saveCustom(accentInput.value || '#a8c96e'));
+  q<HTMLElement>('cfaccentreset')?.addEventListener('click', () => {
+    try { localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* 算了 */ }
+    applyTheme();
+    if (accentInput) accentInput.value = '#a8c96e';
+    paintRow(customTheme() ? 'custom' : 'auto');
+  });
+  mountPicker(
+    q<HTMLElement>('cftheme'),
+    THEME_PRESETS.map((x) => ({ value: x.id, label: x.label })),
+    themeVal,
+    (v) => {
+      if (v === 'custom') {
+        /* 进自定义：先记下"跟随/预设"当前用的底色，再存一份自定义 */
+        const base = (() => { try { const t = localStorage.getItem(THEME_KEY) || 'night'; return t === 'custom' ? 'night' : t; } catch (e) { return 'night'; } })();
+        try { localStorage.setItem(THEME_MODE_KEY, 'manual'); } catch (e) { /* 无痕 */ }
+        try { localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify({ base, accent: (accentInput && accentInput.value) || '#a8c96e' })); } catch (e) { /* 无痕 */ }
+        applyTheme();
+      } else {
+        try { localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* 算了 */ }
+        if (v === 'auto') { try { localStorage.setItem(THEME_MODE_KEY, 'auto'); } catch (e) { /* 无痕 */ } }
+        else { try { localStorage.setItem(THEME_MODE_KEY, 'manual'); localStorage.setItem(THEME_KEY, v); } catch (e) { /* 无痕 */ } }
+        applyTheme();
+      }
+      paintRow(v);
+      /* mountPicker 只负责弹列表，按钮上的字得自己换 */
+      const btn = document.querySelector('#cftheme .col-picker');
+      const lab = THEME_PRESETS.find((x) => x.id === v)?.label || v;
+      if (btn) btn.innerHTML = `${escapeHtml(lab)}<span class="col-picker__caret">▾</span>`;
+    },
+  );
+  paintRow(themeVal);
+
   /* 能读图：自动 / 能 / 不能（存进 cfg.vision） */
   const visionVal = c.vision === true ? 'yes' : c.vision === false ? 'no' : 'auto';
   mountPicker(
@@ -1728,7 +1874,7 @@ function renderLab(box: HTMLElement): void {
   box.innerHTML = `
     <div class="fill">
       <div class="labrow${staggerCls(0)}"${staggerVar(0)} data-lab="inspire"><b>灵感触发器</b><span>抽组合，看看能撞出什么</span></div>
-      <div class="labrow${staggerCls(1)}"${staggerVar(1)} data-lab="cfg"><b>AI 设置</b><span>供应商 / Key / 模型</span></div>
+      <div class="labrow${staggerCls(1)}"${staggerVar(1)} data-lab="cfg"><b>设置</b><span>风格 / AI / 连接 / 数据</span></div>
       <div class="labrow${staggerCls(2)}"${staggerVar(2)} data-lab="schema"><b>结构体</b><span>这个世界有哪些类型、各有哪些字段</span></div>
       <div class="labrow${staggerCls(3)}"${staggerVar(3)} data-lab="trash"><b>回收站</b><span>删掉的东西还在这儿（只读）</span></div>
       <div class="labrow${staggerCls(4)}"${staggerVar(4)} data-lab="backups"><b>备份</b><span>数据文件的快照（只读）</span></div>

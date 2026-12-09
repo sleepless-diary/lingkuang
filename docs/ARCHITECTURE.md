@@ -4534,3 +4534,23 @@ Capacitor 6 + 仓库内自带的 JDK 17 / Android SDK（`.tools/`，不进仓库
 构建：`npm run apk` → `app-debug.apk` 19.8MB；`aapt2 dump resources` 里
 `mipmap/ic_launcher`、`ic_launcher_foreground`、`ic_launcher_round` 都在。
 ⚠️ 返回键的**真机行为**没验（本机没模拟器/真机）：只验了编译通过 + 事件注册代码路径。
+
+## 2026-12-09 · 设置页加「风格」（预设 + 自定义主色），「AI 设置」改名「设置」（第三百三十二轮）
+
+用户：风格设置放进设置里、能不能自定义风格、「AI 设置」这个名字改成「设置」。
+
+- **改名**：实验室那一行 `AI 设置` → **`设置`**（副标 `风格 / AI / 连接 / 数据`），面板标题同改。
+- **风格（设置面板第一行）**：
+  · 预设 picker：`跟随电脑`（默认）/ `夜读（深底）` / `纸页（暖浅）` / `石板（冷浅）` / `暖灰（默认色）` / `自定义主色…`
+  · 选「自定义主色」时露出色板：8 个常用色 + `<input type="color">` 自由取色 + 「恢复默认主色」。
+  · 自定义**只换强调色**（按钮 / 选中 / 标记 / 高亮），底色仍按选的那套预设走。
+- **存储**：`lk-theme-mode`（auto / manual）、`lk-theme-custom` = `{ base, accent }`、`lk-theme`（手动选的预设）。
+  `applyTheme()` 优先级：自定义 > 手动预设 > 跟随电脑（`/api/state` 带下来的 `theme`）。
+- **可读性**：`--accent-on`（胶囊上的字）按主色亮度自动切深/浅；浅底主题（paper/slate）里
+  `--accent-ink` 会自动压深一档，避免"绿字配暖底"看不清。
+- ⚠️ `mountPicker` 只负责弹列表、**不更新按钮文字** —— 主题这个 picker 在回调里自己换了 label。
+
+实测：实验室行「设置 / 风格 / AI / 连接 / 数据」、面板标题「设置」；选纸页 → `data-theme=paper`、
+`--bg=#ddd2bb`、`lk-theme-mode=manual`；选自定义 → 露出色板，点第 3 个色 → `--accent=#7fb2e5`、
+`--accent-on=#191a12`、`lk-theme-custom={"base":"paper","accent":"#7fb2e5"}`；刷新后保持；
+回「跟随电脑」→ 自定义清空、`--accent` 回到纸页那个 `#9bb35f`。无报错。
