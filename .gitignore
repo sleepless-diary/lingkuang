@@ -36,3 +36,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/public/
+
+# python 缓存
+__pycache__/
+*.pyc
