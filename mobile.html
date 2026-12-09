@@ -1000,6 +1000,31 @@
         transition: opacity .2s ease;
       }
       .lktoast.is-out { opacity: 0; }
+
+      /* ── 气泡底部工具行（第三百五十一轮）──
+         长按在有些浏览器上会被原生长按菜单抢走，所以主入口改成这排图标。 */
+      .mfoot {
+        display: flex; align-items: center; gap: 2px;
+        align-self: flex-start; margin: -3px 0 8px 2px; opacity: .62;
+        transition: opacity .15s ease;
+      }
+      .mfoot--user { align-self: flex-end; margin-right: 2px; }
+      .mfoot:active { opacity: 1; }
+      .mtool {
+        width: 30px; height: 30px; border-radius: 50%; border: none; background: transparent;
+        display: flex; align-items: center; justify-content: center;
+        color: var(--muted); padding: 0;
+      }
+      .mtool svg { width: 16px; height: 16px; }
+      .mtool:active { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
+      .mtool[data-act="del"]:active { color: var(--danger); }
+
+      /* 翻页器现在跟图标同一行，去掉原来的独立外边距 */
+      .pager { display: flex; align-items: center; gap: 0; margin-right: 2px; }
+      .pager__b { width: 26px; height: 30px; border-radius: 8px; border: none; background: transparent;
+        color: var(--muted); font-size: 15px; line-height: 1; padding: 0; }
+      .pager__b:active { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+      .pager__n { font-size: 11.5px; color: var(--muted); min-width: 28px; text-align: center; }
 </style>
   </head>
   <body>

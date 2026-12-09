@@ -5617,15 +5617,31 @@ function bindAiLinks(root: HTMLElement): void {
  *  只吃 localStorage 里那份，电脑那边的历史不往这边拉 —— 两边本来就是分开的。 */
 /** `<m/n>` 翻页器：只有兄弟多于 1 个才出现。
  *  m = 当前是第几个，n = 一共几个；左右箭头循环（到 n/n 再往右回 1/n）。 */
-function pagerHtml(n: MsNode, t: MsTree): string {
+/* 三个图标（手写 SVG，24 网格，stroke 用 currentColor） */
+const ICO_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.2A2.2 2.2 0 0 0 4 5.2v6.3A2.5 2.5 0 0 0 6.5 14"/></svg>';
+const ICO_REGEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4.5V10h-5.5"/></svg>';
+const ICO_DEL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h16"/><path d="M9.5 6.5V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5 7.4 19a1.6 1.6 0 0 0 1.6 1.5h6a1.6 1.6 0 0 0 1.6-1.5l.9-12.5"/><path d="M10.5 10.5v6M13.5 10.5v6"/></svg>';
+
+/** 气泡下面那一行：翻页器（有兄弟才出现）+ 图标按钮。
+ *  AI 消息给三个（复制 / 重新生成 / 删除）；用户消息只给「复制」「删除」。 */
+function footHtml(n: MsNode, t: MsTree): string {
+  if (n.role !== 'assistant' && n.role !== 'user') return '';
   const sib = siblingsOf(t, n.parent);
-  if (sib.length < 2) return '';
-  const idx = sib.findIndex((x) => x.id === n.id) + 1;
-  return `<div class="pager" data-pager-for="${n.id}">`
-    + `<button class="pager__b" data-pager="-1" data-nid="${n.id}" aria-label="上一版">‹</button>`
-    + `<span class="pager__n">${idx}/${sib.length}</span>`
-    + `<button class="pager__b" data-pager="1" data-nid="${n.id}" aria-label="下一版">›</button>`
-    + `</div>`;
+  let pager = '';
+  if (sib.length >= 2) {
+    const idx = sib.findIndex((x) => x.id === n.id) + 1;
+    pager = '<span class="pager">'
+      + `<button class="pager__b" data-pager="-1" data-nid="${n.id}" aria-label="上一版">‹</button>`
+      + `<span class="pager__n">${idx}/${sib.length}</span>`
+      + `<button class="pager__b" data-pager="1" data-nid="${n.id}" aria-label="下一版">›</button>`
+      + '</span>';
+  }
+  const acts = n.role === 'assistant'
+    ? [['copy', ICO_COPY, '复制'], ['regen', ICO_REGEN, '重新生成'], ['del', ICO_DEL, '删除']]
+    : [['copy', ICO_COPY, '复制'], ['del', ICO_DEL, '删除']];
+  const btns = acts.map(([a, ico, label]) =>
+    `<button class="mtool" data-act="${a}" data-nid="${n.id}" aria-label="${label}" title="${label}">${ico}</button>`).join('');
+  return `<div class="mfoot${n.role === 'user' ? ' mfoot--user' : ''}">${pager}${btns}</div>`;
 }
 
 /** 一闪而过的小提示（复制成功、已删除之类）。
@@ -5811,13 +5827,35 @@ function bindMsgGestures(box: HTMLElement): void {
      但阈值放到 520ms，跟手机长按的手感对齐。 */
 
   box.addEventListener('click', (ev) => {
-    const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-pager]');
-    if (!b) return;
+    /* ① 翻页器 */
+    const pb = (ev.target as HTMLElement).closest<HTMLElement>('[data-pager]');
+    if (pb) {
+      ev.stopPropagation();
+      const nid = String(pb.dataset.nid || '');
+      const delta = Number(pb.dataset.pager) || 0;
+      if (nid && delta && msSwitchSibling(sessionId, nid, delta)) renderMsgs();
+      return;
+    }
+    /* ② 底部图标：复制 / 重新生成 / 删除 */
+    const tb = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
+    if (!tb) return;
     ev.stopPropagation();
-    const nid = String(b.dataset.nid || '');
-    const delta = Number(b.dataset.pager) || 0;
-    if (!nid || !delta) return;
-    if (msSwitchSibling(sessionId, nid, delta)) renderMsgs();
+    const act = String(tb.dataset.act || '');
+    const nid = String(tb.dataset.nid || '');
+    const n = msTree(sessionId).nodes[nid];
+    if (!n) return;
+    if (act === 'copy') {
+      void navigator.clipboard?.writeText(n.content).then(() => toast('已复制')).catch(() => toast('复制失败'));
+      return;
+    }
+    if (act === 'regen') { void doRegenerate(nid); return; }
+    if (act === 'del') {
+      askConfirm('删掉这一轮？这条和它后面的都会没。', () => {
+        msDeleteTurn(sessionId, nid, true);
+        renderMsgs();
+        toast('已删除');
+      });
+    }
   });
 }
 
@@ -5842,7 +5880,7 @@ function renderMsgs(): void {
     if (n.role === 'user') {
       const el = pushMsg('is-user', n.content, false);
       if (el) el.dataset.nid = n.id;
-      box.insertAdjacentHTML('beforeend', pagerHtml(n, t));
+      box.insertAdjacentHTML('beforeend', footHtml(n, t));
       continue;
     }
     /* ⚠️ 有些供应商会把 reasoning 也塞进 content，于是折叠条下面又重复一遍思考。
@@ -5860,7 +5898,7 @@ function renderMsgs(): void {
       el.innerHTML = th + renderAi(clean);
       bindAiLinks(el);
     }
-    box.insertAdjacentHTML('beforeend', pagerHtml(n, t));
+    box.insertAdjacentHTML('beforeend', footHtml(n, t));
   }
   box.scrollTop = box.scrollHeight;
 }
