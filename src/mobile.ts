@@ -4875,8 +4875,13 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
   ];
 
   const usedTools: string[] = [];
-  /** 一次非流式请求 */
-  const call = async (withTools: boolean): Promise<{ text: string; think: string; calls: { name: string; args: Record<string, unknown> }[] }> => {
+  /** 一次非流式请求（带自动重试）。
+   *
+   *  ⚠️ 为什么要重试：手机切到别的 app 再回来，WiFi 常常已经休眠过一轮，
+   *  那个 fetch 会直接 reject（TypeError: Failed to fetch），用户看到的就是
+   *  「直连失败」。这种情况重试一两秒通常就通了 —— 不该让人手动再问一遍。
+   *  只对**网络类**错误重试；HTTP 4xx/5xx 是服务端明确表态，重试没意义。 */
+  const once = async (withTools: boolean) => {
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
@@ -4916,6 +4921,25 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
       calls.push(...parseDsml(text));
     }
     return { text, think: String(m.reasoning_content || ''), calls };
+  };
+
+  const call = async (withTools: boolean) => {
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await once(withTools);
+      } catch (e) {
+        lastErr = e;
+        const msg = e instanceof Error ? e.message : String(e);
+        const isHttp = /HTTP \d{3}/.test(msg);      /* 服务端有回应 ⇒ 别重试 */
+        if (isHttp) throw e;
+        if (attempt < 2) {
+          if (el) el.innerHTML = '<span class="tool-calling">网络抖了一下，重试中…</span>';
+          await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastErr;
   };
 
   const paintText = (): void => {
