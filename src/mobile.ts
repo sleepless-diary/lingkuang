@@ -5650,10 +5650,55 @@ async function sayDirect(
     renderMsgs(!stick);
   } catch (e) {
     ai?.remove();
-    pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
+    pushErrRetry('直连失败：' + (e instanceof Error ? e.message : String(e)));
   } finally {
     window.clearInterval(ticker);
     scrollBox?.removeEventListener('scroll', onScroll);
+  }
+}
+
+/** 出错的提示 + 「重试」：失败时别把那条提问作废（切后台断网、超时都会走到这儿）。
+ *  重试 = 用同一个问题再跑一遍，不重复记消息。 */
+function pushErrRetry(text: string): void {
+  const box = document.getElementById('msgs');
+  if (!box) return;
+  const el = document.createElement('div');
+  el.className = 'msg is-err';
+  el.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+  el.textContent = text;
+  const b = document.createElement('button');
+  b.className = 'plain';
+  b.textContent = '重试';
+  b.style.cssText = 'font-size:12px;padding:5px 14px;flex:none;';
+  b.addEventListener('click', () => { void retryLast(); });
+  el.appendChild(b);
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+}
+
+/** 把这轮最后一问重跑一遍（先把它后面写了一半的回答丢掉，免得挂出半截） */
+async function retryLast(): Promise<void> {
+  if (busy) { toast('正在回答，等这轮说完'); return; }
+  const t = msTree(sessionId);
+  let i = t.path.length - 1;
+  while (i >= 0 && t.nodes[t.path[i]]?.role !== 'user') i -= 1;
+  if (i < 0) return;
+  const q = String(t.nodes[t.path[i]].content || '');
+  const t2 = msTree(sessionId);
+  t2.path = t2.path.slice(0, i + 1);
+  msTreeSave(sessionId, t2);
+
+  renderMsgs(false, { nid: t.path[i] });
+  const ai = pushMsg('is-ai', '');
+  const btn = document.getElementById('send') as HTMLButtonElement | null;
+  busy = true;
+  if (btn) btn.disabled = true;
+  try {
+    await sayDirect(q, '', ai);
+  } finally {
+    busy = false;
+    if (btn) btn.disabled = false;
+    renderMsgs(true);
   }
 }
 
@@ -5731,8 +5776,8 @@ async function say(): Promise<void> {
     const reply = (ai?.textContent || '').trim();
     if (reply && reply !== '…') msHistPush(sid, 'assistant', reply);
   } catch (err) {
-    pushMsg('is-err', '出错：' + (err instanceof Error ? err.message : String(err)));
     ai?.remove();
+    pushErrRetry('出错：' + (err instanceof Error ? err.message : String(err)));
   } finally {
     busy = false;
     if (btn) btn.disabled = false;

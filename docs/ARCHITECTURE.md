@@ -5179,3 +5179,15 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 顺带：模型列表的 `GET /models` 也走同一条 fetch，所以现在能正常拉列表了。
 
 版本 3.9.9。
+
+## 2026-12-09 · 失败可重试（第三百八十轮）
+
+切后台断网 / 超时的时候，以前只剩一句「直连失败」—— 那轮提问就白问了。现在：
+
+- `pushErrRetry(text)`：错误气泡后面挂一个「重试」按钮（手机端和「用电脑的 AI」两条路都换了）。
+- `retryLast()`：找到 path 里最后一个 user 节点，把它后面写了一半的回答砍掉，再用**同一个问题**重跑
+  —— 不会多出一条一模一样的提问（`msTreeSave` 里 path 截到那一问，然后正常走 `sayDirect`）。
+
+实测（Playwright，先把 `/chat/completions` 全部 abort，再放开）：
+失败 ⇒ `直连失败：Failed to fetch` + 按钮；点「重试」⇒ 出来「这次成功了」，消息历史里没有重复提问。
+版本 3.10.0。
