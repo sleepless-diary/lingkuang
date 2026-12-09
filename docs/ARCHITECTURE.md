@@ -4612,3 +4612,27 @@ Capacitor 6 + 仓库内自带的 JDK 17 / Android SDK（`.tools/`，不进仓库
 实测（假 AI 回 `[{"i":1,"pick":"desk"}]`）：对账显示「两边都变了 1 条 / ~ 教育」、按钮可点；
 prompt 里带上了两边正文；跑完「AI 挑完了：手机 0 条 / 电脑 1 条」，手机本地那条正文变成「电脑新版正文。」，
 一次 push 都没发。无报错。
+
+## 2026-12-09 · 离线资料持久化（第三百三十七轮）
+
+以前离线模式每次冷启动都要重新选一次 vault 文件夹（浏览器拿不到持久目录），等于"离线"没真正成立。
+
+- **导入一次就存住**：`pickVault()` 选完文件夹后，把 `{path, text}[]` 存进 IndexedDB 的 `lk-vault-files`
+  （`{ at, files }`）。冷启动 `load()` 先 `hydrateVault()` 把它灌进内存，`wantLocal()` 分支直接用，
+  不再弹选择框。
+- **设置 → 数据 → 离线资料**：显示「已存 N 个 md（导入时间）」；按钮「导入一个 vault 文件夹 / 重新导入…」，
+  还有「改回跟电脑一致」（删快照 + 清 `lk-src` + `load(true)`）。
+- ⚠️ 第一版踩了两个坑：①`hydratePhoneStore()` 只 hydrate 了 OWN/BASE 两个 key，`lk-vault-files` 没进缓存
+  ⇒ `loadVaultSnapshot()` 永远返回 null、页面退到登录；②改 `hydrateVault()` 时把函数体自己调自己（递归）。
+  两处都记在代码注释里。
+- 说明：APK 里这份"离线资料"用的是 WebView 的文件选择器（Android 会给系统选择器），拿到的是 md 文本；
+  真要走 Capacitor Filesystem 直接读目录，等以后再说 —— 现在这条路已经能做到"导入一次、之后不连电脑也能看"。
+
+实测：把 vault 的 266 个 md 写进 `lk-vault-files`、`?src=local` 冷启动 → **没有登录页**、设定库列出 10 个世界；
+设置里那行文案在没导入时是「还没导入。导入一次就能离线看（冷启动不用再选文件夹）。」无报错。
+
+## 2026-12-09 · 地图数据是随包打进去的（回答用户）
+
+`cap-web/worldmap/` 一共 16.3 MB，全部进了 APK 的 `assets/public/worldmap/`：
+`base-4096.jpg` / `base-regions.jpg` / `base-2048.jpg` / 各 `layer-*.jpg` / `world-v*-2048.jpg` /
+`regions.json` / `field-*.json` / `bounds-inner.png`。也就是说**手机地图完全离线可用**，不依赖电脑。

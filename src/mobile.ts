@@ -26,7 +26,28 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
    ⚠️ 只是**先让解析路径能跑通**；真到 Capacitor 里会换成 Filesystem API，
       拿到的东西还是同一种 {path, text}，上层一行不改。 */
 const SRC_KEY = 'lk-src';
+/** 离线资料（第三百三十七轮）：导入一次就存进 IndexedDB，冷启动直接读，不再让人重选文件夹。
+ *  `{ at, files:[{path,text}] }` —— 就是 `parseVault` 吃的那种形状，换 Capacitor 的 Filesystem 也一样。 */
+const VAULT_KEY = 'lk-vault-files';
 let localFiles: LocalFile[] | null = null;
+
+function loadVaultSnapshot(): { at: number; files: LocalFile[] } | null {
+  const v = idb.get<{ at: number; files: LocalFile[] }>(VAULT_KEY);
+  return v && Array.isArray(v.files) && v.files.length ? v : null;
+}
+
+async function saveVaultSnapshot(files: LocalFile[]): Promise<void> {
+  await idb.put(VAULT_KEY, { at: Date.now(), files });
+}
+
+/** 冷启动时把离线资料灌进内存（IndexedDB 里没有就返回 false，让上层去问人） */
+async function hydrateVault(): Promise<boolean> {
+  await hydratePhoneStore();            /* 索引（手机那份 / 基线）先灌进来 */
+  const snap = loadVaultSnapshot();
+  if (!snap) return false;
+  localFiles = snap.files;
+  return true;
+}
 
 function wantLocal(): boolean {
   try {
@@ -289,6 +310,18 @@ function openCfg(): void {
       </div>
       <p class="cfghint">只存在这台设备上，不会同步到别处。拍照/换设备要重填。</p>
       <div class="cfgrow">
+        <label class="cfglab">离线资料</label>
+        <p class="cfghint" id="cfvaultmsg" style="margin:0">${(() => {
+          const snap = loadVaultSnapshot();
+          if (!snap) return '还没导入。导入一次就能离线看（冷启动不用再选文件夹）。';
+          const d = new Date(snap.at);
+          const pad = (n: number): string => String(n).padStart(2, '0');
+          return `已存 ${snap.files.length} 个 md（${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} 导入）`;
+        })()}</p>
+        <button class="plain cfgmini" id="cfvaultset">${wantLocal() ? '重新导入…' : '导入一个 vault 文件夹'}</button>
+        ${wantLocal() ? '<button class="plain cfgmini" id="cfvaultoff">改回跟电脑一致</button>' : ''}
+      </div>
+      <div class="cfgrow">
         <label class="cfglab">备份</label>
         <button class="plain cfgmini" id="cfexport">导出手机这份（.json）</button>
         <button class="plain cfgmini" id="cfimport">从文件恢复</button>
@@ -515,6 +548,25 @@ function openCfg(): void {
       window.setTimeout(() => pk.classList.remove('is-on'), 700);
     };
   }
+  /* 离线资料（第三百三十七轮）：选文件夹 → 存进 IndexedDB → 以后冷启动直接读 */
+  document.getElementById('cfvaultset')?.addEventListener('click', () => {
+    void pickVault().then(() => {
+      const snap = loadVaultSnapshot();
+      const msg = document.getElementById('cfvaultmsg');
+      if (msg && snap) {
+        msg.textContent = `已存 ${snap.files.length} 个 md —— 以后不连电脑也能看。`;
+        localStorage.setItem(SRC_KEY, 'local');
+      }
+    });
+  });
+  document.getElementById('cfvaultoff')?.addEventListener('click', () => {
+    try { localStorage.removeItem(SRC_KEY); } catch (e) { /* 算了 */ }
+    localFiles = null;
+    void idb.del(VAULT_KEY);
+    pushMsg('is-note', '改回跟电脑一致：刷新后从电脑拉');
+    void load(true);
+  });
+
   /* 导出 / 恢复（第三百三十四轮） */
   const bakMsg = document.getElementById('cfbakmsg');
   const say2 = (t: string): void => { if (bakMsg) bakMsg.textContent = t; };
@@ -1206,6 +1258,7 @@ function pickVault(): Promise<void> {
       }
       localFiles = files;
       try { localStorage.setItem(SRC_KEY, 'local'); } catch (e) { /* 算了 */ }
+      await saveVaultSnapshot(files);            /* 存起来，下次冷启动不用再选 */
       await load(true);
       resolve();
     });
@@ -3612,7 +3665,7 @@ async function initBackButton(): Promise<void> {
 async function load(force = false): Promise<void> {
   if (!force && state) return;
 
-  await hydratePhoneStore();
+  await hydrateVault();
 
   /* 手机上有自己的一份（AI 在手机上写过东西）⇒ 就用它，不再去拉电脑的。
      两边本来就是独立的世界，见 docs/OFFLINE-2026-12-07.md。 */
@@ -3631,6 +3684,11 @@ async function load(force = false): Promise<void> {
   }
   /* 离线模式：直接用本地那份 md 现算，不发请求 */
   if (wantLocal()) {
+    if (!localFiles) {
+      /* 上次导入过的离线资料：直接从本机读，不再弹"选文件夹" */
+      const snap = loadVaultSnapshot();
+      if (snap) localFiles = snap.files;
+    }
     if (!localFiles) { renderLogin(); return; }
     const local = parseVault(localFiles) as unknown as State;
     state = local;
@@ -4202,7 +4260,7 @@ const BASE_KEY = 'lk-phone-base-v1';
  *  第三百二十九轮：以前整份 JSON 塞 localStorage（500KB、每次写都要 stringify 一遍），
  *  换成 IndexedDB 后**直接存对象**，写入量小、上限也大。 */
 async function hydratePhoneStore(): Promise<void> {
-  await idb.hydrate([OWN_KEY, BASE_KEY]);
+  await idb.hydrate([OWN_KEY, BASE_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
 }
 
 function validState(v: unknown): State | null {
