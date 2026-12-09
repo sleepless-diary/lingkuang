@@ -4636,3 +4636,27 @@ prompt 里带上了两边正文；跑完「AI 挑完了：手机 0 条 / 电脑 
 `cap-web/worldmap/` 一共 16.3 MB，全部进了 APK 的 `assets/public/worldmap/`：
 `base-4096.jpg` / `base-regions.jpg` / `base-2048.jpg` / 各 `layer-*.jpg` / `world-v*-2048.jpg` /
 `regions.json` / `field-*.json` / `bounds-inner.png`。也就是说**手机地图完全离线可用**，不依赖电脑。
+
+## 2026-12-09 · 修：APK 连不上电脑（CORS）（第三百三十八轮）
+
+症状：手机上填了「电脑地址 + 配对码」，App 还是显示连不上电脑；直接从电脑 curl 同一个地址是 200。
+
+**根因是跨域**：APK 里页面跑在 `http://localhost`（Capacitor 本地壳），请求 `http://100.124.103.116:8789/api/*`
+属于**跨域**；`api()` 还带自定义头 `x-lk-token`，浏览器会先发 `OPTIONS` 预检。
+而 `remote-server.js` 原来既不放行 OPTIONS（直接 401「没带配对码」），也不发 `Access-Control-Allow-Origin`
+⇒ 浏览器把响应拦掉，前端只看得到"连不上"。浏览器里跑（同源）不受影响，所以一直没暴露。
+
+修法（`remote-server.js`）：
+- `/api/*` 一律 `applyCors()`：包装 `res.writeHead`，给所有响应补
+  `access-control-allow-origin`（回显 Origin）/ `allow-headers: x-lk-token, content-type` /
+  `allow-methods` / `max-age: 600` / `vary: Origin`；
+- `OPTIONS` 在**鉴权之前**直接 204 放行（预检本来就不该带配对码）。
+
+⚠️ 两个部署细节：
+1. 8789 那个 `remote-service.js` 只是**转发**，真正的响应头来自 Electron 里那份 `remote-server.js`
+   ⇒ **改完必须重启桌面应用**，只重启 8789 进程没用（第一遍就是这么白忙的）。
+2. 手机上填的地址要带协议：`http://100.124.103.116:8789`（Tailscale IP；同 WiFi 用 `192.168.1.57:8789`）。
+
+实测（`curl -H 'Origin: http://localhost'`）：
+`OPTIONS` → `204` + `access-control-allow-origin: http://localhost` + `allow-headers: x-lk-token, content-type`；
+`GET /api/state`（带配对码）→ `200` + 同样的 CORS 头。`/api/ping` 走 Tailscale IP 正常。

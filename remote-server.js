@@ -84,9 +84,36 @@ function createRemoteServer(opts) {
     });
   };
 
+  /* APK 里页面跑在 `http://localhost`（Capacitor 本地壳），请求 `http://<电脑IP>:8789/api/*`
+     是**跨域**：不带 `Access-Control-Allow-Origin` 浏览器会直接拦掉（还因为自定义头 `x-lk-token`
+     先发 OPTIONS 预检）。所以这里统一给 /api/* 打上 CORS 头，并放行 OPTIONS。 */
+  const applyCors = (req, res) => {
+    const origin = req.headers.origin || '*';
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': 'x-lk-token, content-type',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-max-age': '600',
+      vary: 'Origin',
+    };
+    const wh = res.writeHead.bind(res);
+    res.writeHead = (code, hdrs) => {
+      const merged = { ...(hdrs && typeof hdrs === 'object' ? hdrs : {}), ...headers };
+      return wh(code, merged);
+    };
+  };
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     try {
+      if (url.pathname.startsWith('/api/')) {
+        applyCors(req, res);
+        if (req.method === 'OPTIONS') {          /* 预检：不带配对码，直接放行 */
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+      }
       if (url.pathname === '/api/ping') {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, name: '灵框', need: 'token' }));
