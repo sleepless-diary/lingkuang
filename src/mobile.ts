@@ -556,7 +556,7 @@ function openCfg(): void {
       msg.textContent = `拉到 ${list.length} 个模型`;
     } catch (e) {
       /* 浏览器直连多半是 CORS 挡的；套进 Capacitor 壳走原生 HTTP 就没这问题 */
-      msg.textContent = '拉不到：浏览器跨域被挡（套壳后用原生请求就正常）';
+      msg.textContent = '拉不到列表，手动填一个模型名吧';
     }
   };
 
@@ -1691,10 +1691,7 @@ let pickTimeline = '';
 let tlWorld = '';
 /** 这一轮是不是没连上电脑（界面要提示「只在问答，没有数据」） */
 let disconnectNote = false;
-/** 没连上电脑、但手上有一份上次同步的数据（界面要说明「这是离线那份」） */
-let staleNote = false;
-/** 「离线」那句提示只在从"能连"掉到"连不上"时说一次 */
-let staleToasted = false;
+
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
 let sessionId = (() => { try { return localStorage.getItem('lk-session') || ''; } catch (e) { return ''; } })();
 let sessionName = sessionId ? '会话' : '主会话';
@@ -4182,11 +4179,9 @@ async function load(force = false): Promise<void> {
       const last = loadLastState();
       state = last || ({ ok: true, generatedAt: Date.now(), worlds: [] } as State);
       disconnectNote = !last;
-      staleNote = !!last;
     } else {
       state = data;
       disconnectNote = false;
-      staleNote = false;
       setLastState(data);          /* 留一份给断网时用 */
     }
   } catch (e) {
@@ -4194,7 +4189,6 @@ async function load(force = false): Promise<void> {
     const last = loadLastState();
     state = last || ({ ok: true, generatedAt: Date.now(), worlds: [] } as State);
     disconnectNote = !last;
-    staleNote = !!last;
   }
   graphCache = null;
   applyTheme(state.theme);
@@ -4208,14 +4202,7 @@ async function load(force = false): Promise<void> {
   renderView();
   paintSessionName();
   if (firstPaint) renderMsgs();
-  /* 断网但手上有上次同步的数据：说明一句（每次从"能连"掉到"连不上"只说一次，
-     否则切屏回来每次都弹） */
-  if (staleNote && !staleToasted) {
-    staleToasted = true;
-    toast('离线：显示的是上次同步的样子');
-  } else if (!staleNote) {
-    staleToasted = false;
-  }
+
 }
 
 /* ── 给 AI 发文件（第三百二十七轮）──
@@ -4741,12 +4728,7 @@ const OWN_KEY = 'lk-phone-own-v1';
 /* 对账基线：手机这份**第一次**跟电脑分家时那一刻的样子。
    有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */
 const BASE_KEY = 'lk-phone-base-v1';
-/* 上次从电脑同步到的那份（第三百七十二轮）。
-   ⚠️ 它**不是**手机自己的那份（OWN_KEY）—— 语义刻意分开：
-     · OWN：手机已经"分家"了，以后只认它，电脑改了也不跟；
-     · LAST：只是"上次看到的电脑那份"，连上网时照旧跟随电脑，断网时拿它兜底。
-   用户 2026-12-09：「关掉 Tailscale 就进不去了，不是可脱离电脑的手机端吗」——
-   就是因为断网时手上什么都没有，只能给一份空 state。 */
+/* 上次从电脑同步到的那份：断网时兜底。和 OWN_KEY 不同 —— OWN 是"分家"后只认它，这个只是缓存。 */
 const LAST_KEY = 'lk-last-state-v1';
 
 /** 启动时把两份数据从 IndexedDB 灌进内存（顺便把旧的 localStorage 数据搬过来）。
@@ -6098,7 +6080,6 @@ function openMsgMenu(nid: string, x: number, y: number): void {
         const sel = window.getSelection();
         sel?.removeAllRanges();
         sel?.addRange(range);
-        toast('已选中，可直接复制');
         return;
       }
       if (act === 'edit') { void doEditUser(nid); return; }
