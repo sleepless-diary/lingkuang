@@ -1068,6 +1068,8 @@ interface MsNode {
   role: string;
   content: string;
   reasoning?: string;
+  /** 这一轮调了哪些工具（一行小字）。挂在回答节点上，不单独占一个节点。 */
+  tools?: string;
   /** 上一条是谁。根消息是 null */
   parent: string | null;
   /** 按时间递增，用来给兄弟排序 */
@@ -1172,7 +1174,9 @@ function msHist(): Record<string, { role: string; content: string; reasoning?: s
     for (const sid of Object.keys(raw)) {
       const t = msTree(sid);
       out[sid] = pathTo(t, t.leafId).map((n) => ({
-        role: n.role, content: n.content, ...(n.reasoning ? { reasoning: n.reasoning } : {}),
+        role: n.role, content: n.content,
+        ...(n.reasoning ? { reasoning: n.reasoning } : {}),
+        ...(n.tools ? { tools: n.tools } : {}),
       }));
     }
     return out;
@@ -1184,6 +1188,7 @@ function msHistPush(
   role: 'user' | 'assistant',
   content: string,
   reasoning?: string,
+  tools?: string,
 ): void {
   if (!id) return;
   const t = msTree(id);
@@ -1193,6 +1198,7 @@ function msHistPush(
     /* 思考内容也要存 —— 不存的话切屏重画只剩正文 */
     content: content.slice(0, 4000),
     ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}),
+    ...(tools ? { tools: String(tools).slice(0, 200) } : {}),
     parent: t.leafId,
     at: Date.now(),
   };
@@ -1211,13 +1217,16 @@ function msHistPush(
 
 
 /** 把回答写进指定节点。 */
-function msSetNodeContent(sid: string, nodeId: string, content: string, reasoning?: string): void {
+function msSetNodeContent(
+  sid: string, nodeId: string, content: string, reasoning?: string, tools?: string,
+): void {
   const t = msTree(sid);
   const n = t.nodes[nodeId];
   if (!n) return;
   n.content = content.slice(0, 4000);
   if (reasoning) n.reasoning = reasoning.slice(0, 4000);
   else delete n.reasoning;
+  if (tools) n.tools = String(tools).slice(0, 200);
   msTreeSave(sid, t);
 }
 
@@ -5320,21 +5329,16 @@ async function sayDirect(
     acc = full;
     paintText();
 
-    /* 工具调用那一行小字（存进历史，切屏也不丢） */
-    if (usedTools.length) {
-      const uniq = [...new Set(usedTools)];
-      msHistPush(sid, 'tools' as never, `调用了 ${uniq.join('、')} 共 ${usedTools.length} 次`);
-      if (el) {
-        const note = document.createElement('div');
-        note.className = 'toolnote toolnote--plain';
-        note.textContent = `调用了 ${uniq.join('、')} 共 ${usedTools.length} 次`;
-        el.parentElement?.insertBefore(note, el);
-      }
-    }
+    /* 工具调用那一行小字：**挂在回答节点上**，不单独占一个节点。
+       （单独占节点会把树搞成 user → 工具 → 回答，导致小字跟消息脱节、
+       重新生成多一条、而且新回答跟旧回答不再是兄弟 ⇒ 没有 <m/n>。） */
+    const toolNote = usedTools.length
+      ? `调用了 ${[...new Set(usedTools)].join('、')} 共 ${usedTools.length} 次`
+      : '';
     /* 存之前也去一次重（理由同上），免得下次重进把思考贴两遍 */
     const accStore = stripReasoningFromContent(acc, think);
-    if (writeTo) msSetNodeContent(sid, writeTo, accStore, think || undefined);
-    else msHistPush(sid, 'assistant', accStore, think || undefined);
+    if (writeTo) msSetNodeContent(sid, writeTo, accStore, think || undefined, toolNote);
+    else msHistPush(sid, 'assistant', accStore, think || undefined, toolNote);
     /* 重画一次：新气泡是 pushMsg 建的，没经过 renderMsgs，
        所以底部那排图标（复制/重新生成/删除）不会自动挂上 —— 这里补。 */
     renderMsgs();
@@ -5913,13 +5917,20 @@ function renderMsgs(): void {
   /* 走当前路径（带 id），不是走扁平数组 —— 翻页器和长按菜单都需要 id */
   for (const n of pathTo(t, t.leafId)) {
     if (n.role === 'tools') {
-      /* 工具调用那行小字（切屏回来也要在） */
+      /* 老数据里工具信息是独立节点，继续兼容着画 */
       const note = document.createElement('div');
       note.className = 'toolnote toolnote--plain';
       note.textContent = n.content;
       note.style.animation = 'none';
       box.appendChild(note);
       continue;
+    }
+    if (n.tools) {
+      const note = document.createElement('div');
+      note.className = 'toolnote toolnote--plain';
+      note.textContent = n.tools;
+      note.style.animation = 'none';
+      box.appendChild(note);
     }
     if (n.role === 'user') {
       const el = pushMsg('is-user', n.content, false);
