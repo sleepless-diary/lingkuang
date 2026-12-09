@@ -178,6 +178,34 @@ def main():
         step("⑥ 老数据当空会话", {"n": s["n"], "rendered": page.evaluate("() => document.querySelectorAll('#msgs .msg').length")},
              lambda d: d["n"] == 6 and d["rendered"] == 6)
 
+        # ⑦ 真发两轮（输入框 + 发送按钮）：一轮只能落一条回答
+        #    （第三百六十一轮前 `say()` 的 finally 又 push 了一次，
+        #     导致每轮结尾多一条一模一样的 assistant —— 于是「重新生成」看起来错位）
+        page.evaluate("() => window.__lkMs.clear()")
+
+        def ui_send(text, expect):
+            page.evaluate("""(t) => { const i = document.getElementById('say');
+                i.value = t; i.dispatchEvent(new Event('input', { bubbles: true }));
+                document.getElementById('send').click(); }""", text)
+            page.wait_for_function("() => window.__lkMs.tree().path.length === %d" % expect, timeout=30000)
+            page.wait_for_timeout(300)
+
+        ui_send("第一问", 2)
+        ui_send("第二问", 4)
+        s = snapshot()
+        step("⑦ 一轮只落一条回答", {"n": s["n"], "roles": s["roles"], "nodes": s["nodes"]},
+             lambda d: d["n"] == 4 and d["roles"] == ["user", "assistant", "user", "assistant"] and d["nodes"] == 4)
+
+        # ⑦b 重新生成最后一条：旧回答变成兄弟（在 nodes 里、不在 path 上），新回答 2/2
+        page.evaluate("""() => { const rows = [...document.querySelectorAll('#msgs .mfoot')];
+            rows[rows.length - 1].querySelector('[data-act="regen"]').click(); }""")
+        page.wait_for_function("() => document.querySelectorAll('#msgs .pager').length > 0", timeout=30000)
+        page.wait_for_timeout(500)
+        s = snapshot()
+        step("⑦b 最后一条重新生成：旧回答退成兄弟", {"n": s["n"], "pager": s["pager"], "nodes": s["nodes"],
+                                              "ai": s["ai"]},
+             lambda d: d["n"] == 4 and d["pager"] == ["2/2"] and d["nodes"] == 5 and len(d["ai"]) == 2)
+
         b.close()
 
 

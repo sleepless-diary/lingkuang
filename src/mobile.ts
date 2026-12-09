@@ -1126,10 +1126,48 @@ function msTree(sid: string): MsTree {
     }
     /* 兜一下脏 path：指向已删节点的 id 剔掉（不做这只是防御，正常不会出现） */
     const path = v.path.filter((id) => !!v.nodes[id]);
-    return path.length === v.path.length ? v : { ...v, path };
+    const t = path.length === v.path.length ? v : { ...v, path };
+    if (msDedupe(t)) {
+      raw[sid] = t;
+      try { localStorage.setItem(MS_HIST, JSON.stringify(raw)); } catch (e) { /* 满了 */ }
+    }
+    return t;
   } catch (e) {
     return EMPTY_TREE();
   }
+}
+
+/** 一次性清理：把「同一条回答存了两遍」并掉。
+ *
+ *  第三百六十一轮之前的 bug：`say()` 的 finally 又 push 了一次回答
+ *  （`sayDirect` 里已经 push 过），于是每轮结尾都多一条**内容完全一样**的 assistant 节点。
+ *  它的后果不是"多一行"那么简单 —— 点最后一条的「重新生成」时，截断只截掉后面那条，
+ *  被截掉后重复的那条就露出来了，看着像「老的一条还在、新回答冒到它下面」。
+ *
+ *  合并方式：后一条的孩子挂到前一条，`path` 里的 id 换成前一条，前一条继承 `preferred`。
+ */
+function msDedupe(t: MsTree): boolean {
+  let dirty = false;
+  const keepBy = new Map<string, MsNode>();
+  /* 按时间从早到晚走：先遇到的那条当保留者，后来的并进去。
+     ⚠️ 只并「同一瞬间连着存两次」的（<2 秒）。用户手动重新生成出来的两版之间
+     至少隔着等回答那几秒，不能当成重复并掉 —— 那样会白丢一个版本。 */
+  for (const n of Object.values(t.nodes).sort((a, b) => a.at - b.at)) {
+    if (n.role !== 'assistant' || !t.nodes[n.id]) continue;
+    const key = String(n.parent) + '\u0000' + n.content;
+    const keep = keepBy.get(key);
+    if (!keep) { keepBy.set(key, n); continue; }
+    if (n.at - keep.at > 2000) continue;
+    for (const c of Object.values(t.nodes)) if (c.parent === n.id) c.parent = keep.id;
+    if (keep.preferred === n.id) keep.preferred = n.preferred;
+    t.path = t.path.map((id) => (id === n.id ? keep.id : id));
+    delete t.nodes[n.id];
+    dirty = true;
+  }
+  if (!dirty) return false;
+  /* path 里可能连出同一个 id 两次（被留下的那条本来就在 path 上） */
+  t.path = t.path.filter((id, i) => id !== t.path[i - 1]);
+  return true;
 }
 
 /** 当前要显示的那条时间线（正序节点）。**渲染和上下文都走它**，不再从叶子回溯。 */
@@ -5469,13 +5507,16 @@ async function say(): Promise<void> {
         cut = buf.indexOf('\n\n');
       }
     }
+    /* 电脑那一轮回来的正文记进手机会话（不然下次拼历史就断了）。
+       ⚠️ 只在这个分支记！手机自己那条路 `sayDirect` 已经记过了；
+       原来放在 finally 里，于是**每轮都会存两条一模一样的回答**，
+       表现就是：点「重新生成」时那条重复的回答冒出来，看着像"底下的消息被重新生成"。 */
+    const reply = (ai?.textContent || '').trim();
+    if (reply && reply !== '…') msHistPush(sid, 'assistant', reply);
   } catch (err) {
     pushMsg('is-err', '出错：' + (err instanceof Error ? err.message : String(err)));
     ai?.remove();
   } finally {
-    /* 电脑那一轮回来的正文也记进手机会话（不然下次拼历史就断了） */
-    const reply = (ai?.textContent || '').trim();
-    if (reply && reply !== '…') msHistPush(sid, 'assistant', reply);
     busy = false;
     if (btn) btn.disabled = false;
   }
