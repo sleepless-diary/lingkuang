@@ -44,14 +44,14 @@ npm run apk:release    # release 签名（要发给别人才用）
 - 产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 19.5 MB）
   或 `.../apk/release/app-release.apk`。
 
-### release 签名（第三百六十七轮铺好，密钥要你点头才生成）
+### release 签名（密钥已生成）
 
 ```powershell
 npm run apk:keystore   # 跑一次：生成 .tools/keys/lingkuang-release.jks + android/keystore.properties
 npm run apk:release    # 之后每次打 release 包
 ```
 
-- 口令是随机 24 位，写在 `android/keystore.properties`（gitignored），**不在控制台打印**。
+- 口令是随机 24 位，写在 `android/app/keystore.properties`（gitignored），**不在控制台打印**。
 - 别名固定 `lingkuang`，密钥有效期 10000 天。
 - ⚠️ **密钥 + properties 要自己备份**（`.tools/` 不进仓库，也不上云）。丢了以后：
   老用户装不上新版本，只能卸载重装 —— 手机上的数据会一起没。
@@ -71,5 +71,6 @@ npm run apk:release    # 之后每次打 release 包
 - **安卓返回键**：还没接管（设计要求见 `OFFLINE-2026-12-07.md` §四点五）。
 - **真机验证**：本机没有模拟器/真机，只验到「构建成功 + manifest 正确 + 页面已打进 assets」。
 - **release 签名**：第三百六十七轮铺好、第三百六十八轮**已生成密钥**（`.tools/keys/lingkuang-release.jks` + `android/app/keystore.properties`）。`npm run apk:release` 出 `app-release.apk`（18.9 MB）。
+
 
 
