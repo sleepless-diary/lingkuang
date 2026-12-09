@@ -275,7 +275,18 @@ async function providerFetch(url: string, init: RequestInit = {}): Promise<Simpl
       text: async () => (typeof r.data === 'string' ? r.data : JSON.stringify(r.data)),
     };
   } catch (e) {
-    return fetch(url, init) as unknown as Promise<SimpleRes>;
+    return timedFetch(url, init, 60000);
+  }
+}
+
+/** 兜底的普通 fetch 也要有尽头：超时就抛错，别让界面一直吊着。 */
+async function timedFetch(url: string, init: RequestInit = {}, ms = 60000): Promise<SimpleRes> {
+  const ctl = new AbortController();
+  const timer = window.setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctl.signal }) as unknown as SimpleRes;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -5485,6 +5496,14 @@ async function sayDirect(
   ];
 
   const usedTools: string[] = [];
+  /* 等待要看得见：显示"在做什么 + 已经多少秒"。卡住时截一张图就能判断卡在哪一步。 */
+  const t0 = Date.now();
+  let phase = '请求中';
+  let typing = false;
+  const ticker = window.setInterval(() => {
+    if (!el || typing) return;
+    el.innerHTML = '<span class="tool-calling">' + phase + ' · ' + Math.round((Date.now() - t0) / 1000) + 's</span>';
+  }, 1000);
   let lastCallSig = '';      /* 上一轮要调的工具签名（死循环检测用） */
   let toolChars = 0;         /* 工具结果累计字数（预算闸） */
   /** 一次非流式请求（带自动重试）。
@@ -5567,7 +5586,8 @@ async function sayDirect(
   try {
     /* ── 工具循环（非流式，最多 MAX_ROUND 轮）── */
     for (let round = 0; round < MAX_ROUND; round++) {
-      if (el) el.innerHTML = '<span class="tool-calling">思考中…</span>';
+      phase = round === 0 ? '等模型回答' : '第 ' + (round + 1) + ' 轮';
+      if (el) el.innerHTML = '<span class="tool-calling">' + phase + ' · ' + Math.round((Date.now() - t0) / 1000) + 's</span>';
       let r: { text: string; think: string; calls: { name: string; args: Record<string, unknown> }[] };
       try {
         r = await call(true);
@@ -5638,6 +5658,7 @@ async function sayDirect(
     acc = stripToolNoise(acc);
 
     /* ── 逐字打出来（有打字感，不靠 SSE）── */
+    typing = true;
     const full = acc;
     acc = '';
     const step = Math.max(1, Math.ceil(full.length / 120));
@@ -5673,6 +5694,7 @@ async function sayDirect(
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
   } finally {
+    window.clearInterval(ticker);
     scrollBox?.removeEventListener('scroll', onScroll);
   }
 }
