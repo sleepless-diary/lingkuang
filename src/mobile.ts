@@ -4755,7 +4755,14 @@ function runTool(name: string, args: Record<string, unknown>): string {
  * 注意：工具调用那几轮**不流式渲染**（边流边解析 tool_calls 太容易出错），
  *      最后一轮纯文本时才走流式。
  */
-const MAX_ROUND = 6;      /* 第三百四十轮：3 轮常常只够翻目录，读正文就没轮次了 */
+/* 工具循环上限。
+ * 第三百四十六轮：6 轮太紧（用户实测撞到过「调了 12 次工具还在要」），放到 20。
+ * 但光放开轮数会纵容它绕圈 —— 所以同时加两道闸：
+ *   · 连续两次「同一个工具 + 同样参数」= 死循环，立刻停
+ *   · 工具结果累计超过 TOOL_CHAR_BUDGET 字 = 上下文要爆了，停
+ * 这样「想翻十层目录」能翻，但「原地打转」绕不出去。 */
+const MAX_ROUND = 20;
+const TOOL_CHAR_BUDGET = 60000;
 
 
 
@@ -4875,6 +4882,8 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
   ];
 
   const usedTools: string[] = [];
+  let lastCallSig = '';      /* 上一轮要调的工具签名（死循环检测用） */
+  let toolChars = 0;         /* 工具结果累计字数（预算闸） */
   /** 一次非流式请求（带自动重试）。
    *
    *  ⚠️ 为什么要重试：手机切到别的 app 再回来，WiFi 常常已经休眠过一轮，
@@ -4978,6 +4987,15 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
          所以这里**故意不存文本**，留给下面「逼它回答」那条路。 */
       if (round === MAX_ROUND - 1) break;
 
+      /* ★ 死循环检测：这次要调的东西，跟上一轮**一模一样** ⇒ 它原地打转了，停。
+         （比对「工具名 + 参数 JSON」的拼接，顺序无关的差别不管 —— 够用了） */
+      const sig = r.calls.map((c) => c.name + ':' + JSON.stringify(c.args)).sort().join('|');
+      if (sig === lastCallSig) {
+        acc = acc || '（这个工具我已经查过了，结果在上面 —— 直接回答吧。）';
+        break;
+      }
+      lastCallSig = sig;
+
       /* 要工具：报个状态，跑掉，把结果塞回对话 */
       if (el) {
         el.innerHTML = `<span class="tool-calling">调用 ${[...new Set(r.calls.map((c) => c.name))].join('、')}…</span>`;
@@ -4987,9 +5005,14 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
       for (const c of r.calls) {
         usedTools.push(c.name);
         const out = runTool(c.name, c.args);
+        toolChars += out.length;
         outs.push(`【工具 ${c.name} 的结果】\n${out}`);
       }
       msgs.push({ role: 'user', content: outs.join('\n\n') });
+      if (toolChars > TOOL_CHAR_BUDGET) {
+        acc = acc || '（这一轮查的资料已经够多了，直接基于上面的内容回答。）';
+        break;
+      }
     }
     if (!acc.trim()) {
       /* 模型一直要工具、不肯直接答 —— 那就**不给工具**再问一次，逼它出正文。 */
