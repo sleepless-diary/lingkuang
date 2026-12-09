@@ -1018,7 +1018,6 @@ const MS_HIST = 'lk-m-hist';
  *  ⚠️ 没有 tokenizer，按"1 token ≈ 1.5 个汉字"粗算（中文多；纯英文会偏保守，宁可多留）。 */
 const MS_KEEP_RATIO = 0.25;
 const MS_CHARS_PER_TOKEN = 1.5;
-const MS_MSG_MAX = 400;             /* 条数硬上限，只防 localStorage 爆 */
 const MS_SUM = 'lk-m-sum';          /* { [sid]: 摘要正文 } */
 
 /** 这个模型的上下文窗口（token）。常见的几个写死，认不出就给 64k。 */
@@ -1063,12 +1062,123 @@ function msList(): MsSession[] {
 function msSaveList(list: MsSession[]): void {
   try { localStorage.setItem(MS_KEY, JSON.stringify(list)); } catch (e) { /* 无痕 */ }
 }
+/** 一条消息节点（树的一格）。 */
+interface MsNode {
+  id: string;
+  role: string;
+  content: string;
+  reasoning?: string;
+  /** 上一条是谁。根消息是 null */
+  parent: string | null;
+  /** 按时间递增，用来给兄弟排序 */
+  at: number;
+}
+
+/** 一个会话的历史：一棵树 + 当前停在哪个叶子。 */
+interface MsTree {
+  v: 2;
+  nodes: Record<string, MsNode>;
+  rootId: string | null;
+  leafId: string | null;
+}
+
+/* ──────────────────────────────────────────────────────────────
+   为什么是树（第三百四十七轮）
+
+   「重新生成」和「修改我的消息」本质是**同一个操作**：在某个父节点下再挂一个
+   孩子，然后把当前指针挪过去。
+     · 重新生成  = 给 assistant 的父节点再加一个 assistant
+     · 修改消息  = 给 user 的父节点再加一个 user（然后重新生成回答）
+   扁平数组做不到，因为它没有「哪条接在哪条后面」的信息。
+   ────────────────────────────────────────────────────────────── */
+
+function newNodeId(): string {
+  return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+const EMPTY_TREE = (): MsTree => ({ v: 2, nodes: {}, rootId: null, leafId: null });
+
+/** 老数据（扁平数组）串成一条单链。只在第一次读到时做一次。 */
+function migrateFlat(arr: { role: string; content: string; reasoning?: string }[]): MsTree {
+  const t = EMPTY_TREE();
+  let prev: string | null = null;
+  for (let i = 0; i < arr.length; i++) {
+    const m = arr[i];
+    const id = 'n' + i.toString(36) + Math.random().toString(36).slice(2, 5);
+    t.nodes[id] = {
+      id, role: String(m.role || 'user'), content: String(m.content || ''),
+      ...(m.reasoning ? { reasoning: String(m.reasoning) } : {}),
+      parent: prev, at: i,
+    };
+    if (!prev) t.rootId = id;
+    prev = id;
+  }
+  t.leafId = prev;
+  return t;
+}
+
+/** 读某个会话的树（自动迁移老数据；坏数据返回空树）。 */
+function msTree(sid: string): MsTree {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MS_HIST) || '{}') as Record<string, unknown>;
+    const v = raw[sid];
+    if (!v) return EMPTY_TREE();
+    if (Array.isArray(v)) {
+      const t = migrateFlat(v as { role: string; content: string; reasoning?: string }[]);
+      raw[sid] = t;
+      try { localStorage.setItem(MS_HIST, JSON.stringify(raw)); } catch (e) { /* 满了 */ }
+      return t;
+    }
+    const t = v as MsTree;
+    if (!t.nodes || typeof t.nodes !== 'object') return EMPTY_TREE();
+    return t;
+  } catch (e) {
+    return EMPTY_TREE();
+  }
+}
+
+/** 写回某个会话的树。 */
+function msTreeSave(sid: string, t: MsTree): void {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MS_HIST) || '{}') as Record<string, unknown>;
+    raw[sid] = t;
+    localStorage.setItem(MS_HIST, JSON.stringify(raw));
+  } catch (e) { /* 失败不影响当前会话 */ }
+}
+
+/** 从某个节点往上回溯到根，得到一条路径（正序）。 */
+function pathTo(t: MsTree, id: string | null): MsNode[] {
+  const out: MsNode[] = [];
+  let cur = id;
+  const seen = new Set<string>();
+  while (cur && t.nodes[cur] && !seen.has(cur)) {
+    seen.add(cur);
+    out.push(t.nodes[cur]);
+    cur = t.nodes[cur].parent;
+  }
+  return out.reverse();
+}
+
+/** 同一个父节点下的所有孩子，按时间排序。 */
+function siblingsOf(t: MsTree, parent: string | null): MsNode[] {
+  return Object.values(t.nodes).filter((n) => n.parent === parent).sort((a, b) => a.at - b.at);
+}
+
+/** **兼容层**：仍然返回「当前路径」的扁平数组。上层几十处调用都靠这个形状。 */
 function msHist(): Record<string, { role: string; content: string; reasoning?: string }[]> {
   try {
-    const o = JSON.parse(localStorage.getItem(MS_HIST) || '{}');
-    return o && typeof o === 'object' ? o : {};
+    const raw = JSON.parse(localStorage.getItem(MS_HIST) || '{}') as Record<string, unknown>;
+    const out: Record<string, { role: string; content: string; reasoning?: string }[]> = {};
+    for (const sid of Object.keys(raw)) {
+      const t = msTree(sid);
+      out[sid] = pathTo(t, t.leafId).map((n) => ({
+        role: n.role, content: n.content, ...(n.reasoning ? { reasoning: n.reasoning } : {}),
+      }));
+    }
+    return out;
   } catch (e) { return {}; }
 }
+
 function msHistPush(
   id: string,
   role: 'user' | 'assistant',
@@ -1076,28 +1186,113 @@ function msHistPush(
   reasoning?: string,
 ): void {
   if (!id) return;
-  const all = msHist();
-  const arr = all[id] || [];
-  /* 思考内容也要存 —— 不存的话切屏重画只剩正文，那条「◌ 思考」就没了。 */
-  arr.push({ role, content: content.slice(0, 4000), ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}) });
-  /* 硬上限只防 localStorage 爆：先按 2 倍预算裁（给压缩留余量），再卡条数 */
-  const budget = keepBudgetChars() * 2;
-  let kept = arr.slice(-MS_MSG_MAX);
-  if (budget > 0) {
-    let sum = 0;
-    let cut = 0;
-    for (let i = kept.length - 1; i >= 0; i--) {
-      sum += String(kept[i].content || '').length;
-      if (sum > budget) { cut = i + 1; break; }
-    }
-    if (cut > 0) kept = kept.slice(cut);
-  }
-  all[id] = kept;
-  try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满了就算了 */ }
+  const t = msTree(id);
+  const node: MsNode = {
+    id: newNodeId(),
+    role: String(role),
+    /* 思考内容也要存 —— 不存的话切屏重画只剩正文 */
+    content: content.slice(0, 4000),
+    ...(reasoning ? { reasoning: reasoning.slice(0, 4000) } : {}),
+    parent: t.leafId,
+    at: Date.now(),
+  };
+  t.nodes[node.id] = node;
+  if (!t.rootId) t.rootId = node.id;
+  t.leafId = node.id;
+  msTreeSave(id, t);
+
   const list = msList();
   const hit = list.find((x) => x.id === id);
-  if (hit) { hit.count = (all[id] || []).length; msSaveList(list); }
+  if (hit) { hit.count = pathTo(t, t.leafId).length; msSaveList(list); }
 }
+
+/* ── 树形操作 ── */
+
+
+
+/** 把回答写进指定节点。 */
+function msSetNodeContent(sid: string, nodeId: string, content: string, reasoning?: string): void {
+  const t = msTree(sid);
+  const n = t.nodes[nodeId];
+  if (!n) return;
+  n.content = content.slice(0, 4000);
+  if (reasoning) n.reasoning = reasoning.slice(0, 4000);
+  else delete n.reasoning;
+  msTreeSave(sid, t);
+}
+
+
+/** 切到同一父节点下的第 k 个兄弟（循环），并一路走到最深的活后代。 */
+function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
+  const t = msTree(sid);
+  const n = t.nodes[nodeId];
+  if (!n) return false;
+  const list = siblingsOf(t, n.parent);
+  if (list.length < 2) return false;
+  let i = list.findIndex((x) => x.id === nodeId);
+  if (i < 0) return false;
+  i = (i + delta + list.length) % list.length;
+  let cur = list[i];
+  for (;;) {
+    const kids = siblingsOf(t, cur.id);
+    if (!kids.length) break;
+    cur = kids[kids.length - 1];
+  }
+  t.leafId = cur.id;
+  if (!t.rootId) t.rootId = cur.id;
+  msTreeSave(sid, t);
+  return true;
+}
+
+/** 删掉某一轮（whole = 删 assistant 时连它的 user 一起删），连同整条后代枝。 */
+function msDeleteTurn(sid: string, nodeId: string, whole: boolean): boolean {
+  const t = msTree(sid);
+  const n = t.nodes[nodeId];
+  if (!n) return false;
+  let top = n;
+  if (whole && n.role === 'assistant' && n.parent && t.nodes[n.parent]) top = t.nodes[n.parent];
+
+  const kill = new Set<string>();
+  const walk = (id: string): void => {
+    if (kill.has(id)) return;
+    kill.add(id);
+    for (const c of Object.values(t.nodes)) if (c.parent === id) walk(c.id);
+  };
+  walk(top.id);
+
+  const parentOfTop = top.parent;
+  for (const id of kill) delete t.nodes[id];
+
+  let leaf: string | null = parentOfTop;
+  while (leaf && !t.nodes[leaf]) leaf = null;   /* 父也没了就清空 */
+  if (leaf) {
+    let cur: string = leaf;
+    for (;;) {
+      const kids = siblingsOf(t, cur);
+      if (!kids.length) break;
+      cur = kids[kids.length - 1].id;
+    }
+    leaf = cur;
+  }
+  t.leafId = leaf;
+  t.rootId = leaf ? pathTo(t, leaf)[0].id : null;
+  msTreeSave(sid, t);
+
+  const list = msList();
+  const hit = list.find((x) => x.id === sid);
+  if (hit) { hit.count = pathTo(t, t.leafId).length; msSaveList(list); }
+  return true;
+}
+
+/** 压缩用：丢掉当前路径最前面 n 条（顺带把树压成单链，分支不要了）。 */
+function msDropPathHead(sid: string, n: number): void {
+  const t = msTree(sid);
+  const path = pathTo(t, t.leafId).slice(Math.max(0, n));
+  msTreeSave(sid, migrateFlat(path.map((p) => ({
+    role: p.role, content: p.content, ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+  }))));
+}
+
 function msSums(): Record<string, string> {
   try {
     const o = JSON.parse(localStorage.getItem(MS_SUM) || '{}');
@@ -1157,14 +1352,11 @@ async function compactSession(sid: string): Promise<void> {
     const text = String(data?.choices?.[0]?.message?.content || '').trim();
     if (!text) return;
     /* 期间可能又来了新消息：按"前面这几条"切掉，不按长度重算 */
-    const now = msHist();
-    const cur = now[sid] || [];
-    now[sid] = cur.slice(Math.min(dropped.length, cur.length));
-    try { localStorage.setItem(MS_HIST, JSON.stringify(now)); } catch (e) { /* 算了 */ }
+    msDropPathHead(sid, Math.min(dropped.length, (msHist()[sid] || []).length));
     msSetSum(sid, text.slice(0, 2400));
     const list = msList();
     const hit = list.find((x) => x.id === sid);
-    if (hit) { hit.count = (now[sid] || []).length; msSaveList(list); }
+    if (hit) { hit.count = (msHist()[sid] || []).length; msSaveList(list); }
   } catch (e) { /* 压不动就算了，下一轮再试；绝不能因为摘要失败影响聊天 */ }
 }
 
@@ -4823,7 +5015,14 @@ function stripToolNoise(t: string): string {
     .trim();
 }
 
-async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, images: string[] = []): Promise<void> {
+async function sayDirect(
+  raw: string,
+  ctx: string,
+  ai: HTMLElement | null,
+  images: string[] = [],
+  /** 重新生成时：把回答写进这个节点，而不是新建一条 */
+  writeTo?: string,
+): Promise<void> {
   const cfg = loadCfg();
   if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) {
     ai?.remove();
@@ -5073,7 +5272,8 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
         }
       }
     }
-    msHistPush(sid, 'assistant', accStore, think || undefined);
+    if (writeTo) msSetNodeContent(sid, writeTo, accStore, think || undefined);
+    else msHistPush(sid, 'assistant', accStore, think || undefined);
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
@@ -5210,16 +5410,14 @@ function openSessMenu(anchor: HTMLElement, id: string, name: string, mine: boole
       }
       if (act === 'copy') {
         /* 复制的是这段对话本身；电脑那份的正文不在这边，只能复制个空壳 */
-        const all = msHist();
-        const src = mine ? (all[id] || []) : [];
         const s = msNew(name + ' 副本');
-        if (src.length) {
-          all[s.id] = JSON.parse(JSON.stringify(src));
-          try { localStorage.setItem(MS_HIST, JSON.stringify(all)); } catch (e) { /* 满 */ }
+        if (mine) {
+          /* 整棵树一起复制（连历史分支），不是只复制当前路径 */
+          msTreeSave(s.id, JSON.parse(JSON.stringify(msTree(id))) as MsTree);
         }
         const list = msList();
         const hit = list.find((x) => x.id === s.id);
-        if (hit) { hit.count = src.length; msSaveList(list); }
+        if (hit) { hit.count = (msHist()[s.id] || []).length; msSaveList(list); }
         renderSessDrawer();
         return;
       }
@@ -5376,58 +5574,250 @@ function bindAiLinks(root: HTMLElement): void {
 
 /** 把当前手机会话的历史画回气泡区（第二百零七轮：刷新后原来是一片空白）。
  *  只吃 localStorage 里那份，电脑那边的历史不往这边拉 —— 两边本来就是分开的。 */
+/** `<m/n>` 翻页器：只有兄弟多于 1 个才出现。
+ *  m = 当前是第几个，n = 一共几个；左右箭头循环（到 n/n 再往右回 1/n）。 */
+function pagerHtml(n: MsNode, t: MsTree): string {
+  const sib = siblingsOf(t, n.parent);
+  if (sib.length < 2) return '';
+  const idx = sib.findIndex((x) => x.id === n.id) + 1;
+  return `<div class="pager" data-pager-for="${n.id}">`
+    + `<button class="pager__b" data-pager="-1" data-nid="${n.id}" aria-label="上一版">‹</button>`
+    + `<span class="pager__n">${idx}/${sib.length}</span>`
+    + `<button class="pager__b" data-pager="1" data-nid="${n.id}" aria-label="下一版">›</button>`
+    + `</div>`;
+}
+
+/** 一闪而过的小提示（复制成功、已删除之类）。
+ *  跟 showUndoToast 不共用：那个带「撤销」按钮、要占位，这个纯通知。 */
+let toastEl: HTMLElement | null = null;
+let toastTimer = 0;
+function toast(text: string): void {
+  const chat = document.getElementById('chat');
+  const host: HTMLElement = (chat && chat.classList.contains('is-on') ? chat : document.body) as HTMLElement;
+  toastEl?.remove();
+  const el = document.createElement('div');
+  el.className = 'lktoast';
+  el.textContent = text;
+  host.appendChild(el);
+  toastEl = el;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    el.classList.add('is-out');
+    window.setTimeout(() => { el.remove(); if (toastEl === el) toastEl = null; }, 220);
+  }, 1400) as unknown as number;
+}
+
+/* ──────────────────────────────────────────────────────────────
+   消息长按菜单（第三百四十七轮）
+
+   DeepSeek 移动端那套的阉割版：长按 → 整块菜单（复制 / 选择文本 /
+   重新生成 / 删除），不要点赞朗读分享那些。
+   默认 `user-select: none`，点「选择文本」才临时放开 —— 两个需求不冲突。
+   ────────────────────────────────────────────────────────────── */
+
+let msgMenuEl: HTMLElement | null = null;
+
+function closeMsgMenu(): void {
+  msgMenuEl?.remove();
+  msgMenuEl = null;
+  document.querySelectorAll<HTMLElement>('.msg.is-selecting').forEach((x) => x.classList.remove('is-selecting'));
+  try { window.getSelection()?.removeAllRanges(); } catch (e) { /* 忽略 */ }
+}
+
+function openMsgMenu(nid: string, x: number, y: number): void {
+  closeMsgMenu();
+  const t = msTree(sessionId);
+  const n = t.nodes[nid];
+  if (!n) return;
+  const isUser = n.role === 'user';
+
+  const el = document.createElement('div');
+  el.className = 'mmenu';
+  el.innerHTML = [
+    '<button data-act="copy">复制</button>',
+    '<button data-act="select">选择文本</button>',
+    !isUser ? '<button data-act="regen">重新生成</button>' : '',
+    '<button data-act="del" class="is-danger">删除</button>',
+  ].filter(Boolean).join('');
+  document.body.appendChild(el);
+  msgMenuEl = el;
+
+  const w = el.offsetWidth || 150;
+  const h = el.offsetHeight || 180;
+  const left = Math.max(8, Math.min(x - w / 2, window.innerWidth - w - 8));
+  const top = y + h + 24 > window.innerHeight ? Math.max(8, y - h - 10) : y + 10;
+  el.style.left = left + 'px';
+  el.style.top = top + 'px';
+
+  el.querySelectorAll<HTMLElement>('button').forEach((b) => {
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const act = b.dataset.act;
+      closeMsgMenu();
+      if (act === 'copy') {
+        void navigator.clipboard?.writeText(n.content).then(() => toast('已复制')).catch(() => toast('复制失败'));
+        return;
+      }
+      if (act === 'select') {
+        const node = document.querySelector<HTMLElement>(`.msg[data-nid="${nid}"]`);
+        if (!node) return;
+        node.classList.add('is-selecting');
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        toast('已选中，可直接复制');
+        return;
+      }
+      if (act === 'regen') { void doRegenerate(nid); return; }
+      if (act === 'del') {
+        askConfirm('删掉这一轮？这条和它后面的都会没。', () => {
+          msDeleteTurn(sessionId, nid, true);
+          renderMsgs();
+          toast('已删除');
+        });
+      }
+    });
+  });
+
+  setTimeout(() => {
+    const off = (ev: MouseEvent): void => {
+      if (msgMenuEl && !msgMenuEl.contains(ev.target as Node)) {
+        closeMsgMenu();
+        document.removeEventListener('click', off);
+      }
+    };
+    document.addEventListener('click', off);
+  }, 0);
+}
+
+/** 重新生成某一条 AI 回答：在它的父节点下再挂一个空 assistant，然后重跑。 */
+async function doRegenerate(nid: string): Promise<void> {
+  if (busy) { toast('正在回答，等这轮说完'); return; }
+  const t = msTree(sessionId);
+  const n = t.nodes[nid];
+  if (!n) return;
+  if (n.role !== 'assistant') { toast('只有 AI 的回答能重新生成'); return; }
+
+  const parent = n.parent;
+  const ask = parent ? String(t.nodes[parent]?.content || '') : '';
+
+  const newId = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  t.nodes[newId] = { id: newId, role: 'assistant', content: '', parent, at: Date.now() };
+  t.leafId = newId;
+  msTreeSave(sessionId, t);
+
+  renderMsgs();
+  const ai = pushMsg('is-ai', '');
+  busy = true;
+  try {
+    await sayDirect(ask, '', ai, [], newId);
+  } finally {
+    busy = false;
+    renderMsgs();
+  }
+}
+
+/** 给 `#msgs` 挂长按 + 翻页点击（只挂一次）。 */
+function bindMsgGestures(box: HTMLElement): void {
+  if (box.dataset.gestures === '1') return;
+  box.dataset.gestures = '1';
+
+  let timer = 0;
+  let startX = 0;
+  let startY = 0;
+  let target: HTMLElement | null = null;
+
+  const cancel = (): void => {
+    if (timer) { clearTimeout(timer); timer = 0; }
+    target = null;
+  };
+
+  box.addEventListener('pointerdown', (ev) => {
+    const el = (ev.target as HTMLElement).closest<HTMLElement>('.msg[data-nid]');
+    if (!el) return;
+    cancel();
+    target = el;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    timer = window.setTimeout(() => {
+      timer = 0;
+      if (target) openMsgMenu(String(target.dataset.nid), startX, startY);
+    }, 480) as unknown as number;
+  }, { passive: true });
+
+  box.addEventListener('pointermove', (ev) => {
+    if (!timer) return;
+    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) cancel();
+  }, { passive: true });
+  box.addEventListener('pointerup', cancel, { passive: true });
+  box.addEventListener('pointercancel', cancel, { passive: true });
+
+  box.addEventListener('click', (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-pager]');
+    if (!b) return;
+    ev.stopPropagation();
+    const nid = String(b.dataset.nid || '');
+    const delta = Number(b.dataset.pager) || 0;
+    if (!nid || !delta) return;
+    if (msSwitchSibling(sessionId, nid, delta)) renderMsgs();
+  });
+}
+
 function renderMsgs(): void {
   const box = document.getElementById('msgs');
   if (!box) return;
+  bindMsgGestures(box);
   box.innerHTML = '';
-  /* 去重：历史里万一存了相邻两条一样的（重试 / 兜底那次重复 push），只画一条。
-     用户 2026-12-08 报「切屏后消息显示两遍」。 */
-  const raw = (msHist()[sessionId] || []);
-  const arr = raw.filter((m, i) => {
-    if (i === 0) return true;
-    const prev = raw[i - 1];
-    return !(prev.role === m.role && prev.content === m.content);
-  });
-  for (const m of arr) {
-    if (m.role === 'user') { pushMsg('is-user', m.content, false); continue; }
-    if (m.role === 'tools') {
+
+  const t = msTree(sessionId);
+  /* 走当前路径（带 id），不是走扁平数组 —— 翻页器和长按菜单都需要 id */
+  for (const n of pathTo(t, t.leafId)) {
+    if (n.role === 'tools') {
       /* 工具调用那行小字（切屏回来也要在） */
       const note = document.createElement('div');
       note.className = 'toolnote toolnote--plain';
-      note.textContent = m.content;
-      note.style.animation = 'none';      /* 重画历史不播进场（同一批一起闪很吵） */
+      note.textContent = n.content;
+      note.style.animation = 'none';
       box.appendChild(note);
       continue;
     }
-    /* ⚠️ 有些供应商会把 reasoning 也塞进 content（或者我们某次兜底把 think 拼进了正文），
-       于是折叠条下面又重复一遍思考。这里按"思考开头 30 字"去重，宁可多剥一次也别重复。 */
+    if (n.role === 'user') {
+      const el = pushMsg('is-user', n.content, false);
+      if (el) el.dataset.nid = n.id;
+      box.insertAdjacentHTML('beforeend', pagerHtml(n, t));
+      continue;
+    }
+    /* ⚠️ 有些供应商会把 reasoning 也塞进 content，于是折叠条下面又重复一遍思考。
+       按"思考开头 30 字"去重，宁可多剥一次也别重复。 */
     const deThink = (txt: string, think?: string): string => {
-      const t = String(think || '').trim();
-      if (!t) return txt;
-      const head = t.slice(0, 30);
+      const th = String(think || '').trim();
+      if (!th) return txt;
+      const head = th.slice(0, 30);
       if (!head) return txt;
       const i = txt.indexOf(head);
       if (i < 0) return txt;
-      /* 只剥"整段就是这段思考"的情况：从 i 到 i+思考长度附近 */
-      const end = i + t.length;
+      const end2 = i + th.length;
       const before = txt.slice(0, i);
-      const after = txt.slice(Math.min(txt.length, end));
-      if (before.trim() && before.trim().length > 2) return before + after;   /* 前面还有真正文 */
+      const after = txt.slice(Math.min(txt.length, end2));
+      if (before.trim() && before.trim().length > 2) return before + after;
       return after;
     };
-    const clean = stripToolNoise(deThink(m.content, m.reasoning));
+    const clean = stripToolNoise(deThink(n.content, n.reasoning));
     if (!clean.trim()) continue;
     const el = pushMsg('is-ai', '', false);
     if (el) {
       el.classList.add('doc');
-      /* 思考折叠条也要还原（切屏回来才跟刚说完时一样） */
-      const th = m.reasoning
-        ? `<details class="think"><summary>思考 · ${escapeHtml(m.reasoning.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
-          + `<div class="think__body">${escapeHtml(m.reasoning)}</div></details>`
+      el.dataset.nid = n.id;
+      const th = n.reasoning
+        ? `<details class="think"><summary>思考 · ${escapeHtml(n.reasoning.split('\n').find((x) => x.trim()) || '…').slice(0, 40)}</summary>`
+          + `<div class="think__body">${escapeHtml(n.reasoning)}</div></details>`
         : '';
       el.innerHTML = th + renderAi(clean);
       bindAiLinks(el);
     }
+    box.insertAdjacentHTML('beforeend', pagerHtml(n, t));
   }
   box.scrollTop = box.scrollHeight;
 }
