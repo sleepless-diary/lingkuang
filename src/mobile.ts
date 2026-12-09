@@ -5760,9 +5760,14 @@ function bindMsgGestures(box: HTMLElement): void {
      但「选择文本」那步要允许原生菜单（复制/全选就在里面），所以按 is-selecting 放行。 */
   box.addEventListener('contextmenu', (ev) => {
     const sel = (ev.target as HTMLElement).closest<HTMLElement>('.msg.is-selecting');
-    if (sel) return;                       /* 正在选字：让原生菜单出来 */
+    if (sel) return;                       /* 正在选字：让原生菜单出来（复制/全选在里面） */
+    const el = (ev.target as HTMLElement).closest<HTMLElement>('.msg[data-nid]');
     ev.preventDefault();
+    if (el) openMsgMenu(String(el.dataset.nid), ev.clientX, ev.clientY);
   });
+
+  /* 桌面浏览器 / 支持 hover 的设备没有 contextmenu 长按：保留定时器兜底，
+     但阈值放到 520ms，跟手机长按的手感对齐。 */
 
   box.addEventListener('click', (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-pager]');
