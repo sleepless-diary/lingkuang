@@ -1579,7 +1579,7 @@ async function tidyMemo(cfg: AiCfg): Promise<void> {
   if (m.memory.length + open.length < 6) return;
   const prompt = '下面是我的「记忆」和「待讨论」。请去重、合并同类、把明显过时的删掉。'
     + '只输出 JSON，不要解释：{"memory":["…"],"todo":["…"]}'
-    + '（memory 最多 8 条、todo 最多 10 条，每条 60 字以内）\n\n'
+    + '（保持精炼，但别丢重要信息；原文能合并的就合并成一条）\n\n'
     + '记忆：\n' + m.memory.map((x) => '- ' + x).join('\n')
     + '\n\n待讨论：\n' + open.map((x) => '- ' + x.text).join('\n');
   try {
@@ -1601,13 +1601,13 @@ async function tidyMemo(cfg: AiCfg): Promise<void> {
     const j = JSON.parse(hit[0]) as { memory?: unknown[]; todo?: unknown[] };
     const next = loadMemo();
     if (Array.isArray(j.memory)) {
-      next.memory = j.memory.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 8);
+      next.memory = j.memory.map((x) => String(x)).filter(Boolean);
     }
     if (Array.isArray(j.todo)) {
       const done = next.todo.filter((t) => t.done);
       const fresh = j.todo.map((x, i) => ({
         id: 'td' + Date.now().toString(36) + i,
-        text: String(x).slice(0, 200),
+        text: String(x),
         done: false,
       })).filter((t) => t.text);
       next.todo = done.concat(fresh);
@@ -2815,7 +2815,7 @@ function openMemoPanel(): void {
     body.innerHTML = `
       <p class="cfglab">正在讨论</p>
       <div style="${rowStyle}"><span style="${txtStyle}">${m.thread ? escapeHtml(m.thread) : '<span style="opacity:.5">（现在没在讨论什么）</span>'}</span><button class="plain" id="mo-thread" style="${btnStyle}">改</button></div>
-      <p class="cfglab">记忆 · ${m.memory.length}/10</p>
+      <p class="cfglab">记忆 · ${m.memory.length} 条</p>
       ${m.memory.map((x, i) => `<div style="${rowStyle}"><span style="${txtStyle}">${escapeHtml(x)}</span><button class="plain" data-delmem="${i}" style="${btnStyle}">删</button></div>`).join('') || '<p class="cfghint" style="margin:8px 0">还没有记东西。</p>'}
       <div style="padding:10px 0"><button class="plain" id="mo-addmem" style="${btnStyle}">＋ 记一条</button></div>
       <p class="cfglab">待讨论 · ${open.length} 条</p>
@@ -2863,8 +2863,7 @@ function openMemoPanel(): void {
       am.onclick = () => {
         askLong('记一条', '', (v) => {
           const m2 = loadMemo();
-          if (m2.memory.length >= 10) m2.memory.shift();
-          m2.memory.push(v.slice(0, 200));
+          m2.memory.push(v);
           saveMemo(m2);
           paint();
         });
@@ -2875,7 +2874,7 @@ function openMemoPanel(): void {
       at.onclick = () => {
         askLong('加一条待讨论', '', (v) => {
           const m2 = loadMemo();
-          m2.todo.push({ id: 'td' + Date.now().toString(36), text: v.slice(0, 200), done: false });
+          m2.todo.push({ id: 'td' + Date.now().toString(36), text: v, done: false });
           saveMemo(m2);
           paint();
         });
@@ -5235,21 +5234,19 @@ function runTool(name: string, args: Record<string, unknown>): string {
     const m = loadMemo();
     if (kind === 'thread') {
       if (!text) return 'text 是空的。';
-      m.thread = text.slice(0, 300);
+      m.thread = text;
       saveMemo(m);
       return '正在讨论已更新。';
     }
     if (kind === 'memory') {
       if (!text) return 'text 是空的。';
-      if (m.memory.length >= 10) m.memory.shift();          /* 满了丢最旧的 */
-      m.memory.push(text.slice(0, 200));
+      m.memory.push(text);
       saveMemo(m);
-      return `记住了（记忆 ${m.memory.length}/10）。`;
+      return `记住了（记忆 ${m.memory.length} 条）。`;
     }
     if (kind === 'todo') {
       if (!text) return 'text 是空的。';
-      if (m.todo.filter((t) => !t.done).length >= 30) return '待讨论太多了（30 条），先勾掉几条。';
-      m.todo.push({ id: 'td' + Date.now().toString(36), text: text.slice(0, 200), done: false });
+      m.todo.push({ id: 'td' + Date.now().toString(36), text, done: false });
       saveMemo(m);
       return `记下了（待讨论 ${m.todo.filter((t) => !t.done).length} 条）。`;
     }
