@@ -681,6 +681,113 @@ function reconRowsHtml(rows: ReconRow[]): string {
 /** 对账那一块最后一句回执（推完之后重画会把它冲掉，所以记在外面，重画时补回去） */
 let reconNote = '';
 
+/** 让 AI 决定"两边都改过"的每一条用哪边：把名字 + 两边正文的片段丢过去，它回 JSON。
+ *  选手机的 → 一起推给电脑；选电脑的 → 拿电脑那份覆盖手机本地。 */
+async function askAIRecon(btn: HTMLButtonElement): Promise<void> {
+  const cfg = loadCfg();
+  if (!cfg.apiKey || !cfg.baseUrl || !cfg.model) { pushMsg('is-err', '没配 AI：设置里填 Key 再让它挑'); return; }
+  const d = await reconDiff();
+  if (!d.phone || !d.desk || !d.both.length) return;
+  const pm = entryMapOf(d.phone);
+  const dm = entryMapOf(d.desk);
+  const lines = d.both.slice(0, 12).map((r, i) => {
+    const a = pm.get(r.id);
+    const b = dm.get(r.id);
+    const clip = (t?: string): string => String(t || '').replace(/\s+/g, ' ').slice(0, 120);
+    return `${i + 1}. 「${r.name}」\n   手机：${clip(a?.text)}\n   电脑：${clip(b?.text)}`;
+  });
+  btn.disabled = true;
+  btn.textContent = 'AI 正在挑……';
+  const prompt = '下面是同一条设定在手机和电脑上的两个版本。挑出每一处**该保留哪个**：'
+    + '拿不定的就按"谁的内容更完整/更新"来判。只输出 JSON 数组，不要解释，格式：'
+    + '[{"i":1,"pick":"phone"|"desk"}]\n\n' + lines.join('\n');
+  try {
+    const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [{ role: 'system', content: '你是合并器，只输出 JSON 数组。' }, { role: 'user', content: prompt }],
+        stream: false,
+        max_tokens: 400,
+      }),
+    });
+    if (!res.ok) { btn.textContent = 'AI 没回（' + res.status + '）'; btn.disabled = false; return; }
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const txt = String(data?.choices?.[0]?.message?.content || '');
+    const m = /\[[\s\S]*\]/.exec(txt);
+    const picks = m ? (JSON.parse(m[0]) as { i: number; pick: string }[]) : [];
+    if (!picks.length) { btn.textContent = 'AI 回的东西看不懂，再试一次'; btn.disabled = false; return; }
+    /* 落地：选 phone 的推过去；选 desk 的把电脑那份抄进手机 */
+    const toPush: ReconRow[] = [];
+    const toPull: ReconRow[] = [];
+    for (const p of picks) {
+      const row = d.both[Number(p.i) - 1];
+      if (!row) continue;
+      if (String(p.pick).toLowerCase() === 'desk') toPull.push(row);
+      else toPush.push(row);
+    }
+    if (toPull.length) {
+      const st = loadOwnState();
+      if (st) {
+        for (const row of toPull) {
+          const src = dm.get(row.id);
+          if (!src) continue;
+          const w = st.worlds.find((x) => x.name === src.world);
+          if (!w) continue;
+          const hit = (w.entries || []).find((e) => entryKey(w.name, e.kind || 'entity', e.name) === row.id);
+          if (hit) { hit.name = src.name; hit.text = src.text; hit.type = src.type; hit.timeline = src.timeline; hit.year = src.year; }
+        }
+        await idb.put(OWN_KEY, st);
+        state = st;
+      }
+    }
+    if (toPush.length) {
+      const items = toPush.map((row) => {
+        const e = pm.get(row.id);
+        return { world: e?.world || '', kind: e?.kind || 'entity', name: e?.name || row.name, type: e?.type, timeline: e?.timeline, year: e?.year, doc: e?.text || '' };
+      });
+      await api('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) });
+    }
+    btn.textContent = `AI 挑完了：手机 ${toPush.length} 条 / 电脑 ${toPull.length} 条`;
+    reconNote = btn.textContent;
+    window.setTimeout(() => { void renderRecon(); }, 900);
+  } catch (e) {
+    btn.textContent = 'AI 挑失败了：' + (e instanceof Error ? e.message : String(e));
+    btn.disabled = false;
+  }
+}
+
+/** 对账的三类差异（面板画一遍、AI 挑一遍，都用它） */
+async function reconDiff(): Promise<{
+  phone: State | null; base: State | null; desk: State | null;
+  pOnly: ReconRow[]; dOnly: ReconRow[]; both: ReconRow[];
+}> {
+  const phone = loadOwnState();
+  const base = loadBaseState();
+  let desk: State | null = null;
+  try {
+    const res = await api('/api/state');
+    const d = (res.ok ? await res.json() : null) as State | null;
+    desk = d && d.ok ? d : null;
+  } catch (e) { desk = null; }
+  if (!phone || !base || !desk) return { phone, base, desk, pOnly: [], dOnly: [], both: [] };
+  const pm = entryMapOf(phone);
+  const dm = entryMapOf(desk);
+  const bm = entryMapOf(base);
+  const phoneRows = diffPair(bm, pm).concat(diffMarkers(base, phone), diffShapes(base, phone));
+  const deskRows = diffPair(bm, dm).concat(diffMarkers(base, desk), diffShapes(base, desk));
+  const pIds = new Set(phoneRows.filter((r) => r.tag !== 'del').map((r) => r.id));
+  const both = deskRows.filter((r) => pIds.has(r.id));
+  const bothIds = new Set(both.map((r) => r.id));
+  return {
+    phone, base, desk,
+    pOnly: phoneRows.filter((r) => !bothIds.has(r.id)),
+    dOnly: deskRows.filter((r) => !bothIds.has(r.id)),
+    both,
+  };
+}
+
 async function renderRecon(): Promise<void> {
   const host = document.getElementById('recon');
   if (!host) return;
@@ -708,6 +815,7 @@ async function renderRecon(): Promise<void> {
     <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
       <button class="plain cfgmini" id="reconDown">电脑 → 手机（整份）</button>
       <button class="plain cfgmini" id="reconUp"${phoneChanges.length ? '' : ' disabled'}>${upLabel}</button>
+      <button class="plain cfgmini" id="reconAI" disabled title="两边都改过的，让它一条条挑">让 AI 挑</button>
     </div>
     <p class="cfghint" id="reconMsg" style="margin:6px 0 0"></p>`;
   if (!desk) {
@@ -733,6 +841,12 @@ async function renderRecon(): Promise<void> {
       ${both.length ? `<p class="cfghint" style="margin:6px 0 0">两边都动过（要挑一个）：</p>${reconRowsHtml(both)}` : ''}
       ${!pOnly.length && !dOnly.length && !both.length ? '<p class="cfghint" style="margin:0">两边一样，没什么要对。</p>' : ''}
       ${btns}`;
+    /* 按钮文案/可用状态要等 both 算出来才能定 */
+    const aiEl = document.getElementById('reconAI') as HTMLButtonElement | null;
+    if (aiEl) {
+      aiEl.disabled = !both.length;
+      aiEl.textContent = both.length ? `让 AI 挑（${both.length} 处冲突）` : '让 AI 挑';
+    }
   }
   const down = document.getElementById('reconDown') as HTMLButtonElement | null;
   if (down) {
@@ -744,6 +858,12 @@ async function renderRecon(): Promise<void> {
       const pk = document.getElementById('cfg');
       if (pk) window.setTimeout(() => pk.classList.remove('is-on'), 500);
     };
+  }
+
+  /* 让 AI 挑：把「两边都改过」的那几条丢给它，它回 JSON 说每条用哪边，我们再落地 */
+  const aiBtn = document.getElementById('reconAI') as HTMLButtonElement | null;
+  if (aiBtn) {
+    aiBtn.onclick = () => { void askAIRecon(aiBtn); };
   }
 
   /* 手机 → 电脑：把手机这边改过的条目推过去（正文 + 名字 + 类型/年份）。

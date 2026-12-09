@@ -590,8 +590,9 @@
       .mapwrap {
         flex: 1 1 auto; min-height: 0; overflow: hidden; position: relative;
         padding: 0 0 76px; touch-action: none;
-        /* 底图是 2:1，竖屏里上下会留 letterbox —— 填成跟海面同色，别留两条死黑（第三百三十五轮） */
-        background: #7ea7c6;
+        /* 底图 2:1，竖屏上下会留 letterbox。**故意**留成主题底色：
+           跟海面同色反而分不清"哪块是海、哪块是地图外面"（用户 2026-12-09 定的） */
+        background: var(--bg);
       }
       /* 底图 + 轮廓在同一层里一起变换（第二百三十二轮） */
       .mapplane { position: absolute; left: 0; top: 0; width: 100%; transform-origin: 0 0; will-change: transform; }
