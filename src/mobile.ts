@@ -223,6 +223,52 @@ function api(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, { ...init, headers: { ...(init.headers || {}), 'x-lk-token': t } });
 }
 
+/* ── 直连模型供应商（不是打电脑）──
+   第三百七十一轮：**装成 app 之后 WebView 会拦跨域**，`fetch("https://api.deepseek.com/...")`
+   直接被挡（应用里那条「拉不到：浏览器跨域被挡」就是它）—— 于是模型列表永远只有预设那一个，
+   换不了模型。原生壳里改走 Capacitor 的原生 HTTP（`CapacitorHttp`，@capacitor/core 自带，不用装插件），
+   浏览器里还是普通 fetch。
+
+   返回的东西只实现我们用到的那几个成员（ok / status / json / text），
+   这样调用处不用改成另一套写法。 */
+let nativeHttp: { request: (o: Record<string, unknown>) => Promise<{ status: number; data: unknown }> } | null | undefined;
+
+async function getNativeHttp(): Promise<typeof nativeHttp> {
+  if (nativeHttp !== undefined) return nativeHttp;
+  nativeHttp = null;
+  try {
+    const core = await import('@capacitor/core');
+    if (core.Capacitor?.isNativePlatform?.()) nativeHttp = core.CapacitorHttp as never;
+  } catch (e) { nativeHttp = null; }
+  return nativeHttp;
+}
+
+export interface SimpleRes {
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+  text: () => Promise<string>;
+}
+
+/** 打供应商用这个（浏览器 = fetch；原生壳 = CapacitorHttp，绕开 CORS） */
+async function providerFetch(url: string, init: RequestInit = {}): Promise<SimpleRes> {
+  const http = await getNativeHttp();
+  if (!http) return fetch(url, init) as unknown as Promise<SimpleRes>;
+  const headers = { ...((init.headers || {}) as Record<string, string>) };
+  let data: unknown;
+  if (typeof init.body === 'string') {
+    const ct = String(headers['content-type'] || '');
+    data = ct.includes('json') ? (() => { try { return JSON.parse(init.body as string); } catch (e) { return init.body; } })() : init.body;
+  }
+  const r = await http.request({ url, method: (init.method || 'GET').toUpperCase(), headers, data });
+  return {
+    ok: r.status >= 200 && r.status < 300,
+    status: r.status,
+    json: async () => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
+    text: async () => (typeof r.data === 'string' ? r.data : JSON.stringify(r.data)),
+  };
+}
+
 /* ── AI 设置（第一百九十六轮）──
    手机离线跑 AI 要自己有一份配置（电脑不在的时候没人替它转发）。
    存在 localStorage：供应商 / Base URL / Key / 模型名。现在先只存，真正直连等下一步接。 */
@@ -345,16 +391,28 @@ function openCfg(): void {
   /* 当前选中的模型（picker 是自绘的，得自己拿住这个值） */
   let curModel = c.model || '';
   let curProv = c.provider || Object.keys(PRESETS)[0];
+  /** 「手动输入」在列表里用的哨兵值（不能和真模型名撞车） */
+  const MANUAL = '__lk_manual__';   /* 不能含 NUL：那种字节写进 data-* 会被浏览器换成 U+FFFD */
   /** 用 Key 去拉模型列表（OpenAI 兼容的 GET /models）。回来之前先放当前值。 */
   const fillModels = (list: string[], keep: string) => {
     const host = q<HTMLElement>('cfmodel');
     const all = keep && !list.includes(keep) ? [keep, ...list] : list;
     curModel = keep || all[0] || '';
-    if (!all.length) {
-      host.innerHTML = '<div class="plain col-picker"><span style="opacity:.5">先填 Key 再获取</span><span class="col-picker__caret">▾</span></div>';
-      return;
-    }
-    mountPicker(host, all.map((m) => ({ value: m, label: m })), curModel, (v) => { curModel = v; });
+    /* 列表最后永远挂一条「手动输入…」：app 的 WebView 里拉不到 /models 时（跨域被挡），
+       这是唯一能换模型的路 —— 不能只剩拉回来那几个（第三百七十一轮）。 */
+    const items = all.map((m) => ({ value: m, label: m }));
+    items.push({
+      value: MANUAL,
+      label: all.length ? '手动输入模型名…' : '手动输入模型名（填了 Key 也能拉列表）',
+    });
+    mountPicker(host, items, curModel || MANUAL, (v) => {
+      if (v !== MANUAL) { curModel = v; return; }
+      askText('模型名', curModel, (name) => {
+        const nm = name.trim();
+        if (!nm) return;
+        fillModels(all, nm);
+      }, '例如 deepseek-chat');
+    });
   };
   fillModels(c.model ? [c.model] : [], c.model);
 
@@ -489,7 +547,7 @@ function openCfg(): void {
     if (!base || !key) { msg.textContent = '先填 Base URL 和 Key'; return; }
     msg.textContent = '正在拉模型列表……';
     try {
-      const res = await fetch(`${base}/models`, { headers: { Authorization: `Bearer ${key}` } });
+      const res = await providerFetch(`${base}/models`, { headers: { Authorization: `Bearer ${key}` } });
       if (!res.ok) { msg.textContent = `拉不到（HTTP ${res.status}）—— 有的服务不开放这个接口`; return; }
       const j = (await res.json()) as { data?: { id?: string }[] };
       const list = (j.data || []).map((x) => String(x.id || '')).filter(Boolean).sort();
@@ -754,7 +812,7 @@ async function askAIRecon(btn: HTMLButtonElement): Promise<void> {
     + '拿不定的就按"谁的内容更完整/更新"来判。只输出 JSON 数组，不要解释，格式：'
     + '[{"i":1,"pick":"phone"|"desk"}]\n\n' + lines.join('\n');
   try {
-    const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+    const res = await providerFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
       body: JSON.stringify({
@@ -1463,7 +1521,7 @@ async function compactSession(sid: string): Promise<void> {
     + (prev ? `【已有摘要】\n${prev}\n\n` : '')
     + `【要并进去的】\n${convo}`;
   try {
-    const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+    const res = await providerFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
       body: JSON.stringify({
@@ -5364,7 +5422,7 @@ async function sayDirect(
    *  「直连失败」。这种情况重试一两秒通常就通了 —— 不该让人手动再问一遍。
    *  只对**网络类**错误重试；HTTP 4xx/5xx 是服务端明确表态，重试没意义。 */
   const once = async (withTools: boolean) => {
-    const res = await fetch(`${base}/chat/completions`, {
+    const res = await providerFetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
       body: JSON.stringify({

@@ -4996,3 +4996,30 @@ npm run guard:msmotion    # 动效那套（量像素）
 - ⑫b 点「复制」→ 菜单自己收掉
 - ⚠️ 写守卫时踩的坑：前面几步可能把 AI 抽屉关了，抽屉关着时气泡在屏幕外（x 跑到 600+），
   鼠标点过去落在别处 —— 长按之前要先 `#chat.classList.add('is-on')` 并滚到顶。
+
+## 2026-12-09 · 修「改不了模型」（第三百七十一轮）
+
+用户（装在手机上的 app）：「改不了模型」。
+
+**根因两层**：
+
+1. 模型那一行**只有下拉**，选项来自 `GET {base}/models`；拉不到就只剩预设那一个型号 ——
+   在 app 的 WebView 里这个请求必被跨域挡掉（代码里那句「拉不到：浏览器跨域被挡」就是它），
+   于是列表永远只有 `deepseek-chat`。
+2. 而且确实没有第二条路：想填 `deepseek-reasoner` 之类没有任何入口。
+
+**修法**：
+
+- 下拉列表最后**永远**挂一条「手动输入模型名…」（`askText` 弹自绘输入框）；
+  列表为空时它就是唯一那条。哨兵用 `'__lk_manual__'` ——
+  ⚠️ 别用含 NUL 的值:它写进 `data-v` 会被浏览器换成 U+FFFD，回调里就认不出来了（第一次就是这么挂的，
+  存进去的模型名变成 `\uFFFDmanual`）。
+- 新增 `providerFetch()`：**浏览器 = `fetch`；原生壳 = `CapacitorHttp`**（`@capacitor/core` 自带，不用装插件），
+  `fetchModels` / `sayDirect` / `compactSession` / `askAIRecon` 四处直连全部改走它。
+  返回一个只实现 `ok / status / json / text` 的轻量对象，调用处不用改写法。
+  ⇒ 装成 app 之后「获取模型」和「用手机自己的 AI（直连）」都通了。
+- 版本抬到 **3.9.1**（versionCode 30901），release 签名出包并推到手机。
+
+实测（Playwright，真页面）：模型行 `deepseek-chat` → 列表含「手动输入模型名…」→ 点它弹「模型名」框
+（预填当前值）→ 填 `deepseek-reasoner` → 按钮变 `deepseek-reasoner` → 保存后
+`lk-ai-cfg` 里 `"model":"deepseek-reasoner"`。`npm run guard:mstree` 十五步仍全过。
