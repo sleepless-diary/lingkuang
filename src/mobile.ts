@@ -4270,6 +4270,14 @@ function modelSeesImages(cfg?: AiCfg, model?: string): boolean {
   return /gpt-4o|gpt-4\.1|gpt-5|gemini|claude|qvq|qwen2\.5-vl|qwen3-vl|internvl|glm-4v|llava|pixtral/.test(m);
 }
 
+/** 这个模型要不要开"思考"：只给名字像推理模型的。
+ *  以前每轮都发 `thinking + reasoning_effort: high`，而手机端是**非流式**、一轮一个完整请求，
+ *  于是一个「查两条设定再回答」的对话会被串成几十秒（用户 2026-12-09：思考超级久）。 */
+function wantsThinking(model?: string): boolean {
+  const m = String(model || loadCfg().model || '').toLowerCase();
+  return /reasoner|thinking|qwq|(^|[-_/])r1([-_/]|$)|(^|[-_/])o[13]([-_/]|$)/.test(m);
+}
+
 /** 图片压到最长边 1280、JPEG 0.82（够看清字，又不至于太大） */
 async function shrinkImage(file: File): Promise<string> {
   const url = URL.createObjectURL(file);
@@ -5482,8 +5490,9 @@ async function sayDirect(
       body: JSON.stringify({
         model: cfg.model,
         messages: msgs,
-        thinking: { type: 'enabled' },
-        reasoning_effort: 'high',
+        /* 思考只给推理模型开：每一轮都 reasoning_effort high 会把"查两条设定再回答"
+           串成几十秒（手机端还是非流式，一轮一个完整请求）。 */
+        ...(wantsThinking(cfg.model) ? { thinking: { type: 'enabled' }, reasoning_effort: 'high' } : {}),
         ...(withTools ? { tools: AI_TOOLS } : {}),
         stream: false,
       }),
