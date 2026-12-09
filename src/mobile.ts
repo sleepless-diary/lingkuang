@@ -224,25 +224,9 @@ function api(path: string, init: RequestInit = {}): Promise<Response> {
 }
 
 /* ── 直连模型供应商（不是打电脑）──
-   第三百七十一轮：**装成 app 之后 WebView 会拦跨域**，`fetch("https://api.deepseek.com/...")`
-   直接被挡（应用里那条「拉不到：浏览器跨域被挡」就是它）—— 于是模型列表永远只有预设那一个，
-   换不了模型。原生壳里改走 Capacitor 的原生 HTTP（`CapacitorHttp`，@capacitor/core 自带，不用装插件），
-   浏览器里还是普通 fetch。
-
-   返回的东西只实现我们用到的那几个成员（ok / status / json / text），
-   这样调用处不用改成另一套写法。 */
-let nativeHttp: { request: (o: Record<string, unknown>) => Promise<{ status: number; data: unknown }> } | null | undefined;
-
-async function getNativeHttp(): Promise<typeof nativeHttp> {
-  if (nativeHttp !== undefined) return nativeHttp;
-  nativeHttp = null;
-  try {
-    const core = await import('@capacitor/core');
-    if (core.Capacitor?.isNativePlatform?.()) nativeHttp = core.CapacitorHttp as never;
-  } catch (e) { nativeHttp = null; }
-  return nativeHttp;
-}
-
+   **不走原生 HTTP**：DeepSeek 的接口本来就放行跨域（预检回 access-control-allow-origin 就是 WebView 的
+   `http://localhost`），所以普通 fetch 就能用。第三百七十一轮改成 CapacitorHttp 反而把请求吊死
+   （插件开关、原生挂起，全是在给"卡住"这个症状找麻烦）。唯一要保留的是**超时**。 */
 export interface SimpleRes {
   ok: boolean;
   status: number;
@@ -250,35 +234,9 @@ export interface SimpleRes {
   text: () => Promise<string>;
 }
 
-/** 打供应商用这个（浏览器 = fetch；原生壳 = CapacitorHttp，绕开 CORS）
- *  ⚠️ CapacitorHttp 在 Capacitor 6 里**默认关闭**（要 capacitor.config.json 里 `plugins.CapacitorHttp.enabled`）。
- *  没开 / 调用失败 / 超过 45 秒 —— 一律退回普通 fetch，绝不能让一个请求吊在那儿不动
- *  （第三百七十七轮：插件没开，第一句话发出去就"卡住"）。 */
-async function providerFetch(url: string, init: RequestInit = {}): Promise<SimpleRes> {
-  const http = await getNativeHttp();
-  if (!http) return fetch(url, init) as unknown as Promise<SimpleRes>;
-  const headers = { ...((init.headers || {}) as Record<string, string>) };
-  let data: unknown;
-  if (typeof init.body === 'string') {
-    const ct = String(headers['content-type'] || '');
-    data = ct.includes('json') ? (() => { try { return JSON.parse(init.body as string); } catch (e) { return init.body; } })() : init.body;
-  }
-  try {
-    const r = await Promise.race([
-      http.request({ url, method: (init.method || 'GET').toUpperCase(), headers, data }),
-      new Promise<never>((_, rej) => { window.setTimeout(() => rej(new Error('native-timeout')), 45000); }),
-    ]) as { status: number; data: unknown };
-    return {
-      ok: r.status >= 200 && r.status < 300,
-      status: r.status,
-      json: async () => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
-      text: async () => (typeof r.data === 'string' ? r.data : JSON.stringify(r.data)),
-    };
-  } catch (e) {
-    return timedFetch(url, init, 60000);
-  }
+function providerFetch(url: string, init: RequestInit = {}): Promise<SimpleRes> {
+  return timedFetch(url, init, 60000);
 }
-
 /** 兜底的普通 fetch 也要有尽头：超时就抛错，别让界面一直吊着。 */
 async function timedFetch(url: string, init: RequestInit = {}, ms = 60000): Promise<SimpleRes> {
   const ctl = new AbortController();

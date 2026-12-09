@@ -7,10 +7,5 @@
   },
   "server": {
     "androidScheme": "http"
-  },
-  "plugins": {
-    "CapacitorHttp": {
-      "enabled": true
-    }
   }
 }

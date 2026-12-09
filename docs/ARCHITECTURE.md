@@ -5153,3 +5153,29 @@ npm run guard:msmotion    # 动效那套（量像素）
   那是"吊着不动"的最后一块洼地。现在最坏是报错。
 
 版本 3.9.8。
+
+## 2026-12-09 · 卡住的真正原因：CapacitorHttp 在手机上吊死（第三百七十九轮）
+
+上一轮把请求交给 `CapacitorHttp`，屏幕就永远停在 `等模型回答 · 48s`。
+
+实测取证（本机 curl）：
+
+```
+OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
+→ 200, access-control-allow-origin: http://localhost,
+       access-control-allow-methods: POST,
+       access-control-allow-headers: authorization,content-type
+```
+
+**DeepSeek 本身就放行跨域，而且回放的就是 WebView 的源 `http://localhost`。**
+也就是说第三百七十一轮那个"WebView 会拦跨域"的判断是错的 —— 跨域这条路一直是通的，
+真正的问题是原生 HTTP 那层（插件开关 + 原生挂起），而我为了绕一个不存在的坑，造了一个真的坑。
+
+处理：
+- `capacitor.config.json` 去掉 `plugins.CapacitorHttp`（回到默认关闭，避免它顺带 patch 掉 `window.fetch`）。
+- `providerFetch()` 只做一件事：`timedFetch(url, init, 60000)`。原生那套代码（`getNativeHttp` / 45s race）全删。
+- 超时保留 —— 那是唯一值得留的东西。
+
+顺带：模型列表的 `GET /models` 也走同一条 fetch，所以现在能正常拉列表了。
+
+版本 3.9.9。
