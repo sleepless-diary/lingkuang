@@ -243,6 +243,71 @@ def main():
              lambda d: d["n"] == 4 and d["roles"] == ["user", "assistant", "user", "assistant"]
              and d["texts"][2] == "第二问")
 
+        # ⑨ 点翻页键时，「按的那一排」必须原地不动（第三百六十五轮）
+        #    构造：先聊 6 轮 → 重新生成第 3 个回答（后面整段进兄弟分支）
+        #         → 再聊 4 轮（给新分支也长出尾巴）→ 这时两条分支长度接近，不会撞到滚动边界。
+        page.evaluate("() => window.__lkMs.clear()")
+        long_text = "这一段比较长，用来把列表撑到需要滚动。" * 6
+        for i in range(6):
+            page.evaluate("([r, t]) => window.__lkMs.push(r, t)", ["user", "问%d" % (i + 1)])
+            page.evaluate("([r, t]) => window.__lkMs.push(r, t)", ["assistant", long_text + "答%d" % (i + 1)])
+        page.evaluate("() => window.__lkMs.paint()")
+        page.wait_for_timeout(300)
+        page.evaluate("""() => {
+          const t = window.__lkMs.tree();
+          const want = t.nodes[t.path[5]].id;      /* 答三 */
+          const foots = [...document.querySelectorAll('#msgs .mfoot')];
+          const f = foots.find((x) => { const b = x.querySelector('[data-act="regen"]');
+            return b && b.dataset.nid === want; });
+          f.querySelector('[data-act="regen"]').click();
+        }""")
+        page.wait_for_function("() => document.querySelectorAll('#msgs .pager').length > 0", timeout=30000)
+        page.wait_for_timeout(600)
+        for i in range(4):
+            page.evaluate("([r, t]) => window.__lkMs.push(r, t)", ["user", "后续问%d" % (i + 1)])
+            page.evaluate("([r, t]) => window.__lkMs.push(r, t)", ["assistant", long_text + "后续答%d" % (i + 1)])
+        page.evaluate("() => window.__lkMs.paint()")
+        page.wait_for_timeout(300)
+
+        # 把「答三」那排图标滚到离视口顶 320px 的位置，记下它的位置，然后点 ‹
+        before_pin = page.evaluate("""() => {
+          const t = window.__lkMs.tree();
+          const want = t.nodes[t.path[5]].id;
+          const box = document.getElementById('msgs');
+          const msg = document.querySelector(`.msg[data-nid="${want}"]`);
+          const foot = msg.nextElementSibling;
+          const bt = box.getBoundingClientRect().top;
+          box.scrollTop += (foot.getBoundingClientRect().top - bt) - 320;
+          return { nid: want, y: foot.getBoundingClientRect().top - bt,
+                   scrollTop: box.scrollTop, scrollable: box.scrollHeight - box.clientHeight };
+        }""")
+        page.wait_for_timeout(200)
+        before_pin = page.evaluate("""(nid) => {
+          const box = document.getElementById('msgs');
+          const foot = document.querySelector(`.msg[data-nid="${nid}"]`).nextElementSibling;
+          return { y: foot.getBoundingClientRect().top - box.getBoundingClientRect().top,
+                   nid };
+        }""", before_pin["nid"])
+        page.evaluate("""(nid) => {
+          const foot = document.querySelector(`.msg[data-nid="${nid}"]`).nextElementSibling;
+          foot.querySelector('.pager__b[data-pager="-1"]').click();
+        }""", before_pin["nid"])
+        page.wait_for_timeout(700)
+        after_pin = page.evaluate("""(oldNid) => {
+          const t = window.__lkMs.tree();
+          const box = document.getElementById('msgs');
+          const now = t.nodes[t.path[5]];              /* 切过去以后同一格是谁 */
+          const msg = document.querySelector(`.msg[data-nid="${now.id}"]`);
+          const foot = msg && msg.nextElementSibling;
+          return { movedTo: now.id, sameSlot: now.id !== oldNid, pager: [...document.querySelectorAll('#msgs .pager__n')].map((e) => e.textContent),
+                   y: foot ? foot.getBoundingClientRect().top - box.getBoundingClientRect().top : null };
+        }""", before_pin["nid"])
+        step("⑨ 点翻页键后那排图标原地不动",
+             {"before": before_pin["y"], "after": after_pin["y"],
+              "delta": round(after_pin["y"] - before_pin["y"], 1) if after_pin["y"] is not None else None,
+              "sameSlot": after_pin["sameSlot"], "pager": after_pin["pager"]},
+             lambda d: d["sameSlot"] and d["delta"] is not None and abs(d["delta"]) <= 2)
+
         b.close()
 
 

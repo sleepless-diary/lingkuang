@@ -1292,36 +1292,38 @@ function msRemember(t: MsTree): void {
  *    · 只停这条 ⇒ 那一版下面后来发的消息被藏起来，看着像"丢了"
  *  现在两边都不靠推断：path 截到这一格之前，然后接上目标 + 它记着的
  *  `preferred` 链。记过就接到底，没记过就停在它本身，两种都不会错。 */
-function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
+function msSwitchSibling(sid: string, nodeId: string, delta: number): string | null {
   const t = msTree(sid);
   const n = t.nodes[nodeId];
-  if (!n) return false;
+  if (!n) return null;
   const idx = t.path.indexOf(nodeId);
-  if (idx < 0) return false;
+  if (idx < 0) return null;
   const list = siblingsOf(t, n.parent);
-  if (list.length < 2) return false;
+  if (list.length < 2) return null;
   let i = list.findIndex((x) => x.id === nodeId);
-  if (i < 0) return false;
+  if (i < 0) return null;
 
   i = (i + delta + list.length) % list.length;
   const target = list[i];
   t.path = t.path.slice(0, idx).concat(preferredChain(t, target.id));
   msRemember(t);
   msTreeSave(sid, t);
-  return true;
+  /* 返回切到的那一格：重画时要把它的图标行钉在视口里（见 renderMsgs 的 pin） */
+  return target.id;
 }
 
-/** 删掉某一轮（whole = 删 assistant 时连它的 user 一起删），连同整条后代枝。 */
-function msDeleteTurn(sid: string, nodeId: string, whole: boolean): boolean {
+/** 删掉某一轮（whole = 删 assistant 时连它的 user 一起删），连同整条后代枝。
+ *  返回删完之后 path 的最后一格（调用方拿它钉住视角：删完停在剩下那段上）。 */
+function msDeleteTurn(sid: string, nodeId: string, whole: boolean): string | null {
   const t = msTree(sid);
   const n = t.nodes[nodeId];
-  if (!n) return false;
+  if (!n) return null;
   let top = n;
   if (whole && n.role === 'assistant' && n.parent && t.nodes[n.parent]) top = t.nodes[n.parent];
 
   /* ① path 截到这一轮之前：这一轮和它后面的一起离开时间线 */
   const idx = t.path.indexOf(top.id);
-  if (idx < 0) return false;
+  if (idx < 0) return null;
   t.path = t.path.slice(0, idx);
 
   /* ② nodes 里把这棵子树删掉（留着它们的父指着被删的节点，就是脏数据） */
@@ -1341,7 +1343,7 @@ function msDeleteTurn(sid: string, nodeId: string, whole: boolean): boolean {
   const list = msList();
   const hit = list.find((x) => x.id === sid);
   if (hit) { hit.count = t.path.length; msSaveList(list); }
-  return true;
+  return t.path.length ? t.path[t.path.length - 1] : null;
 }
 
 /** 剪掉从 path 走不到的节点（压缩后用：老的开头已经不在时间线上）。
@@ -1489,8 +1491,8 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
   __lkMs?: {
     tree: () => { v: number; path: string[]; nodes: Record<string, MsNode> };
     push: (role: 'user' | 'assistant', text: string) => void;
-    switchTo: (nid: string, delta: number) => boolean;
-    del: (nid: string, whole: boolean) => boolean;
+    switchTo: (nid: string, delta: number) => string | null;
+    del: (nid: string, whole: boolean) => string | null;
     dropHead: (n: number) => void;
     paint: (keep?: boolean) => void;
     clear: () => void;
@@ -5924,8 +5926,9 @@ function openMsgMenu(nid: string, x: number, y: number): void {
       if (act === 'regen') { void doRegenerate(nid); return; }
       if (act === 'del') {
         askConfirm('删掉这一轮？这条和它后面的都会没。', () => {
-          msDeleteTurn(sessionId, nid, true);
-          renderMsgs();
+          /* 钉住删完剩下那段（不跳到底、也不跳顶） */
+          const up = msDeleteTurn(sessionId, nid, true);
+          renderMsgs(false, up ? { nid: up } : undefined);
           toast('已删除');
         });
       }
@@ -5963,11 +5966,12 @@ async function doRegenerate(nid: string): Promise<void> {
 
   const ask = n.parent ? String(t.nodes[n.parent]?.content || '') : '';
 
-  /* 旧回答让位：path 退到它自己那一格之前，新一轮的 push 就挂在同一个提问下 */
+  /* 旧回答让位：path 退到它自己那一格之前，新一轮的 push 就挂在同一个提问下。
+     重画时钉住那条提问 —— 否则那个位置会跳一下。 */
   t.path = t.path.slice(0, idx);
   msTreeSave(sessionId, t);
 
-  renderMsgs();
+  renderMsgs(false, n.parent ? { nid: n.parent } : undefined);
   const ai = pushMsg('is-ai', '');
   busy = true;
   try {
@@ -6008,7 +6012,8 @@ async function doEditUser(nid: string): Promise<void> {
       msTreeSave(sessionId, t2);
 
       const uid = msHistPush(sessionId, 'user', raw);
-      renderMsgs();
+      /* 钉住新提问：改完那一眼应该停在"我刚改的那条"上，不是被甩到底 */
+      renderMsgs(false, uid ? { nid: uid } : undefined);
       /* 新提问单独弹一下：renderMsgs 画的是"还原现场"，默认不播进场动画 */
       const mine = document.querySelector<HTMLElement>(`.msg[data-nid="${uid}"]`);
       mine?.classList.add('is-fresh');
@@ -6086,7 +6091,12 @@ function bindMsgGestures(box: HTMLElement): void {
       ev.stopPropagation();
       const nid = String(pb.dataset.nid || '');
       const delta = Number(pb.dataset.pager) || 0;
-      if (nid && delta && msSwitchSibling(sessionId, nid, delta)) { renderMsgs(true); flashMsgs(); }
+      const foot = pb.closest<HTMLElement>('.mfoot');
+      if (nid && delta) {
+        const moved = msSwitchSibling(sessionId, nid, delta);
+        /* 把这排图标行原样钉住：按键不动，换掉的是它上面那段 */
+        if (moved) { renderMsgs(true, { row: foot }); flashMsgs(); }
+      }
       return;
     }
     /* ② 思考折叠条：展开 / 收起（状态记在 openThinks 里，重绘不丢） */
@@ -6117,8 +6127,9 @@ function bindMsgGestures(box: HTMLElement): void {
     if (act === 'regen') { void doRegenerate(nid); return; }
     if (act === 'del') {
       askConfirm('删掉这一轮？这条和它后面的都会没。', () => {
-        msDeleteTurn(sessionId, nid, true);
-        renderMsgs();
+        /* 钉住删完剩下那段（不跳到底、也不跳顶） */
+        const up = msDeleteTurn(sessionId, nid, true);
+        renderMsgs(false, up ? { nid: up } : undefined);
         toast('已删除');
       });
     }
@@ -6137,24 +6148,67 @@ function flashMsgs(): void {
 }
 
 /** 重画消息列表。
- *  `keepScroll` = 尽量保持当前滚动位置（切分支时用）——
- *  否则每次都跳到底，人正看着中间那条会被拽走。
- *  内容变短撑不住原位时，浏览器会自己钳到边界，这正是「被边缘钳制」的效果。 */
-function renderMsgs(keepScroll = false): void {
+ *
+ *  滚动怎么恢复 —— 两个层次：
+ *    · `pin.row`：**把某一排钉在视口里不动**（第三百六十五轮）。点翻页键就把那排图标行
+ *      直接传进来 —— 换完以后那一格还在同一个位置，于是按键原地不动、内容是它上面那段换掉。
+ *    · `pin.nid`：钉某一格（删一轮之后钉住剩下的那段）。
+ *    · `keepScroll`：都没有时的兜底，钉「视口顶端那条消息」。
+ *
+ *  内容变短撑不住原位时浏览器会钳到边界，这正是「被边缘钳制」的效果。 */
+function renderMsgs(
+  keepScroll = false,
+  pin?: { row?: HTMLElement | null; nid?: string; part?: 'msg' | 'foot' },
+): void {
   const box = document.getElementById('msgs');
   if (!box) return;
   bindMsgGestures(box);
   const keepTop = keepScroll ? box.scrollTop : -1;
-  /* 记住视口顶端第一条消息，重画后把它拉回同一个位置（比只记 scrollTop 稳，
-     因为气泡高度会变）。 */
-  let anchor: { nid: string; offset: number } | null = null;
-  if (keepScroll) {
-    const rows = box.querySelectorAll<HTMLElement>('.msg[data-nid]');
-    const boxTop = box.getBoundingClientRect().top;
-    for (const r of Array.from(rows)) {
+  const boxTop = box.getBoundingClientRect().top;
+  const rowsNow = (): HTMLElement[] => Array.from(box.querySelectorAll<HTMLElement>('.msg[data-nid]'));
+  /** 按 nid 取那一行（`foot` = 它下面那排图标 / 翻页器） */
+  const rowOf = (nid: string, part?: 'msg' | 'foot'): HTMLElement | null => {
+    const el = box.querySelector<HTMLElement>(`.msg[data-nid="${nid}"]`);
+    if (!el) return null;
+    if (part !== 'foot') return el;
+    const nx = el.nextElementSibling as HTMLElement | null;
+    return nx && nx.classList.contains('mfoot') ? nx : el;
+  };
+
+  /** `at()`：重画之后再去取"要钉的那一排"（位置可能在画的过程中变） */
+  let anchor: { at: () => HTMLElement | null; offset: number } | null = null;
+
+  if (pin?.row && pin.row.isConnected) {
+    /* 按「槽位」钉：翻页切的是同一位上的另一版，所以重画后照旧取这一排 */
+    const row = pin.row;
+    const isFoot = row.classList.contains('mfoot');
+    const msg = (isFoot ? row.previousElementSibling : row) as HTMLElement | null;
+    const idx = msg ? rowsNow().indexOf(msg) : -1;
+    if (idx >= 0) {
+      anchor = {
+        offset: row.getBoundingClientRect().top - boxTop,
+        at: () => {
+          const m = rowsNow()[idx];
+          if (!m) return null;
+          const f = m.nextElementSibling as HTMLElement | null;
+          return isFoot && f && f.classList.contains('mfoot') ? f : m;
+        },
+      };
+    }
+  } else if (pin?.nid) {
+    const row = rowOf(pin.nid, pin.part);
+    if (row) {
+      anchor = {
+        offset: row.getBoundingClientRect().top - boxTop,
+        at: () => rowOf(pin.nid as string, pin.part),
+      };
+    }
+  } else if (keepScroll) {
+    for (const r of rowsNow()) {
       const rt = r.getBoundingClientRect().top;
       if (rt >= boxTop - 1) {
-        anchor = { nid: String(r.dataset.nid), offset: rt - boxTop };
+        const nid = String(r.dataset.nid);
+        anchor = { offset: rt - boxTop, at: () => rowOf(nid) };
         break;
       }
     }
@@ -6192,16 +6246,16 @@ function renderMsgs(keepScroll = false): void {
     }
     putFoot(box, n, t);
   }
-  /* 恢复滚动位置 */
-  if (keepScroll) {
-    if (anchor) {
-      const el = box.querySelector<HTMLElement>(`.msg[data-nid="${anchor.nid}"]`);
-      if (el) {
-        const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
-        box.scrollTop = box.scrollTop + delta;   /* 超范围时浏览器自动钳制 */
-        return;
-      }
+  /* 恢复滚动位置：优先钉住刚才那一排（翻页键 / 动手那一条），否则退回"视口顶端那条" */
+  if (anchor) {
+    const row = anchor.at();
+    if (row) {
+      const delta = row.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
+      box.scrollTop = box.scrollTop + delta;   /* 超范围时浏览器自动钳制 */
+      return;
     }
+  }
+  if (keepScroll) {
     if (keepTop >= 0) box.scrollTop = keepTop;
     return;
   }
