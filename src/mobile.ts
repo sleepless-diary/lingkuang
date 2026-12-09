@@ -1070,6 +1070,8 @@ interface MsNode {
   reasoning?: string;
   /** 这一轮调了哪些工具（一行小字）。挂在回答节点上，不单独占一个节点。 */
   tools?: string;
+  /** 这一版作为分支起点时，上次停在哪个节点（切分支用，见 msSwitchSibling）。 */
+  tail?: string;
   /** 上一条是谁。根消息是 null */
   parent: string | null;
   /** 按时间递增，用来给兄弟排序 */
@@ -1202,6 +1204,16 @@ function msHistPush(
     parent: t.leafId,
     at: Date.now(),
   };
+  /* 沿 parent 链把所有祖先的 tail 指到这个新节点 ——
+     于是「这条分支最深到哪」永远是最新的，切回来就知道该停哪儿。 */
+  let anc: string | null = node.parent;
+  const guard = new Set<string>();
+  while (anc && t.nodes[anc] && !guard.has(anc)) {
+    guard.add(anc);
+    t.nodes[anc].tail = node.id;
+    anc = t.nodes[anc].parent;
+  }
+
   t.nodes[node.id] = node;
   if (!t.rootId) t.rootId = node.id;
   t.leafId = node.id;
@@ -1232,6 +1244,24 @@ function msSetNodeContent(
 
 
 /** 切到同一父节点下的第 k 个兄弟（循环）。只停在它本身，不往下走。 */
+/** 从某节点往下走到最深的那个后代（同层多个孩子就取最晚的）。 */
+function deepestLeaf(t: MsTree, id: string): string {
+  let cur = id;
+  for (;;) {
+    const kids = siblingsOf(t, cur);
+    if (!kids.length) break;
+    cur = kids[kids.length - 1].id;
+  }
+  return cur;
+}
+
+/** 切到同一父节点下的另一个兄弟。
+ *
+ *  「走到最深」和「只停在这条」各有毛病：
+ *    · 走最深 ⇒ 如果这一版后面还有后续对话，翻页器会跑到中间，看着像"没了"
+ *    · 只停这条 ⇒ 那一版下面后来发的消息被藏起来，看着像"丢了"
+ *  所以两头都记：切走前把当前叶子记到**正在看的那一版**的 tail 上，
+ *  切回来时优先用它自己的 tail，没记过才退回「走最深」。 */
 function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
   const t = msTree(sid);
   const n = t.nodes[nodeId];
@@ -1240,13 +1270,13 @@ function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
   if (list.length < 2) return false;
   let i = list.findIndex((x) => x.id === nodeId);
   if (i < 0) return false;
+
   i = (i + delta + list.length) % list.length;
-  /* ⚠️ 只停在这一版本身，**不要**往下走到后代。
-     否则：那一版后面如果还挂着后续对话，走到最底之后最后一条是后续消息
-     （它没有兄弟）⇒ 翻页器消失，看起来就是「切回 1/2 之后 <1/2> 没了」。
-     它后面的对话属于另一条时间线，切过去就收起，切回来又出现（节点没删）。 */
-  t.leafId = list[i].id;
-  if (!t.rootId) t.rootId = list[i].id;
+  const target = list[i];
+  /* 目标那版记过 tail 就用它（前提是那个节点还在），否则走最深 */
+  const remembered = target.tail && t.nodes[target.tail] ? target.tail : null;
+  t.leafId = remembered || deepestLeaf(t, target.id);
+  if (!t.rootId) t.rootId = pathTo(t, t.leafId)[0]?.id ?? null;
   msTreeSave(sid, t);
   return true;
 }
