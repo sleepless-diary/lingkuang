@@ -4433,15 +4433,30 @@ const AI_TOOLS = [
     type: 'function',
     function: {
       name: 'read',
-      description: '读一个条目的正文。path 用 search / children 拿到的那个路径。',
+      description: '读正文。一次可以传多个路径（paths，最多 6 条）—— 世界观大、内容互相牵扯时，把相关的几条一起读掉，省掉几轮往返。',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: '形如「第一世界/_设定/地理/气候区/07-xxx.md」' },
+          path: { type: 'string', description: '单条路径，形如「第一世界/_设定/地理/气候区/07-xxx.md」' },
+          paths: { type: 'array', items: { type: 'string' }, description: '要一次读的多条路径（最多 6 条）' },
           offset: { type: 'number', description: '从第几个字开始（默认 0）。返回里说「还有 N 字没读」时用它接着读。' },
-          limit: { type: 'number', description: '这次读多少字（默认 12000，最大 20000）。' },
+          limit: { type: 'number', description: '每条读多少字（默认 12000，多条时默认 5000，最大 20000）。' },
         },
-        required: ['path'],
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'outline',
+      description: '一眼看全貌：某个世界（或某个目录）下**所有条目**的路径 + 摘要。大世界观先调这个，再挑要读的。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '世界名或目录；空字符串 = 全部世界' },
+        },
+        required: [],
       },
     },
   },
@@ -4949,10 +4964,26 @@ function newEntryId(): string {
 }
 
 /** 执行一个工具，返回给 AI 的字符串（出错也返回文字，别抛） */
+/** 世界索引：每个世界有哪些条目（只有名字），给系统提示用。封顶 2400 字。 */
+function worldIndexText(): string {
+  const s = state;
+  if (!s) return '';
+  const lines: string[] = [];
+  for (const w of s.worlds || []) {
+    const es = w.entries || [];
+    if (!es.length) continue;
+    const head = '· ' + w.name + '（' + es.length + ' 条）：';
+    const names = es.map((e) => e.name).join('、');
+    const line = head + (names.length > 900 ? names.slice(0, 900) + '…' : names);
+    lines.push(line);
+    if (lines.join('\n').length > 2400) break;
+  }
+  return lines.join('\n');
+}
 function runTool(name: string, args: Record<string, unknown>): string {
   const all = allEntries();
-  if (name === 'read') {
-    const p = String(args.path || '');
+  /** 读一条正文（read 单条和多条共用；分页 + 明说还剩多少） */
+  const readOne = (p: string, offArg: unknown, limArg: unknown): string => {
     const hit = all.find((e) => (e.path || '') === p) || all.find((e) => (e.path || '').endsWith(p));
     if (!hit) {
       /* 给的是目录（或者写了半截路径）⇒ 直接把这一层列出来，省得它再猜 */
@@ -4968,14 +4999,49 @@ function runTool(name: string, args: Record<string, unknown>): string {
        「读到一句没写完就断了」发现这个的。
        现在：给 offset/limit 分页，并在截断时**明说**还剩多少。 */
     const full = String(hit.text || '（空）');
-    const off = Math.max(0, Number(args.offset) || 0);
-    const lim = Math.min(20000, Math.max(500, Number(args.limit) || 12000));
+    const off = Math.max(0, Number(offArg) || 0);
+    const lim = Math.min(20000, Math.max(500, Number(limArg) || 12000));
     const part = full.slice(off, off + lim);
     const more = off + part.length < full.length
       ? `\n\n（还有 ${full.length - off - part.length} 字没读：再调 read，offset=${off + part.length}）`
       : '';
     const where = off > 0 ? `（从第 ${off} 字开始，共 ${full.length} 字）\n\n` : '';
     return `【${hit.name}】\n\n${where}${part}${more}`;
+  };
+
+  if (name === 'read') {
+    const many = Array.isArray(args.paths) ? (args.paths as unknown[]).map((x) => String(x)).filter(Boolean) : [];
+    if (many.length) {
+      /* 一次读几条：每条给 5000 字、总量封顶 24000，够模型把一组相关设定一起看完 */
+      const lim = Math.min(8000, Math.max(800, Number(args.limit) || 5000));
+      const parts: string[] = [];
+      let used = 0;
+      for (const p of many.slice(0, 6)) {
+        if (used >= 24000) { parts.push('（这次读得够多了，剩下的下次再读）'); break; }
+        const txt = readOne(p, 0, lim);
+        used += txt.length;
+        parts.push(txt);
+      }
+      return parts.join('\n\n— — —\n\n');
+    }
+    return readOne(String(args.path || ''), args.offset, args.limit);
+  }
+  if (name === 'outline') {
+    /* 一次看全貌：路径 + 摘要，封顶 9000 字（200 条左右），比 children 一层层翻快得多 */
+    const p = String(args.path || '').replace(/\/+$/, '');
+    const pref = p ? p + '/' : '';
+    const list = all.filter((e) => !pref || String(e.path || '').startsWith(pref));
+    if (!list.length) return '这个范围里没有条目。';
+    let out = '';
+    let skipped = 0;
+    for (const e of list.slice().sort((a, b) => String(a.path || '').localeCompare(String(b.path || ''), 'zh'))) {
+      const line = `${e.path || e.name}  —— ${summaryOf(e).slice(0, 60)}\n`;
+      if (out.length + line.length > 9000) { skipped += 1; continue; }
+      out += line;
+    }
+    return `${p || '全部世界'}：共 ${list.length} 条\n\n${out}`
+      + (skipped ? `\n…还有 ${skipped} 条没列（用 children 缩小范围）` : '')
+      + '\n\n（要正文：read(path)，或 read({paths:[…]}) 一次读几条）';
   }
   if (name === 'search') {
     const q = String(args.q || '').trim();
@@ -4986,7 +5052,16 @@ function runTool(name: string, args: Record<string, unknown>): string {
       .filter((e) => e.name.toLowerCase().includes(low) || String(e.text || '').toLowerCase().includes(low))
       .slice(0, lim);
     if (!hits.length) return `没搜到「${q}」。`;
-    return hits.map((e) => `- ${e.path || e.name}：${summaryOf(e)}`).join('\n');
+    /* 命中处给一段上下文（第三百八十四轮）：只回一行摘要的话，模型常常还要再 read 一次；
+       直接把关键词前后那一段贴出来，很多问题一轮就够了。 */
+    const around = (e: Entry): string => {
+      const t = String(e.text || '');
+      const i = t.toLowerCase().indexOf(low);
+      if (i < 0) return summaryOf(e);
+      const s = Math.max(0, i - 120);
+      return (s > 0 ? '…' : '') + t.slice(s, i + 200).replace(/\s+/g, ' ').trim() + '…';
+    };
+    return hits.map((e) => `- ${e.path || e.name}：${around(e)}`).join('\n');
   }
   if (name === 'children') {
     const p = String(args.path || '').replace(/\/+$/, '');
@@ -5249,7 +5324,7 @@ function runTool(name: string, args: Record<string, unknown>): string {
  *   · 工具结果累计超过 TOOL_CHAR_BUDGET 字 = 上下文要爆了，停
  * 这样「想翻十层目录」能翻，但「原地打转」绕不出去。 */
 const MAX_ROUND = 20;
-const TOOL_CHAR_BUDGET = 60000;
+const TOOL_CHAR_BUDGET = 90000;   /* 第三百八十四轮：世界大，一次多给点（deepseek-chat 上下文够） */
 
 
 
@@ -5417,6 +5492,10 @@ async function sayDirect(
   /* 压缩过的摘要接在系统提示后面（更早的原话已经不在历史里了） */
   const sum = msSumOf(sid);
   if (sum) sys += '\n\n【前面聊过的摘要（更早的原话已经压成这一段）】\n' + sum;
+  /* 世界索引（第三百八十四轮）：只有名字、没有正文，封顶 2400 字。
+     有了它，模型不用先 children→children 摸一圈才知道有哪些东西。 */
+  const idx = worldIndexText();
+  if (idx) sys += '\n\n【这个世界有哪些条目（只有名字；正文要 read）】\n' + idx;
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
   markStreaming(el);
