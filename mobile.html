@@ -859,13 +859,22 @@
       }
       .think.is-open .think__caret { transform: rotate(90deg); }
       .think__txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* 用 grid-template-rows 0fr→1fr 做折叠：比 max-height 干净，
+         收起时是真 0 高（max-height 会漏出子元素的一点点边距/背景）。 */
       .think__body {
-        max-height: 0; opacity: 0; overflow: hidden;
-        transition: max-height .28s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease;
+        display: grid; grid-template-rows: 0fr;
+        transition: grid-template-rows .28s cubic-bezier(.22, 1.18, .36, 1), opacity .2s ease;
+        opacity: 0;
       }
-      .think.is-open .think__body { max-height: 280px; opacity: 1; overflow-y: auto; }
+      .think.is-open .think__body { grid-template-rows: 1fr; opacity: 1; }
       .think__inner {
-        margin-top: 6px; padding: 8px 10px; border-radius: 9px;
+        overflow: hidden; min-height: 0;
+        padding-top: 0; max-height: 260px; overflow-y: auto;
+        transition: padding-top .2s ease;
+      }
+      .think.is-open .think__inner { padding-top: 6px; }
+      .think__inner > div {
+        padding: 8px 10px; border-radius: 9px;
         background: color-mix(in srgb, var(--muted) 10%, transparent);
         white-space: pre-wrap; line-height: 1.6; font-size: 12px;
       }

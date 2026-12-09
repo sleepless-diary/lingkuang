@@ -5020,7 +5020,7 @@ function thinkHtml(r: string, live = false): string {
     + `<span class="think__caret">▸</span>`
     + `<span class="think__txt">${live ? '思考中' : '思考'} · ${escapeHtml(head).slice(0, 40)}</span>`
     + `</button>`
-    + `<div class="think__body"><div class="think__inner">${escapeHtml(r)}</div></div>`
+    + `<div class="think__body"><div class="think__inner"><div>${escapeHtml(r)}</div></div></div>`
     + `</div>`;
 }
 
