@@ -5928,93 +5928,6 @@ function toast(text: string): void {
   }, 1400) as unknown as number;
 }
 
-/* ──────────────────────────────────────────────────────────────
-   消息长按菜单（第三百四十七轮）
-
-   DeepSeek 移动端那套的阉割版：长按 → 整块菜单（复制 / 选择文本 /
-   重新生成 / 删除），不要点赞朗读分享那些。
-   默认 `user-select: none`，点「选择文本」才临时放开 —— 两个需求不冲突。
-   ────────────────────────────────────────────────────────────── */
-
-let msgMenuEl: HTMLElement | null = null;
-
-function closeMsgMenu(): void {
-  msgMenuEl?.remove();
-  msgMenuEl = null;
-  document.querySelectorAll<HTMLElement>('.msg.is-selecting').forEach((x) => x.classList.remove('is-selecting'));
-  try { window.getSelection()?.removeAllRanges(); } catch (e) { /* 忽略 */ }
-}
-
-function openMsgMenu(nid: string, x: number, y: number): void {
-  closeMsgMenu();
-  const t = msTree(sessionId);
-  const n = t.nodes[nid];
-  if (!n) return;
-  const isUser = n.role === 'user';
-
-  const el = document.createElement('div');
-  el.className = 'mmenu';
-  el.innerHTML = [
-    '<button data-act="copy">复制</button>',
-    '<button data-act="select">选择文本</button>',
-    isUser ? '<button data-act="edit">修改</button>' : '<button data-act="regen">重新生成</button>',
-    '<button data-act="del" class="is-danger">删除</button>',
-  ].filter(Boolean).join('');
-  document.body.appendChild(el);
-  msgMenuEl = el;
-
-  const w = el.offsetWidth || 150;
-  const h = el.offsetHeight || 180;
-  const left = Math.max(8, Math.min(x - w / 2, window.innerWidth - w - 8));
-  const top = y + h + 24 > window.innerHeight ? Math.max(8, y - h - 10) : y + 10;
-  el.style.left = left + 'px';
-  el.style.top = top + 'px';
-
-  el.querySelectorAll<HTMLElement>('button').forEach((b) => {
-    b.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      const act = b.dataset.act;
-      closeMsgMenu();
-      if (act === 'copy') {
-        void navigator.clipboard?.writeText(n.content).then(() => toast('已复制')).catch(() => toast('复制失败'));
-        return;
-      }
-      if (act === 'select') {
-        const node = document.querySelector<HTMLElement>(`.msg[data-nid="${nid}"]`);
-        if (!node) return;
-        node.classList.add('is-selecting');
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const sel = window.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
-        toast('已选中，可直接复制');
-        return;
-      }
-      if (act === 'edit') { void doEditUser(nid); return; }
-      if (act === 'regen') { void doRegenerate(nid); return; }
-      if (act === 'del') {
-        askConfirm('删掉这一轮？这条和它后面的都会没。', () => {
-          /* 钉住删完剩下那段（不跳到底、也不跳顶） */
-          const up = msDeleteTurn(sessionId, nid, true);
-          renderMsgs(false, up ? { nid: up } : undefined);
-          toast('已删除');
-        });
-      }
-    });
-  });
-
-  setTimeout(() => {
-    const off = (ev: MouseEvent): void => {
-      if (msgMenuEl && !msgMenuEl.contains(ev.target as Node)) {
-        closeMsgMenu();
-        document.removeEventListener('click', off);
-      }
-    };
-    document.addEventListener('click', off);
-  }, 0);
-}
-
 /** 重新生成某一条 AI 回答。
  *
  *  做法：**把 path 截到这条回答那一格之前**（它自己离开时间线），然后走正常的一问一答。
@@ -6105,55 +6018,11 @@ async function doEditUser(nid: string): Promise<void> {
   });
 }
 
-/** 给 `#msgs` 挂长按 + 翻页点击（只挂一次）。 */
+/** 给 `#msgs` 挂点击（翻页器 / 思考折叠 / 底部图标，只挂一次）。 */
 function bindMsgGestures(box: HTMLElement): void {
   if (box.dataset.gestures === '1') return;
   box.dataset.gestures = '1';
 
-  let timer = 0;
-  let startX = 0;
-  let startY = 0;
-  let target: HTMLElement | null = null;
-
-  const cancel = (): void => {
-    if (timer) { clearTimeout(timer); timer = 0; }
-    target = null;
-  };
-
-  box.addEventListener('pointerdown', (ev) => {
-    const el = (ev.target as HTMLElement).closest<HTMLElement>('.msg[data-nid]');
-    if (!el) return;
-    cancel();
-    target = el;
-    startX = ev.clientX;
-    startY = ev.clientY;
-    timer = window.setTimeout(() => {
-      timer = 0;
-      if (target) openMsgMenu(String(target.dataset.nid), startX, startY);
-    }, 480) as unknown as number;
-  }, { passive: true });
-
-  box.addEventListener('pointermove', (ev) => {
-    if (!timer) return;
-    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) cancel();
-  }, { passive: true });
-  box.addEventListener('pointerup', cancel, { passive: true });
-  box.addEventListener('pointercancel', cancel, { passive: true });
-
-  /* ⚠️ 关键：不拦 contextmenu 的话，安卓/浏览器长按会先弹**它自己**的菜单
-     （全选 / 复制 / 搜索 / 发其他设备 / 翻译…），我们的 .mmenu 根本没机会出来。
-     用户 2026-12-09 截图就是这个现象。
-     但「选择文本」那步要允许原生菜单（复制/全选就在里面），所以按 is-selecting 放行。 */
-  box.addEventListener('contextmenu', (ev) => {
-    const sel = (ev.target as HTMLElement).closest<HTMLElement>('.msg.is-selecting');
-    if (sel) return;                       /* 正在选字：让原生菜单出来（复制/全选在里面） */
-    const el = (ev.target as HTMLElement).closest<HTMLElement>('.msg[data-nid]');
-    ev.preventDefault();
-    if (el) openMsgMenu(String(el.dataset.nid), ev.clientX, ev.clientY);
-  });
-
-  /* 桌面浏览器 / 支持 hover 的设备没有 contextmenu 长按：保留定时器兜底，
-     但阈值放到 520ms，跟手机长按的手感对齐。 */
 
   box.addEventListener('click', (ev) => {
     /* ① 翻页器 */
