@@ -72,6 +72,23 @@ const THEME_KEY = 'lk-theme';
  *  `lk-theme-custom`：`{ base: 'night'|'paper'|'slate'|'warm', accent: '#a8c96e' }`，主色自定义。 */
 const THEME_MODE_KEY = 'lk-theme-mode';
 const THEME_CUSTOM_KEY = 'lk-theme-custom';
+/** 字号（第三百三十三轮）：整页按 zoom 缩放 —— 界面上全是 px，改 root font-size 不会生效。 */
+const FS_KEY = 'lk-fs';
+const FS_LEVELS: { id: string; label: string; zoom: number }[] = [
+  { id: 's', label: '小一点', zoom: 0.92 },
+  { id: 'm', label: '标准', zoom: 1 },
+  { id: 'l', label: '大一点', zoom: 1.08 },
+  { id: 'xl', label: '更大', zoom: 1.16 },
+];
+
+function fsLevel(): string {
+  try { return localStorage.getItem(FS_KEY) || 'm'; } catch (e) { return 'm'; }
+}
+
+function applyFontScale(): void {
+  const lv = FS_LEVELS.find((x) => x.id === fsLevel()) || FS_LEVELS[1];
+  document.documentElement.style.setProperty('--ui-zoom', String(lv.zoom));
+}
 
 const THEME_PRESETS: { id: string; label: string }[] = [
   { id: 'auto', label: '跟随电脑' },
@@ -151,6 +168,7 @@ function applyTheme(id?: string): void {
   paintAccent(custom ? custom.accent : null);
 }
 applyTheme();
+applyFontScale();
 const app = document.getElementById('app') as HTMLElement;
 
 function token(): string {
@@ -224,6 +242,7 @@ function openCfg(): void {
       <div class="cfgrow">
         <label class="cfglab">风格</label>
         <div class="bar-picker" id="cftheme"></div>
+        <div class="bar-picker" id="cffs" style="margin-top:8px"></div>
         <div id="cfcustom" style="display:none">
           <div class="swatches" id="cfswatches"></div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
@@ -376,6 +395,20 @@ function openCfg(): void {
     },
   );
   paintRow(themeVal);
+
+  /* 字号：小 / 标准 / 大 / 更大（整页缩放） */
+  mountPicker(
+    q<HTMLElement>('cffs'),
+    FS_LEVELS.map((x) => ({ value: x.id, label: x.label })),
+    fsLevel(),
+    (v) => {
+      try { localStorage.setItem(FS_KEY, v); } catch (e) { /* 无痕 */ }
+      applyFontScale();
+      const btn = document.querySelector('#cffs .col-picker');
+      const lab = FS_LEVELS.find((x) => x.id === v)?.label || v;
+      if (btn) btn.innerHTML = `${escapeHtml(lab)}<span class="col-picker__caret">▾</span>`;
+    },
+  );
 
   /* 能读图：自动 / 能 / 不能（存进 cfg.vision） */
   const visionVal = c.vision === true ? 'yes' : c.vision === false ? 'no' : 'auto';

@@ -4554,3 +4554,12 @@ Capacitor 6 + 仓库内自带的 JDK 17 / Android SDK（`.tools/`，不进仓库
 `--bg=#ddd2bb`、`lk-theme-mode=manual`；选自定义 → 露出色板，点第 3 个色 → `--accent=#7fb2e5`、
 `--accent-on=#191a12`、`lk-theme-custom={"base":"paper","accent":"#7fb2e5"}`；刷新后保持；
 回「跟随电脑」→ 自定义清空、`--accent` 回到纸页那个 `#9bb35f`。无报错。
+
+## 2026-12-09 · 字号（设置 → 风格）（第三百三十三轮）
+
+- 档位：`小一点 0.92` / `标准 1` / `大一点 1.08` / `更大 1.16`，存在 `localStorage['lk-fs']`。
+- 实现：`#app { zoom: var(--ui-zoom, 1) }` —— 界面上全是 px，改 root font-size 不生效；
+  用 `zoom` 而不是 `transform: scale()`（transform 不参与布局，会留白/错位）。
+- 位置：设置 → 风格 → 主题 picker 下面那个 picker；选完立刻生效，刷新后保持。
+
+实测：默认 zoom=1；选「更大」→ zoom=1.16、`lk-fs=xl`、按钮文字变「更大」；刷新后仍是 1.16。
