@@ -1691,6 +1691,10 @@ let pickTimeline = '';
 let tlWorld = '';
 /** 这一轮是不是没连上电脑（界面要提示「只在问答，没有数据」） */
 let disconnectNote = false;
+/** 没连上电脑、但手上有一份上次同步的数据（界面要说明「这是离线那份」） */
+let staleNote = false;
+/** 「离线」那句提示只在从"能连"掉到"连不上"时说一次 */
+let staleToasted = false;
 /** 这一问落在哪一格会话（空 = 主会话）。手机记自己选的，桌面那边按 id 跑 */
 let sessionId = (() => { try { return localStorage.getItem('lk-session') || ''; } catch (e) { return ''; } })();
 let sessionName = sessionId ? '会话' : '主会话';
@@ -4172,18 +4176,25 @@ async function load(force = false): Promise<void> {
     if (!data || !data.ok) {
       /* 连不上 ≠ 没配对（第一百九十九轮）：电脑关了就只是没数据，
          别把人赶回登录页 —— 给一份空 state 让界面开起来，AI 直连照样能用。
-         token 本身还留着，电脑一开刷新就恢复。 */
+         token 本身还留着，电脑一开刷新就恢复。
+         第三百七十二轮：**先用上次同步到的那份兜底**，空白页会让人以为"进不去"。 */
       if (!token()) { renderLogin(); return; }
-      state = { ok: true, generatedAt: Date.now(), worlds: [] } as State;
-      disconnectNote = true;
+      const last = loadLastState();
+      state = last || ({ ok: true, generatedAt: Date.now(), worlds: [] } as State);
+      disconnectNote = !last;
+      staleNote = !!last;
     } else {
       state = data;
       disconnectNote = false;
+      staleNote = false;
+      setLastState(data);          /* 留一份给断网时用 */
     }
   } catch (e) {
     if (!token()) { renderLogin(); return; }
-    state = { ok: true, generatedAt: Date.now(), worlds: [] } as State;
-    disconnectNote = true;
+    const last = loadLastState();
+    state = last || ({ ok: true, generatedAt: Date.now(), worlds: [] } as State);
+    disconnectNote = !last;
+    staleNote = !!last;
   }
   graphCache = null;
   applyTheme(state.theme);
@@ -4197,6 +4208,14 @@ async function load(force = false): Promise<void> {
   renderView();
   paintSessionName();
   if (firstPaint) renderMsgs();
+  /* 断网但手上有上次同步的数据：说明一句（每次从"能连"掉到"连不上"只说一次，
+     否则切屏回来每次都弹） */
+  if (staleNote && !staleToasted) {
+    staleToasted = true;
+    toast('离线：显示的是上次同步的样子');
+  } else if (!staleNote) {
+    staleToasted = false;
+  }
 }
 
 /* ── 给 AI 发文件（第三百二十七轮）──
@@ -4722,17 +4741,33 @@ const OWN_KEY = 'lk-phone-own-v1';
 /* 对账基线：手机这份**第一次**跟电脑分家时那一刻的样子。
    有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */
 const BASE_KEY = 'lk-phone-base-v1';
+/* 上次从电脑同步到的那份（第三百七十二轮）。
+   ⚠️ 它**不是**手机自己的那份（OWN_KEY）—— 语义刻意分开：
+     · OWN：手机已经"分家"了，以后只认它，电脑改了也不跟；
+     · LAST：只是"上次看到的电脑那份"，连上网时照旧跟随电脑，断网时拿它兜底。
+   用户 2026-12-09：「关掉 Tailscale 就进不去了，不是可脱离电脑的手机端吗」——
+   就是因为断网时手上什么都没有，只能给一份空 state。 */
+const LAST_KEY = 'lk-last-state-v1';
 
 /** 启动时把两份数据从 IndexedDB 灌进内存（顺便把旧的 localStorage 数据搬过来）。
  *  第三百二十九轮：以前整份 JSON 塞 localStorage（500KB、每次写都要 stringify 一遍），
  *  换成 IndexedDB 后**直接存对象**，写入量小、上限也大。 */
 async function hydratePhoneStore(): Promise<void> {
-  await idb.hydrate([OWN_KEY, BASE_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
+  await idb.hydrate([OWN_KEY, BASE_KEY, LAST_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
 }
 
 function validState(v: unknown): State | null {
   const s = v as State | null;
   return s && Array.isArray(s.worlds) ? s : null;
+}
+
+/** 上次从电脑同步到的那份（断网兜底用）。 */
+function loadLastState(): State | null {
+  return validState(idb.get<State>(LAST_KEY));
+}
+
+function setLastState(st: State): void {
+  void idb.put(LAST_KEY, st);
 }
 
 function loadBaseState(): State | null {
