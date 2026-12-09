@@ -1567,7 +1567,53 @@ async function compactSession(sid: string): Promise<void> {
     const list = msList();
     const hit = list.find((x) => x.id === sid);
     if (hit) { hit.count = (msHist()[sid] || []).length; msSaveList(list); }
+    void tidyMemo(cfg);      /* 顺手把记忆/待讨论理一理（第三百八十五轮） */
   } catch (e) { /* 压不动就算了，下一轮再试；绝不能因为摘要失败影响聊天 */ }
+}
+
+/** 压缩的时候顺手整理记忆与待讨论：去重、合并同类、删掉过时的。
+ *  条目少（<6）不跑，省一次请求；整理失败就保持原样。 */
+async function tidyMemo(cfg: AiCfg): Promise<void> {
+  const m = loadMemo();
+  const open = m.todo.filter((t) => !t.done);
+  if (m.memory.length + open.length < 6) return;
+  const prompt = '下面是我的「记忆」和「待讨论」。请去重、合并同类、把明显过时的删掉。'
+    + '只输出 JSON，不要解释：{"memory":["…"],"todo":["…"]}'
+    + '（memory 最多 8 条、todo 最多 10 条，每条 60 字以内）\n\n'
+    + '记忆：\n' + m.memory.map((x) => '- ' + x).join('\n')
+    + '\n\n待讨论：\n' + open.map((x) => '- ' + x.text).join('\n');
+  try {
+    const res = await providerFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [{ role: 'system', content: '你是整理器，只输出 JSON。' }, { role: 'user', content: prompt }],
+        stream: false,
+        max_tokens: 800,
+      }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const txt = String(data?.choices?.[0]?.message?.content || '');
+    const hit = /\{[\s\S]*\}/.exec(txt);
+    if (!hit) return;
+    const j = JSON.parse(hit[0]) as { memory?: unknown[]; todo?: unknown[] };
+    const next = loadMemo();
+    if (Array.isArray(j.memory)) {
+      next.memory = j.memory.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 8);
+    }
+    if (Array.isArray(j.todo)) {
+      const done = next.todo.filter((t) => t.done);
+      const fresh = j.todo.map((x, i) => ({
+        id: 'td' + Date.now().toString(36) + i,
+        text: String(x).slice(0, 200),
+        done: false,
+      })).filter((t) => t.text);
+      next.todo = done.concat(fresh);
+    }
+    saveMemo(next);
+  } catch (e) { /* 整理不动就算了，别影响聊天 */ }
 }
 
 function msNew(name: string): MsSession {
@@ -1847,7 +1893,7 @@ function renderShell(): void {
     <div class="cmask" id="cmask"></div>
     <div class="chat" id="chat">
       <div class="chat__grip" id="grip"></div>
-      <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="cx">收起</button></div>
+      <div class="chat__head"><strong id="sname" class="sname">跟灵框说</strong><button class="plain" id="memo">记忆</button><button class="plain" id="cx">收起</button></div>
       <div class="msgs" id="msgs"></div>
       <div class="atts" id="atts"></div>
       <div class="say">
@@ -1889,6 +1935,7 @@ function renderShell(): void {
   (document.getElementById('gear') as HTMLElement).addEventListener('click', () => { openCfg(); });
   (document.getElementById('ball') as HTMLElement).addEventListener('click', () => { openChat(); });
   (document.getElementById('cx') as HTMLElement).addEventListener('click', () => { closeChat(); });
+  (document.getElementById('memo') as HTMLElement).addEventListener('click', () => { openMemoPanel(); });
   (document.getElementById('cmask') as HTMLElement).addEventListener('click', () => { closeChat(); });
   bindChatGrip();
   /* 引用按钮已去掉（第一百九十四轮）：发消息时自动带「我在看什么」，不用手动挑 */
@@ -2753,6 +2800,89 @@ function askConfirm(text: string, onYes: () => void, yes = '确定'): void {
   el.querySelector('[data-no]')!.addEventListener('click', close);
   el.addEventListener('click', (ev) => { if (ev.target === el) close(); });
   requestAnimationFrame(() => el.classList.add('is-on'));
+}
+
+/** 记忆面板（第三百八十五轮）：三块 —— 正在讨论 / 记忆 / 待讨论。
+ *  它不在消息历史里，所以压缩碰不到；AI 用 `memo` 工具写，这里可改可删可勾。 */
+function openMemoPanel(): void {
+  const body = openPanel('记忆');
+  const paint = (): void => {
+    const m = loadMemo();
+    const open = m.todo.filter((t) => !t.done);
+    const rowStyle = 'display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)';
+    const txtStyle = 'flex:1;min-width:0;font-size:13px;line-height:1.5';
+    const btnStyle = 'flex:0 0 auto;font-size:12px;padding:4px 12px';
+    body.innerHTML = `
+      <p class="cfglab">正在讨论</p>
+      <div style="${rowStyle}"><span style="${txtStyle}">${m.thread ? escapeHtml(m.thread) : '<span style="opacity:.5">（现在没在讨论什么）</span>'}</span><button class="plain" id="mo-thread" style="${btnStyle}">改</button></div>
+      <p class="cfglab">记忆 · ${m.memory.length}/10</p>
+      ${m.memory.map((x, i) => `<div style="${rowStyle}"><span style="${txtStyle}">${escapeHtml(x)}</span><button class="plain" data-delmem="${i}" style="${btnStyle}">删</button></div>`).join('') || '<p class="cfghint" style="margin:8px 0">还没有记东西。</p>'}
+      <div style="padding:10px 0"><button class="plain" id="mo-addmem" style="${btnStyle}">＋ 记一条</button></div>
+      <p class="cfglab">待讨论 · ${open.length} 条</p>
+      ${m.todo.map((t, i) => `<div style="${rowStyle}${t.done ? ';opacity:.45' : ''}"><button class="plain" data-donetodo="${i}" style="${btnStyle}">${t.done ? '✓' : '○'}</button><span style="${txtStyle}">${escapeHtml(t.text)}</span><button class="plain" data-deltodo="${i}" style="${btnStyle}">删</button></div>`).join('') || '<p class="cfghint" style="margin:8px 0">没有待讨论的。</p>'}
+      <div style="padding:10px 0"><button class="plain" id="mo-addtodo" style="${btnStyle}">＋ 加一条</button></div>`;
+    const th = body.querySelector('#mo-thread') as HTMLElement | null;
+    if (th) {
+      th.onclick = () => {
+        askLong('正在讨论什么', loadMemo().thread, (v) => {
+          const m2 = loadMemo();
+          m2.thread = v.slice(0, 300);
+          saveMemo(m2);
+          paint();
+        });
+      };
+    }
+    body.querySelectorAll<HTMLElement>('[data-delmem]').forEach((b) => {
+      b.onclick = () => {
+        const m2 = loadMemo();
+        m2.memory.splice(Number(b.dataset.delmem), 1);
+        saveMemo(m2);
+        paint();
+      };
+    });
+    body.querySelectorAll<HTMLElement>('[data-donetodo]').forEach((b) => {
+      b.onclick = () => {
+        const m2 = loadMemo();
+        const t = m2.todo[Number(b.dataset.donetodo)];
+        if (!t) return;
+        t.done = !t.done;
+        saveMemo(m2);
+        paint();
+      };
+    });
+    body.querySelectorAll<HTMLElement>('[data-deltodo]').forEach((b) => {
+      b.onclick = () => {
+        const m2 = loadMemo();
+        m2.todo.splice(Number(b.dataset.deltodo), 1);
+        saveMemo(m2);
+        paint();
+      };
+    });
+    const am = body.querySelector('#mo-addmem') as HTMLElement | null;
+    if (am) {
+      am.onclick = () => {
+        askLong('记一条', '', (v) => {
+          const m2 = loadMemo();
+          if (m2.memory.length >= 10) m2.memory.shift();
+          m2.memory.push(v.slice(0, 200));
+          saveMemo(m2);
+          paint();
+        });
+      };
+    }
+    const at = body.querySelector('#mo-addtodo') as HTMLElement | null;
+    if (at) {
+      at.onclick = () => {
+        askLong('加一条待讨论', '', (v) => {
+          const m2 = loadMemo();
+          m2.todo.push({ id: 'td' + Date.now().toString(36), text: v.slice(0, 200), done: false });
+          saveMemo(m2);
+          paint();
+        });
+      };
+    }
+  };
+  paint();
 }
 
 function openPanel(title: string): HTMLElement {
@@ -4681,6 +4811,25 @@ const AI_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'memo',
+      description: '记协作层的东西（跨轮、跨会话都不会被压缩）：'
+        + 'kind=thread 更新「正在讨论」（覆盖这一条）；kind=memory 记长期事实/偏好（定下来的方案、用户的习惯）；'
+        + 'kind=todo 记一条待讨论；kind=todo_done 勾掉一条（给 text 或 index）。'
+        + '⚠️ 别把设定正文抄进来，那些在库里，要读就 read。',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['thread', 'memory', 'todo', 'todo_done'], description: '记到哪一块' },
+          text: { type: 'string', description: '内容（thread/memory/todo 必填；todo_done 可以直接用 index 定位）' },
+          index: { type: 'number', description: 'todo_done 时用：待讨论里的第几条（从 1 开始）' },
+        },
+        required: ['kind'],
+      },
+    },
+  },
 ];
 
 /** 所有条目摊平成一维。
@@ -4785,12 +4934,49 @@ const OWN_KEY = 'lk-phone-own-v1';
 /* 对账基线：手机这份**第一次**跟电脑分家时那一刻的样子。
    有了它才知道"手机这边改了什么、电脑那边改了什么"（不然只能看出两边不一样，说不清谁改的）。 */
 const BASE_KEY = 'lk-phone-base-v1';
+/* 跨轮记忆（第三百八十五轮）：全局一份。**不进消息历史**，所以压缩碰不到它。
+   存"协作层"（偏好 / 已定的方案 / 待讨论），不是设定内容 —— 那些在库里，AI 自己 read。 */
+const MEM_KEY = 'lk-memo-v1';
+
+interface MemoTodo { id: string; text: string; done: boolean }
+interface Memo { memory: string[]; thread: string; todo: MemoTodo[]; updatedAt: number }
+
+const emptyMemo = (): Memo => ({ memory: [], thread: '', todo: [], updatedAt: 0 });
+
+function loadMemo(): Memo {
+  const m = idb.get<Memo>(MEM_KEY);
+  if (!m || typeof m !== 'object') return emptyMemo();
+  return {
+    memory: Array.isArray(m.memory) ? m.memory.filter((x) => typeof x === 'string') : [],
+    thread: typeof m.thread === 'string' ? m.thread : '',
+    todo: Array.isArray(m.todo) ? m.todo.filter((x) => x && typeof x.text === 'string')
+      .map((x) => ({ id: String(x.id || ''), text: String(x.text), done: !!x.done })) : [],
+    updatedAt: Number(m.updatedAt) || 0,
+  };
+}
+
+function saveMemo(m: Memo): void {
+  m.updatedAt = Date.now();
+  void idb.put(MEM_KEY, m);
+}
+
+/** 拼进系统提示的那一段（没内容就不拼） */
+function memoText(): string {
+  const m = loadMemo();
+  const open = m.todo.filter((t) => !t.done);
+  const parts: string[] = [];
+  if (m.thread) parts.push('正在讨论：' + m.thread);
+  if (m.memory.length) parts.push('记忆：\n' + m.memory.map((x, i) => `  ${i + 1}) ${x}`).join('\n'));
+  if (open.length) parts.push('待讨论：\n' + open.map((t, i) => `  ${i + 1}) ${t.text}`).join('\n'));
+  if (!parts.length) return '';
+  return '\n\n【跨轮记忆（不会被压缩；要改就用 memo 工具）】\n' + parts.join('\n');
+}
 
 /** 启动时把两份数据从 IndexedDB 灌进内存（顺便把旧的 localStorage 数据搬过来）。
  *  第三百二十九轮：以前整份 JSON 塞 localStorage（500KB、每次写都要 stringify 一遍），
  *  换成 IndexedDB 后**直接存对象**，写入量小、上限也大。 */
 async function hydratePhoneStore(): Promise<void> {
-  await idb.hydrate([OWN_KEY, BASE_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
+  await idb.hydrate([OWN_KEY, BASE_KEY, MEM_KEY, VAULT_KEY]);   /* 离线资料也一起灌（第三百三十七轮） */
 }
 
 function validState(v: unknown): State | null {
@@ -5042,6 +5228,41 @@ function runTool(name: string, args: Record<string, unknown>): string {
     return `${p || '全部世界'}：共 ${list.length} 条\n\n${out}`
       + (skipped ? `\n…还有 ${skipped} 条没列（用 children 缩小范围）` : '')
       + '\n\n（要正文：read(path)，或 read({paths:[…]}) 一次读几条）';
+  }
+  if (name === 'memo') {
+    const kind = String(args.kind || '');
+    const text = String(args.text || '').trim();
+    const m = loadMemo();
+    if (kind === 'thread') {
+      if (!text) return 'text 是空的。';
+      m.thread = text.slice(0, 300);
+      saveMemo(m);
+      return '正在讨论已更新。';
+    }
+    if (kind === 'memory') {
+      if (!text) return 'text 是空的。';
+      if (m.memory.length >= 10) m.memory.shift();          /* 满了丢最旧的 */
+      m.memory.push(text.slice(0, 200));
+      saveMemo(m);
+      return `记住了（记忆 ${m.memory.length}/10）。`;
+    }
+    if (kind === 'todo') {
+      if (!text) return 'text 是空的。';
+      if (m.todo.filter((t) => !t.done).length >= 30) return '待讨论太多了（30 条），先勾掉几条。';
+      m.todo.push({ id: 'td' + Date.now().toString(36), text: text.slice(0, 200), done: false });
+      saveMemo(m);
+      return `记下了（待讨论 ${m.todo.filter((t) => !t.done).length} 条）。`;
+    }
+    if (kind === 'todo_done') {
+      const open = m.todo.filter((t) => !t.done);
+      const idx = Number(args.index) || 0;
+      const hit = idx > 0 ? open[idx - 1] : open.find((t) => t.text.includes(text) || text.includes(t.text));
+      if (!hit) return '没找到那一条（给 index，或把原话贴一段）。';
+      hit.done = true;
+      saveMemo(m);
+      return `勾掉了：${hit.text}`;
+    }
+    return 'kind 要选 thread / memory / todo / todo_done。';
   }
   if (name === 'search') {
     const q = String(args.q || '').trim();
@@ -5496,6 +5717,8 @@ async function sayDirect(
      有了它，模型不用先 children→children 摸一圈才知道有哪些东西。 */
   const idx = worldIndexText();
   if (idx) sys += '\n\n【这个世界有哪些条目（只有名字；正文要 read）】\n' + idx;
+  /* 跨轮记忆：不进消息历史，压缩碰不到 */
+  sys += memoText();
   const past = (msHist()[sid] || []).slice(0, -1);
   const el = ai || pushMsg('is-ai', '');
   markStreaming(el);
