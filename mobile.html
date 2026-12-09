@@ -973,10 +973,35 @@
       }
       .searchbox:focus, .search input:focus, .cfgin:focus, .login input:focus { border-color: var(--accent); }
 
+      /* ⑨ 流式输出：新到的几个字从下面弹上来 + 渐亮（第三百六十三轮）
+         只包**最后 2~4 个字**（JS 写 `.lk-tip`，每次重绘把上一批还原成纯文本），
+         其余文字不动 —— 整段一起淡入会闪，也不是"在打字"的感觉。 */
+      @keyframes lk-tip-in {
+        from { opacity: .3; transform: translateY(.18em); }
+        to   { opacity: 1; transform: none; }
+      }
+      .lk-tip {
+        display: inline-block;      /* transform 只有在行内块 / 块上才生效 */
+        animation: lk-tip-in 260ms cubic-bezier(.34, 1.56, .64, 1) both;
+        will-change: transform, opacity;
+      }
+
+      /* ⑩ 气泡底部那排图标 / 翻页器：**第一次出现时**弹进来。
+         class 由 JS 只加给"之前没见过的节点"，所以切分支、重画历史都不重播。 */
+      @keyframes lk-foot-in {
+        from { opacity: 0; transform: translateY(-5px) scale(.94); }
+        to   { opacity: 1; transform: none; }
+      }
+      .mfoot.is-enter { animation: lk-foot-in var(--t-in) var(--ease-in) both; }
+
+      /* ⑪ 切分支：整片消息换掉时淡一下（只动 opacity，不碰滚动锚点、不重排） */
+      @keyframes lk-swap-in { from { opacity: .35; } to { opacity: 1; } }
+      #msgs.is-swap { animation: lk-swap-in var(--t-in) var(--ease-in); }
+
       /* 用户明确要求过：减少动效的系统设置要尊重 */
       @media (prefers-reduced-motion: reduce) {
-        .msg.is-fresh, .is-stagger, .panel, .empty,
-        .col-list, .smenu, #view.is-fade, .toolnote,
+        .msg.is-fresh, .is-stagger, .panel, .empty, #msgs.is-swap,
+        .col-list, .smenu, #view.is-fade, .toolnote, .lk-tip, .mfoot.is-enter,
         .insp-item__word.is-out, .insp-item__word.is-in, .is-pop { animation: none !important; }
         .sheet, .chat, .sdrawer, .cmask, .smask, .mapimg--fade, .tabs__ink { transition-duration: 1ms !important; }
         .mapload { transition-duration: 1ms !important; }

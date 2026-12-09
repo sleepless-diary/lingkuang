@@ -1206,14 +1206,15 @@ function msHist(): Record<string, { role: string; content: string; reasoning?: s
   } catch (e) { return {}; }
 }
 
+/** 记一条消息，返回新节点 id（空则是没存成）。要给它单独播进场动画时用得上。 */
 function msHistPush(
   id: string,
   role: 'user' | 'assistant',
   content: string,
   reasoning?: string,
   tools?: string,
-): void {
-  if (!id) return;
+): string {
+  if (!id) return '';
   const t = msTree(id);
   const node: MsNode = {
     id: newNodeId(),
@@ -1234,6 +1235,7 @@ function msHistPush(
   const list = msList();
   const hit = list.find((x) => x.id === id);
   if (hit) { hit.count = t.path.length; msSaveList(list); }
+  return node.id;
 }
 
 /* ── 树形操作 ── */
@@ -5362,6 +5364,7 @@ async function sayDirect(
     const thHtml = thinkHtml(think, !acc);
     el.innerHTML = thHtml + renderAi(acc || '…');
     bindAiLinks(el);
+    wrapTip(el);
     const box = document.getElementById('msgs');
     if (box) box.scrollTop = box.scrollHeight;
   };
@@ -5781,6 +5784,51 @@ const ICO_REGEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const ICO_DEL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h16"/><path d="M9.5 6.5V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5 7.4 19a1.6 1.6 0 0 0 1.6 1.5h6a1.6 1.6 0 0 0 1.6-1.5l.9-12.5"/><path d="M10.5 10.5v6M13.5 10.5v6"/></svg>';
 const ICO_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4.1L19.4 8.7a2.1 2.1 0 0 0 0-3l-1.1-1.1a2.1 2.1 0 0 0-3 0L4 15.9V20z"/><path d="M13.8 6.6l3.6 3.6"/></svg>';
 
+/** 图标行第一次被画出来的时间（用来判断「这条是不是刚到的」）。
+ *  新出现的才播进场动画；切分支、重画历史不重播。 */
+const footSeen = new Map<string, number>();
+
+/** 画一条消息底部的图标行。刚到的节点加 `is-enter` 让它弹进来。
+ *  ⚠️ 用「1.5 秒内算刚到的」而不是「画过一次就不播」：重新生成那条路
+ *  `sayDirect` 收尾会 renderMsgs 一次、`doRegenerate` 的 finally 又画一次，
+ *  只认第一次的话第二次重画就把动画抹掉了（用户什么都看不到）。 */
+function putFoot(box: HTMLElement, n: MsNode, t: MsTree): void {
+  const html = footHtml(n, t);
+  if (!html) return;
+  box.insertAdjacentHTML('beforeend', html);
+  const el = box.lastElementChild as HTMLElement | null;
+  if (!el || !el.classList.contains('mfoot')) return;
+  const born = footSeen.get(n.id);
+  if (born === undefined) footSeen.set(n.id, Date.now());
+  if (born === undefined || Date.now() - born < 1500) el.classList.add('is-enter');
+}
+
+/** 流式时给最后几个字套一层 `.lk-tip`：从下面轻轻弹上来 + 渐亮（第三百六十三轮）。
+ *
+ *  为什么只处理尾部：正文是每次 16ms **整段重绘**的（`renderAi` 每次重新渲染 markdown），
+ *  文字本身就是"换掉"的，所以逐字动画只能在尾部做；整段淡入会闪，也不像在写字。
+ *  上一批的 `.lk-tip` 会先还原成纯文本再重包，所以文本不会丢。 */
+function wrapTip(el: HTMLElement): void {
+  for (const s of Array.from(el.querySelectorAll('.lk-tip'))) {
+    s.replaceWith(document.createTextNode(s.textContent || ''));
+  }
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const txt = (n as Text).data;
+    if (txt && txt.trim()) last = n as Text;
+  }
+  if (!last) return;
+  const txt = last.data;
+  const cut = Math.min(4, txt.length);
+  const sp = document.createElement('span');
+  sp.className = 'lk-tip';
+  sp.textContent = txt.slice(txt.length - cut);
+  last.data = txt.slice(0, txt.length - cut);
+  last.parentNode?.insertBefore(sp, last.nextSibling);
+}
+
+
 /** 气泡下面那一行：翻页器（有兄弟才出现）+ 图标按钮。
  *  AI 消息给三个（复制 / 重新生成 / 删除）；用户消息给三个（复制 / **修改** / 删除）。 */
 function footHtml(n: MsNode, t: MsTree): string {
@@ -5973,8 +6021,11 @@ async function doEditUser(nid: string): Promise<void> {
       t2.path = t2.path.slice(0, idx);
       msTreeSave(sessionId, t2);
 
-      msHistPush(sessionId, 'user', raw);
+      const uid = msHistPush(sessionId, 'user', raw);
       renderMsgs();
+      /* 新提问单独弹一下：renderMsgs 画的是"还原现场"，默认不播进场动画 */
+      const mine = document.querySelector<HTMLElement>(`.msg[data-nid="${uid}"]`);
+      mine?.classList.add('is-fresh');
       const ai = pushMsg('is-ai', '');
       const btn = document.getElementById('send') as HTMLButtonElement | null;
       busy = true;
@@ -6049,7 +6100,7 @@ function bindMsgGestures(box: HTMLElement): void {
       ev.stopPropagation();
       const nid = String(pb.dataset.nid || '');
       const delta = Number(pb.dataset.pager) || 0;
-      if (nid && delta && msSwitchSibling(sessionId, nid, delta)) renderMsgs(true);
+      if (nid && delta && msSwitchSibling(sessionId, nid, delta)) { renderMsgs(true); flashMsgs(); }
       return;
     }
     /* ② 思考折叠条：展开 / 收起（状态记在 openThinks 里，重绘不丢） */
@@ -6086,6 +6137,17 @@ function bindMsgGestures(box: HTMLElement): void {
       });
     }
   });
+}
+
+/** 整片换内容（切分支）时给消息区一次淡入 —— 不然是硬切（动效规范第 1 条）。
+ *  只动 opacity，不碰滚动锚点，也不重排。 */
+function flashMsgs(): void {
+  const box = document.getElementById('msgs');
+  if (!box) return;
+  box.classList.remove('is-swap');
+  void box.offsetWidth;           /* 读一次布局，让动画能重新播 */
+  box.classList.add('is-swap');
+  window.setTimeout(() => box.classList.remove('is-swap'), 400);
 }
 
 /** 重画消息列表。
@@ -6127,7 +6189,7 @@ function renderMsgs(keepScroll = false): void {
     if (n.role === 'user') {
       const el = pushMsg('is-user', n.content, false);
       if (el) el.dataset.nid = n.id;
-      box.insertAdjacentHTML('beforeend', footHtml(n, t));
+      putFoot(box, n, t);
       continue;
     }
     /* ⚠️ 有些供应商会把 reasoning 也塞进 content，于是折叠条下面又重复一遍思考。
@@ -6142,7 +6204,7 @@ function renderMsgs(keepScroll = false): void {
       el.innerHTML = th + renderAi(clean);
       bindAiLinks(el);
     }
-    box.insertAdjacentHTML('beforeend', footHtml(n, t));
+    putFoot(box, n, t);
   }
   /* 恢复滚动位置 */
   if (keepScroll) {
