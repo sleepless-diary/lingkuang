@@ -1231,7 +1231,7 @@ function msSetNodeContent(
 }
 
 
-/** 切到同一父节点下的第 k 个兄弟（循环），并一路走到最深的活后代。 */
+/** 切到同一父节点下的第 k 个兄弟（循环）。只停在它本身，不往下走。 */
 function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
   const t = msTree(sid);
   const n = t.nodes[nodeId];
@@ -1246,7 +1246,7 @@ function msSwitchSibling(sid: string, nodeId: string, delta: number): boolean {
      （它没有兄弟）⇒ 翻页器消失，看起来就是「切回 1/2 之后 <1/2> 没了」。
      它后面的对话属于另一条时间线，切过去就收起，切回来又出现（节点没删）。 */
   t.leafId = list[i].id;
-  if (!t.rootId) t.rootId = cur.id;
+  if (!t.rootId) t.rootId = list[i].id;
   msTreeSave(sid, t);
   return true;
 }
