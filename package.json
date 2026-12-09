@@ -21,6 +21,8 @@
     "guard:importplan": "node tools/roundtrip/import-plan.cjs",
     "guard:importwrite": "node tools/roundtrip/import-write.cjs",
     "guard:index": "node tools/roundtrip/index.cjs",
+    "guard:mstree": "vite build && node tools/e2e/run-py.cjs ms-tree.py",
+    "guard:msmotion": "vite build && node tools/e2e/run-py.cjs ms-motion.py",
     "remote": "node remote-service.js"
   },
   "author": "fu-dingyong",

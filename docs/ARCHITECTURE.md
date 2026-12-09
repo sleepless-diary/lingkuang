@@ -4871,3 +4871,31 @@ path 截到那条之前 → msHistPush('user', 新文本)（挂在同一个父�
 先聊 6 轮 → 重新生成第 3 个回答（后面整段进兄弟分支）→ 再聊 4 轮把新分支也撑长 →
 把第 3 个回答那排图标滚到离视口顶 320px → 点 `‹`。
 实测：**before 319.7 / after 319.3（差 0.4px，同一个槽位、翻页器变成 1/2）**。
+
+## 2026-12-09 · 生成完落到回答第一行 + 守卫接进 npm（第三百六十六轮）
+
+### 1. 生成完的落点（用户第 2 项）
+
+原来 `sayDirect` 收尾 `renderMsgs()` ⇒ 永远压在最底。长回答得自己往回滚。
+
+现在：
+- `settleNid` 记下这条回答的节点，`renderMsgs` 末尾把它**顶到视口上方 10px**（留一行呼吸）。
+- **只有明显比视口长**（`height > 0.6 × clientHeight`）才搬；短回答本来就在视野里，搬了反而把上一轮挤出去。
+- **流式时用户往上翻就不抢**：`#msgs` 的 scroll 监听算「离底多远」，超过 60px 就当他在往上翻，
+  停止每帧贴底（原来是无条件 `scrollTop = scrollHeight`，根本翻不上去），收尾也不落位。
+
+⚠️ 踩到的坑：`sayDirect` 里那次重画要用 `renderMsgs(!stick)` —— 用户翻了却传 `false`（=不保位置）
+的话，那次重画会把他拽回底部，前面写的判断白做（守卫第 ⑪ 步第一次就是这么挂的：`flipped 120 → after 839`）。
+另外 `doRegenerate` / `doEditUser` 收尾那次重画改成 `renderMsgs(true)`，别把已经落好的位置再多跳一次。
+
+### 2. 守卫接进 npm（用户第 6 项）
+
+```powershell
+npm run guard:mstree      # = vite build + 起静态站 + 跑 tools/e2e/ms-tree.py（十三步）
+npm run guard:msmotion    # 动效那套（量像素）
+```
+
+- `tools/e2e/_serve.py`：8791 没起就自己起，跑完关掉 —— 不用再手动开两个终端。
+- `tools/e2e/run-py.cjs`：找一个**装了 playwright + Pillow + numpy 的 python** 再跑。
+  按 `LINGKUANG_PYTHON` → `.tools/e2e-python.txt`（gitignored，每台机器自己填一行）→ `python` 的顺序试。
+  （本机 PATH 里的 python 没装 playwright，所以需要这一步。）

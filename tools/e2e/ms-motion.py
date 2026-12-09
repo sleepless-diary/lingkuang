@@ -133,7 +133,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from _serve import ensure_server, stop_server
+    _srv = ensure_server()
+    try:
+        main()
+    finally:
+        stop_server(_srv)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     import sys
     sys.exit(0 if out["ok"] else 1)

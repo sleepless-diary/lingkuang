@@ -5264,6 +5264,17 @@ async function sayDirect(
   let think = '';
   let acc = '';
 
+  /* 流式时"贴着底部"是想要的，但**用户往上翻的时候不能把他拽回来**：
+     盯着 #msgs 的滚动，离底超过 60px 就当他往上翻了，停止自动跟。
+     （第三百六十六轮：原来每帧无条件 box.scrollTop = scrollHeight，翻不上去。） */
+  const scrollBox = document.getElementById('msgs');
+  let stick = true;
+  const onScroll = (): void => {
+    if (!scrollBox) return;
+    stick = scrollBox.scrollHeight - scrollBox.scrollTop - scrollBox.clientHeight < 60;
+  };
+  scrollBox?.addEventListener('scroll', onScroll, { passive: true });
+
   /* ────────────────────────────────────────────────────────────
      为什么**不用流式**：
      这个端点（deepseek-flash）在流式 + tools 时会把工具调用写成 DSML / <tool-call> 文本，
@@ -5367,8 +5378,7 @@ async function sayDirect(
     const thHtml = thinkHtml(think, !acc);
     el.innerHTML = thHtml + renderAi(acc || '…');
     bindAiLinks(el);
-    const box = document.getElementById('msgs');
-    if (box) box.scrollTop = box.scrollHeight;
+    if (stick && scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
   };
 
   try {
@@ -5465,14 +5475,22 @@ async function sayDirect(
       : '';
     /* 存之前也去一次重（理由同上），免得下次重进把思考贴两遍 */
     const accStore = stripReasoningFromContent(acc, think);
+    let nid: string | null = writeTo || null;
     if (writeTo) msSetNodeContent(sid, writeTo, accStore, think || undefined, toolNote);
-    else msHistPush(sid, 'assistant', accStore, think || undefined, toolNote);
+    else nid = msHistPush(sid, 'assistant', accStore, think || undefined, toolNote);
+    /* 视角落到这条回答的第一行（长回答不用再手动往回滚）。
+       用户刚才自己往上翻了就别动他 —— 那时候"停在他看的地方"才是对的。 */
+    settleNid = stick ? nid : null;
     /* 重画一次：新气泡是 pushMsg 建的，没经过 renderMsgs，
-       所以底部那排图标（复制/重新生成/删除）不会自动挂上 —— 这里补。 */
-    renderMsgs();
+       所以底部那排图标（复制/重新生成/删除）不会自动挂上 —— 这里补。
+       ⚠️ 用户刚才往上翻了（stick=false）就传 keepScroll，保住他那一眼 ——
+       否则这次重画会把他拽回底部（第三百六十六轮实测就是这样白做的）。 */
+    renderMsgs(!stick);
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
+  } finally {
+    scrollBox?.removeEventListener('scroll', onScroll);
   }
 }
 
@@ -5481,6 +5499,7 @@ async function say(): Promise<void> {
   const btn = document.getElementById('send') as HTMLButtonElement | null;
   const raw = (input?.value || '').trim();
   if ((!raw && !atts.length) || busy) return;
+  settleNid = null;                 /* 新一轮开始：上一轮"落到回答开头"的约定作废 */
   const sid = ensureMsSession();
   const ctx = contextLine();
   const att = attachToMessage(raw);
@@ -5957,6 +5976,7 @@ function openMsgMenu(nid: string, x: number, y: number): void {
  */
 async function doRegenerate(nid: string): Promise<void> {
   if (busy) { toast('正在回答，等这轮说完'); return; }
+  settleNid = null;
   const t = msTree(sessionId);
   const n = t.nodes[nid];
   if (!n) return;
@@ -5978,7 +5998,7 @@ async function doRegenerate(nid: string): Promise<void> {
     await sayDirect(ask, '', ai);
   } finally {
     busy = false;
-    renderMsgs();
+    renderMsgs(true);      /* 上面那次已经落到该在的位置了，别再多跳一次 */
   }
 }
 
@@ -5993,6 +6013,7 @@ async function doRegenerate(nid: string): Promise<void> {
  */
 async function doEditUser(nid: string): Promise<void> {
   if (busy) { toast('正在回答，等这轮说完'); return; }
+  settleNid = null;
   const t = msTree(sessionId);
   const n = t.nodes[nid];
   if (!n) return;
@@ -6027,7 +6048,7 @@ async function doEditUser(nid: string): Promise<void> {
       } finally {
         busy = false;
         if (btn) btn.disabled = false;
-        renderMsgs();
+        renderMsgs(true);    /* 保住"落到回答第一行"那次定位，别多跳一次 */
         try { void compactSession(ensureMsSession()); } catch (e) { /* 算了 */ }
       }
     })();
@@ -6147,6 +6168,12 @@ function flashMsgs(): void {
   window.setTimeout(() => box.classList.remove('is-swap'), 520);
 }
 
+/** 生成完之后，视角要落在这条回答的第一行（第三百六十六轮）。
+ *  在 `sayDirect` 里写入，`renderMsgs` 末尾消费 —— 因为一次生成可能连着重画好几次
+ *  （`sayDirect` 收尾一次、`doRegenerate` 的 finally 又一次），落在最后那次才行。
+ *  短回答不搬（本来就在视野里，搬了反而把上一轮挤出去）。 */
+let settleNid: string | null = null;
+
 /** 重画消息列表。
  *
  *  滚动怎么恢复 —— 两个层次：
@@ -6258,6 +6285,16 @@ function renderMsgs(
   if (keepScroll) {
     if (keepTop >= 0) box.scrollTop = keepTop;
     return;
+  }
+  /* 生成完了：落到这条回答的第一行（明显比视口长的才搬，短的本来就在视野里） */
+  if (settleNid) {
+    const row = rowOf(settleNid);
+    if (row && row.getBoundingClientRect().height > box.clientHeight * 0.6) {
+      const delta = row.getBoundingClientRect().top - box.getBoundingClientRect().top - 10;
+      box.scrollTop = box.scrollTop + delta;      /* 留一行呼吸 */
+      return;
+    }
+    settleNid = null;
   }
   box.scrollTop = box.scrollHeight;
 }

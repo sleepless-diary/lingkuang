@@ -41,11 +41,21 @@ def main():
             status=200, content_type="application/json", body=json.dumps(STATE, ensure_ascii=False)))
 
         n = {"i": 0}
+        LONG_ANSWER = ("第一世界的民用历是 370 日，四旬月；第二世界没有闰年，一年 360 日。"
+                       "两边换算不能拿固定步长累加，得走 toEpoch / fromEpoch。" * 6)
+
         def on_chat(route, req):
             n["i"] += 1
-            route.fulfill(status=200, content_type="application/json", body=json.dumps(
-                {"choices": [{"message": {"content": "回答%d（%d 字）" % (n["i"], 20 + n["i"])}}]},
-                ensure_ascii=False))
+            body = json.loads(req.post_data or "{}")
+            last = ""
+            for m in body.get("messages", []):
+                if m.get("role") == "user":
+                    c = m.get("content")
+                    last = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
+            # 带「长答案」的问句给一个明显超过一屏的回答（验"生成完落到第一行"）
+            content = LONG_ANSWER if "长答案" in last else "回答%d（%d 字）" % (n["i"], 20 + n["i"])
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False))
         page.route("**/chat/completions", on_chat)
 
         ctx.add_init_script("""
@@ -308,10 +318,52 @@ def main():
               "sameSlot": after_pin["sameSlot"], "pager": after_pin["pager"]},
              lambda d: d["sameSlot"] and d["delta"] is not None and abs(d["delta"]) <= 2)
 
+        # ⑩ 生成完落到「这条回答的第一行」（长回答不用再手动往回滚）
+        page.evaluate("() => window.__lkMs.clear()")
+        page.evaluate("""() => { const i = document.getElementById('say');
+          i.value = '长答案：说说明细'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('send').click(); }""")
+        page.wait_for_function("() => window.__lkMs.tree().path.length === 2", timeout=30000)
+        page.wait_for_timeout(700)
+        settle = page.evaluate("""() => {
+          const t = window.__lkMs.tree();
+          const box = document.getElementById('msgs');
+          const el = document.querySelector(`.msg[data-nid="${t.path[1]}"]`);
+          const bt = box.getBoundingClientRect().top;
+          return { offset: Math.round(el.getBoundingClientRect().top - bt),
+                   tall: el.getBoundingClientRect().height > box.clientHeight * 0.6,
+                   atBottom: Math.abs(box.scrollTop + box.clientHeight - box.scrollHeight) < 20,
+                   h: Math.round(el.getBoundingClientRect().height), view: box.clientHeight };
+        }""")
+        step("⑩ 生成完落在回答第一行（不是压在最底）",
+             settle, lambda d: d["tall"] and abs(d["offset"] - 10) <= 30 and not d["atBottom"])
+
+        # ⑪ 流式时用户自己往上翻：生成完不许把他拽回来
+        page.evaluate("""() => { const i = document.getElementById('say');
+          i.value = '长答案：再来一遍'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('send').click(); }""")
+        page.wait_for_timeout(500)
+        flipped = page.evaluate("""() => { const box = document.getElementById('msgs');
+          box.scrollTop = Math.max(0, box.scrollTop - 260); return box.scrollTop; }""")
+        page.wait_for_function("() => window.__lkMs.tree().path.length === 4", timeout=30000)
+        page.wait_for_timeout(700)
+        after_flip = page.evaluate("""() => { const box = document.getElementById('msgs');
+          return { top: box.scrollTop,
+                   atBottom: Math.abs(box.scrollTop + box.clientHeight - box.scrollHeight) < 20 }; }""")
+        step("⑪ 流式时往上翻过：生成完不抢视角",
+             {"flipped": flipped, "after": after_flip["top"],
+              "moved": round(after_flip["top"] - flipped, 1), "atBottom": after_flip["atBottom"]},
+             lambda d: abs(d["moved"]) <= 80 and not d["atBottom"])
+
         b.close()
 
 
 if __name__ == "__main__":
-    main()
+    from _serve import ensure_server, stop_server
+    _srv = ensure_server()
+    try:
+        main()
+    finally:
+        stop_server(_srv)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     sys.exit(0 if out["ok"] else 1)
