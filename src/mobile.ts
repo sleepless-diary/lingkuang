@@ -5001,6 +5001,57 @@ function parseDsml(text: string): { name: string; args: Record<string, unknown> 
   return out;
 }
 
+/** 把思考内容从正文里剥掉。
+ *
+ *  为什么要单独写一个：模型有时把 reasoning 也塞进 content（或者我们某次兜底
+ *  把 think 拼进了正文），于是界面上「思考」折叠条下面又重复一遍。
+ *  原来只比对"思考开头 30 字"，措辞稍有差别就剥不掉 —— 用户 2026-12-09
+ *  在「重新生成」时又碰上了一次。这里改成忽略空白 + 全量剥离。 */
+function stripReasoningFromContent(content: string, reasoning?: string): string {
+  let txt = String(content || '');
+  const th = String(reasoning || '').trim();
+  if (!th || !txt.trim()) return txt;
+
+  /* 忽略空白后比对：模型经常在正文里把换行/空格改掉 */
+  const norm = (x: string): string => x.replace(/\s+/g, '');
+  const nTh = norm(th);
+  if (nTh.length < 20) return txt;
+
+  /* 逐个候选头：先长后短，避免切太碎 */
+  const heads = [40, 30, 24].map((n) => nTh.slice(0, n)).filter((h) => h.length >= 20);
+  for (let round = 0; round < 3; round++) {
+    let cut = false;
+    for (const head of heads) {
+      /* 在正文里按"忽略空白"的方式找这个头 */
+      const flat = norm(txt);
+      const at = flat.indexOf(head);
+      if (at < 0) continue;
+      /* 把 flat 的下标映射回原串下标 */
+      let cnt = 0;
+      let start = -1;
+      let end = -1;
+      for (let i = 0; i < txt.length; i++) {
+        if (!/\s/.test(txt[i])) {
+          if (cnt === at && start < 0) start = i;
+          cnt++;
+          if (cnt === at + nTh.length) { end = i + 1; break; }
+        }
+      }
+      if (start < 0 || end <= start) continue;
+      /* 切掉 [start, end)，但如果切完只剩空白，就别切（那是唯一内容） */
+      const before = txt.slice(0, start);
+      const after = txt.slice(Math.min(txt.length, end));
+      const merged = (before + after).trim();
+      if (!merged) continue;
+      txt = merged;
+      cut = true;
+      break;
+    }
+    if (!cut) break;
+  }
+  return txt;
+}
+
 /** 把模型漏出来的工具调用痕迹全剥掉：DSML 文本协议、裸 JSON、工具调用行。
  *  历史里可能存着旧版本漏进去的内容，重画时也要过一遍。 */
 function stripToolNoise(t: string): string {
@@ -5261,17 +5312,7 @@ async function sayDirect(
       }
     }
     /* 存之前也去一次重（理由同上），免得下次重进把思考贴两遍 */
-    let accStore = acc;
-    if (think) {
-      const head = think.trim().slice(0, 30);
-      if (head) {
-        const i = accStore.indexOf(head);
-        if (i >= 0) {
-          accStore = (accStore.slice(0, i) + accStore.slice(i + think.trim().length)).trim();
-          if (!accStore) accStore = acc;   /* 剥完空了就别剥（那是唯一内容） */
-        }
-      }
-    }
+    const accStore = stripReasoningFromContent(acc, think);
     if (writeTo) msSetNodeContent(sid, writeTo, accStore, think || undefined);
     else msHistPush(sid, 'assistant', accStore, think || undefined);
   } catch (e) {
@@ -5806,20 +5847,7 @@ function renderMsgs(): void {
     }
     /* ⚠️ 有些供应商会把 reasoning 也塞进 content，于是折叠条下面又重复一遍思考。
        按"思考开头 30 字"去重，宁可多剥一次也别重复。 */
-    const deThink = (txt: string, think?: string): string => {
-      const th = String(think || '').trim();
-      if (!th) return txt;
-      const head = th.slice(0, 30);
-      if (!head) return txt;
-      const i = txt.indexOf(head);
-      if (i < 0) return txt;
-      const end2 = i + th.length;
-      const before = txt.slice(0, i);
-      const after = txt.slice(Math.min(txt.length, end2));
-      if (before.trim() && before.trim().length > 2) return before + after;
-      return after;
-    };
-    const clean = stripToolNoise(deThink(n.content, n.reasoning));
+    const clean = stripToolNoise(stripReasoningFromContent(n.content, n.reasoning));
     if (!clean.trim()) continue;
     const el = pushMsg('is-ai', '', false);
     if (el) {
