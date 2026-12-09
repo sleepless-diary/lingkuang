@@ -4998,7 +4998,19 @@ async function sayDirect(raw: string, ctx: string, ai: HTMLElement | null, image
         el.parentElement?.insertBefore(note, el);
       }
     }
-    msHistPush(sid, 'assistant', acc, think || undefined);
+    /* 存之前也去一次重（理由同上），免得下次重进把思考贴两遍 */
+    let accStore = acc;
+    if (think) {
+      const head = think.trim().slice(0, 30);
+      if (head) {
+        const i = accStore.indexOf(head);
+        if (i >= 0) {
+          accStore = (accStore.slice(0, i) + accStore.slice(i + think.trim().length)).trim();
+          if (!accStore) accStore = acc;   /* 剥完空了就别剥（那是唯一内容） */
+        }
+      }
+    }
+    msHistPush(sid, 'assistant', accStore, think || undefined);
   } catch (e) {
     ai?.remove();
     pushMsg('is-err', '直连失败：' + (e instanceof Error ? e.message : String(e)));
@@ -5324,7 +5336,23 @@ function renderMsgs(): void {
       box.appendChild(note);
       continue;
     }
-    const clean = stripToolNoise(m.content);
+    /* ⚠️ 有些供应商会把 reasoning 也塞进 content（或者我们某次兜底把 think 拼进了正文），
+       于是折叠条下面又重复一遍思考。这里按"思考开头 30 字"去重，宁可多剥一次也别重复。 */
+    const deThink = (txt: string, think?: string): string => {
+      const t = String(think || '').trim();
+      if (!t) return txt;
+      const head = t.slice(0, 30);
+      if (!head) return txt;
+      const i = txt.indexOf(head);
+      if (i < 0) return txt;
+      /* 只剥"整段就是这段思考"的情况：从 i 到 i+思考长度附近 */
+      const end = i + t.length;
+      const before = txt.slice(0, i);
+      const after = txt.slice(Math.min(txt.length, end));
+      if (before.trim() && before.trim().length > 2) return before + after;   /* 前面还有真正文 */
+      return after;
+    };
+    const clean = stripToolNoise(deThink(m.content, m.reasoning));
     if (!clean.trim()) continue;
     const el = pushMsg('is-ai', '', false);
     if (el) {
