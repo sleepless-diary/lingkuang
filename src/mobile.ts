@@ -1200,6 +1200,8 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 }).__lkCompact = (sid: string) => compactSession(sid);
 (window as unknown as { __lkHist?: () => Record<string, { role: string; content: string }[]> }).__lkHist = () => msHist();
 (window as unknown as { __lkSum?: (sid: string) => string }).__lkSum = (sid: string) => msSumOf(sid);
+/** 同上，给「安卓返回键」的守卫用（原生事件在浏览器里触发不了） */
+(window as unknown as { __lkBack?: () => boolean }).__lkBack = () => handleBack();
 /** 同上，给「发消息带的位置」的守卫用 */
 (window as unknown as { __lkCtx?: () => string }).__lkCtx = () => contextLine();
 /** 同上，给「本轮撤销」的守卫用：begin → run… → end，跟真实一轮一样 */
@@ -3634,28 +3636,53 @@ function closeChat(): void {
    ⚠️ 只有装在 APK 里才有这个事件（浏览器里 Capacitor.isNativePlatform() 是 false）。
    ⚠️ Capacitor 6 起**不接管**返回键就必须自己处理，否则按了没反应（Android 会把 Activity 退掉）；
       这里也兜住了"退到底再按 = 退出应用"的语义。 */
+/** 返回键怎么退（第三百三十一轮加，第三百三十九轮补全）：
+ *  对话框 → 浮层面板 → 设置 → 会话抽屉 → 文档（双链栈一层层退）→ AI 抽屉 →
+ *  **设定库子目录上一级** → **清搜索** → 退出应用。
+ *  返回 true = 已经处理掉，false = 退到底了（调用方去 exitApp）。
+ *  ⚠️ 抽成独立函数是为了能测：装成 APK 才有原生事件，浏览器里没法按返回键。 */
+function handleBack(): boolean {
+  const isOn = (id: string): boolean => !!document.getElementById(id)?.classList.contains('is-on');
+  const clearQuery = (): void => {
+    query = '';
+    const qIn = document.getElementById('q') as HTMLInputElement | null;
+    if (qIn) { qIn.value = ''; syncSearchClear(); }
+  };
+  /* 0) 自绘输入/确认框 */
+  const dlg = document.querySelector('.dlg.is-on');
+  if (dlg) { (dlg.querySelector('[data-no]') as HTMLElement | null)?.click(); return true; }
+  /* 1) 浮层面板（收藏 / 灵感 / 回收站 / 备份 / 结构体…） */
+  const panel = document.querySelector('.panel:not(.is-off)');
+  if (panel) { (panel.querySelector('[data-close]') as HTMLElement | null)?.click(); return true; }
+  /* 2) 设置面板 */
+  if (isOn('cfg')) { document.getElementById('cfg')?.classList.remove('is-on'); return true; }
+  /* 3) 会话抽屉 */
+  if (isOn('sdrawer')) { closeSessDrawer(); return true; }
+  /* 4) 文档面板（有双链栈就先退一层） */
+  if (isOn('sheet')) { docUp(); return true; }
+  /* 5) AI 抽屉 */
+  if (isOn('chat')) { closeChat(); return true; }
+  /* 6) 设定库在子目录里 ⇒ 上一级（跟列表顶上那个「…」一样）。
+        ⚠️ 以前漏了这层：进「第一世界/地理」按返回直接退应用（用户 2026-12-09 报的） */
+  if (tab === 'codex' && folder) {
+    folder = folder.split('/').slice(0, -1).join('/');
+    clearQuery();
+    renderView();
+    return true;
+  }
+  /* 7) 搜索框里还有字 ⇒ 先清搜索 */
+  if (query) { clearQuery(); renderView(); return true; }
+  return false;
+}
+
 async function initBackButton(): Promise<void> {
   try {
     const { Capacitor } = await import('@capacitor/core');
     if (!Capacitor.isNativePlatform()) return;
     const { App } = await import('@capacitor/app');
     await App.addListener('backButton', ({ canGoBack }) => {
-      const isOn = (id: string): boolean => !!document.getElementById(id)?.classList.contains('is-on');
-      /* 1) 设置面板（AI 设置） */
-      if (isOn('cfg')) {
-        document.getElementById('cfg')?.classList.remove('is-on');
-        return;
-      }
-      /* 2) 会话抽屉 */
-      if (isOn('sdrawer')) { closeSessDrawer(); return; }
-      /* 3) 文档面板（有双链栈就先退一层） */
-      if (isOn('sheet')) { docUp(); return; }
-      /* 4) AI 抽屉 */
-      if (isOn('chat')) { closeChat(); return; }
-      /* 5) 其他浮层（灵感 / 地图图层选择之类）先关掉再说 */
-      if (isOn('smask')) { closeSessDrawer(); return; }
-      /* 6) 退到底：退出应用（canGoBack 只是 WebView 历史，这里不看它） */
       void canGoBack;
+      if (handleBack()) return;
       void App.exitApp();
     });
   } catch (e) { /* 没装插件 / 不是原生环境：什么都不做 */ }
