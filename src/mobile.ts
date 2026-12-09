@@ -5897,7 +5897,7 @@ function bindMsgGestures(box: HTMLElement): void {
       ev.stopPropagation();
       const nid = String(pb.dataset.nid || '');
       const delta = Number(pb.dataset.pager) || 0;
-      if (nid && delta && msSwitchSibling(sessionId, nid, delta)) renderMsgs();
+      if (nid && delta && msSwitchSibling(sessionId, nid, delta)) renderMsgs(true);
       return;
     }
     /* ② 思考折叠条：展开 / 收起（状态记在 openThinks 里，重绘不丢） */
@@ -5935,10 +5935,29 @@ function bindMsgGestures(box: HTMLElement): void {
   });
 }
 
-function renderMsgs(): void {
+/** 重画消息列表。
+ *  `keepScroll` = 尽量保持当前滚动位置（切分支时用）——
+ *  否则每次都跳到底，人正看着中间那条会被拽走。
+ *  内容变短撑不住原位时，浏览器会自己钳到边界，这正是「被边缘钳制」的效果。 */
+function renderMsgs(keepScroll = false): void {
   const box = document.getElementById('msgs');
   if (!box) return;
   bindMsgGestures(box);
+  const keepTop = keepScroll ? box.scrollTop : -1;
+  /* 记住视口顶端第一条消息，重画后把它拉回同一个位置（比只记 scrollTop 稳，
+     因为气泡高度会变）。 */
+  let anchor: { nid: string; offset: number } | null = null;
+  if (keepScroll) {
+    const rows = box.querySelectorAll<HTMLElement>('.msg[data-nid]');
+    const boxTop = box.getBoundingClientRect().top;
+    for (const r of Array.from(rows)) {
+      const rt = r.getBoundingClientRect().top;
+      if (rt >= boxTop - 1) {
+        anchor = { nid: String(r.dataset.nid), offset: rt - boxTop };
+        break;
+      }
+    }
+  }
   box.innerHTML = '';
 
   const t = msTree(sessionId);
@@ -5979,6 +5998,19 @@ function renderMsgs(): void {
       bindAiLinks(el);
     }
     box.insertAdjacentHTML('beforeend', footHtml(n, t));
+  }
+  /* 恢复滚动位置 */
+  if (keepScroll) {
+    if (anchor) {
+      const el = box.querySelector<HTMLElement>(`.msg[data-nid="${anchor.nid}"]`);
+      if (el) {
+        const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
+        box.scrollTop = box.scrollTop + delta;   /* 超范围时浏览器自动钳制 */
+        return;
+      }
+    }
+    if (keepTop >= 0) box.scrollTop = keepTop;
+    return;
   }
   box.scrollTop = box.scrollHeight;
 }
