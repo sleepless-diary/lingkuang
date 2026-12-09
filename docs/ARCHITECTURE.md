@@ -5207,3 +5207,12 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 
 实测（Playwright）：1 行 44px 无 `is-multi`；塞 6 段长文本 → 132px + `is-multi` + 可滚；清空 → 回 44px。
 版本 3.10.1。
+
+## 2026-12-09 · 发送后输入框缩回一行（第三百八十二轮）
+
+第三百八十一轮只做了"长高"，忘了"缩回"：`say()` 里清空 `value` 但把 inline `height` 和 `.is-multi` 留在原地，
+所以发完还是 132px 高。
+
+补上：发完同时 `style.height = ''` + 移除 `.is-multi`，高度和圆角一起还原。
+实测：输入 4 段长文本（132px / `is-multi`）→ 点发送 → 46px、无 `is-multi`、`value` 空。
+版本 3.10.2。

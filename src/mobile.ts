@@ -5723,7 +5723,12 @@ async function say(): Promise<void> {
   const histBlock = msHistoryBlock(sid);
   const text = [histBlock, ctx, att.text].filter(Boolean).join('\n');
   msHistPush(sid, 'user', atts.length ? `${shown}（附 ${atts.length} 个文件）` : raw);
-  if (input) input.value = '';
+  if (input) {
+    input.value = '';
+    /* 缩回一行（第三百八十二轮：发完还杵着 132px 高，得手动才回去） */
+    input.style.height = '';
+    input.classList.remove('is-multi');
+  }
   pushMsg('is-user', atts.length ? `${shown}（附 ${atts.length} 个文件）` : raw);
   const images = att.images;
   atts = [];
