@@ -5754,6 +5754,16 @@ function bindMsgGestures(box: HTMLElement): void {
   box.addEventListener('pointerup', cancel, { passive: true });
   box.addEventListener('pointercancel', cancel, { passive: true });
 
+  /* ⚠️ 关键：不拦 contextmenu 的话，安卓/浏览器长按会先弹**它自己**的菜单
+     （全选 / 复制 / 搜索 / 发其他设备 / 翻译…），我们的 .mmenu 根本没机会出来。
+     用户 2026-12-09 截图就是这个现象。
+     但「选择文本」那步要允许原生菜单（复制/全选就在里面），所以按 is-selecting 放行。 */
+  box.addEventListener('contextmenu', (ev) => {
+    const sel = (ev.target as HTMLElement).closest<HTMLElement>('.msg.is-selecting');
+    if (sel) return;                       /* 正在选字：让原生菜单出来 */
+    ev.preventDefault();
+  });
+
   box.addEventListener('click', (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-pager]');
     if (!b) return;
