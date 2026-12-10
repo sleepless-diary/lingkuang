@@ -5322,3 +5322,19 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 
 系统提示改成「**改一段优先用它**，set_doc 只在几乎全改时用」。
 守卫 `guard:mstools` 加了 3 步：精确替换、原文不唯一时拒绝、找不到时给提示（现在 16 步全绿）。版本 3.13.1。
+
+## 2026-12-10 · 手机上的 markdown 表格（第三百八十九轮）
+
+用户截图：AI 回了张四列表（标记 / 图上位置 / 反推 / 正文写的），手机上列被挤扁、右列裁掉。
+
+原因：`renderAi()` 用 markdown-it 渲染，`<table>` 出来了，但 CSS 只给 `.doc table` 写了样式，
+**气泡里的表走浏览器默认** —— 没边框、没表头底色、`word-break` 也没人管，窄屏下自然塌。
+
+处理：
+- `renderAi()` 把 `<table>` 包一层 `.msgtable`（横向滚动容器）。
+- 新 CSS：`.msgtable` 横向滚动、表格 12.5px、单元格 `nowrap + max-width:16em`、
+  表头 `--surface-2` 底色、边框用 `--border`。
+- 系统提示加一句：手机屏幕窄，表格最多 3 列，超了改要点列表，每格尽量 ≤12 字。
+
+实测：四列表宽 401px > 容器 250px ⇒ 可横向滑，单元格文本完整（"(558, 346)" 不再被截）。
+版本 3.13.2。

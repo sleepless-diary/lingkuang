@@ -5820,6 +5820,7 @@ async function sayDirect(
     + '\n\n读：children(path) 列目录（列出来的文件带**完整路径**）、read(path) 读一条正文、search(q) 搜关键词。'
     + '要摸清一个世界：先 children(「世界名」) 看有哪几层，再 children(「世界名/_设定/类型」) 或 search 拿路径，最后 read 那几条。'
     + '需要具体内容就调，别猜、别编。'
+    + '手机屏幕窄：表格最多 3 列，超了改成要点列表；表里每格尽量不超过 12 个字。'
     + '\n改：edit_doc（改一小段：给 old 原文 + new 替换，**改一段优先用它**）、append_doc（末尾追加）、set_doc（整篇替换，只在几乎全改时用）、create_entity（新建设定）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
     + '要动手就直接动手，不用先问；改完界面会立刻变。'
@@ -6438,7 +6439,11 @@ function renderAi(text: string): string {
   const normalized = String(text || '').replace(/^(#{1,6})([^\s#])/gm, '$1 $2');
   /* 不要在这里再套 escapeHtml：html:false 的 markdown-it 自己就会把 HTML 标签转义，
      手动转义反而会把 `>` `&` 变成实体，引用块和表格全废。 */
-  const html = md.render(normalized).replace(/\*\*([^*<>\n]+?)\*\*/g, '<strong>$1</strong>');
+  /* 表格包一层横向滚动容器：手机上宽表原来会被挤扁、右列被裁掉（第三百八十九轮） */
+  const html = md.render(normalized)
+    .replace(/\*\*([^*<>\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/<table>/g, '<div class="msgtable"><table>')
+    .replace(/<\/table>/g, '</table></div>');
   return html.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => {
     const nm = a.trim();
     const label = escapeHtml(b || a);

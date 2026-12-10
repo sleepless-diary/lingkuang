@@ -381,6 +381,15 @@
         /* 已经渲染成 HTML 了，别再按原文保留换行（否则每个块之间多出一大段空隙） */
         white-space: normal; line-height: 1.65; padding: 10px 12px;
       }
+      /* 表格（第三百八十九轮）：手机窄，markdown 表原来走浏览器默认样式 —— 没有边框、
+         列挤成一团、长内容被裁。现在套一层横向滚动容器，列有自己的最小宽度。 */
+      .msgtable { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: .6em 0; max-width: 100%; }
+      .msgtable table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
+      .msgtable th, .msgtable td {
+        border: 1px solid var(--border); padding: 5px 8px; text-align: left;
+        vertical-align: top; white-space: nowrap; max-width: 16em; overflow-wrap: anywhere;
+      }
+      .msgtable th { background: var(--surface-2); font-weight: 600; }
       .msg.is-ai .doc, .msg.is-ai.doc { line-height: 1.65; }
       .msg.is-ai p { margin: .4em 0; }
       .msg.is-ai ul, .msg.is-ai ol { margin: .35em 0; padding-left: 1.2em; }
