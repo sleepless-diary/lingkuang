@@ -97,6 +97,19 @@ def main():
             page.wait_for_timeout(300)
             page.evaluate("() => document.getElementById('chat')?.classList.add('is-on')")
             page.wait_for_timeout(300)
+            # ①b edit_doc：改一小段（不用整篇重写）
+            page.evaluate("(p) => window.__lkRunTool('set_doc', { path: p, text: '第一节。中间那句要改的话。第三节。' })", PATH)
+            page.evaluate("(p) => window.__lkRunTool('edit_doc', { path: p, old: '中间那句要改的话', new: '改过的句子' })", PATH)
+            after = page.evaluate("(p) => window.__lkRunTool('read', { path: p })", PATH)
+            step("①b-edit_doc 精确替换", "改过的句子" in after and "中间那句要改的话" not in after,
+                 after.replace("\n", " ")[:50])
+            page.evaluate("(p) => window.__lkRunTool('set_doc', { path: p, text: '重复句。重复句。' })", PATH)
+            dup = page.evaluate("(p) => window.__lkRunTool('edit_doc', { path: p, old: '重复句', new: 'X' })", PATH)
+            step("①b-原文不唯一时拒绝", "出现" in dup, dup[:40])
+            miss = page.evaluate("(p) => window.__lkRunTool('edit_doc', { path: p, old: '正文里根本没有这句', new: 'X' })", PATH)
+            step("①b-找不到原文时给提示", "没找到" in miss, miss[:40])
+            page.evaluate("(p) => window.__lkRunTool('set_doc', { path: p, text: '原样正文一' })", PATH)
+
             page.evaluate("""() => { const i = document.getElementById('say'); i.value = '把星之国补上边界模糊那节';
               i.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('send').click(); }""")
             page.wait_for_timeout(6000)

@@ -4753,6 +4753,24 @@ const AI_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'edit_doc',
+      description: '改正文里的**一小段**：给出 old（原文那一段，原样复制含标点换行）和 new（替换成什么，'
+        + '空字符串=删掉）。改一段就用它，别用 set_doc 整篇重写。old 必须在正文里唯一；'
+        + '报「出现 N 次」就多带几句上下文。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '条目路径' },
+          old: { type: 'string', description: '要替换的原文片段（原样复制，含标点与换行）' },
+          new: { type: 'string', description: '替换成什么；空字符串表示删掉这一段' },
+        },
+        required: ['path', 'old', 'new'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'rename_entry',
       description: '给一条设定或事件改名（路径的最后一段跟着变）。',
       parameters: {
@@ -5428,7 +5446,7 @@ function runTool(name: string, args: Record<string, unknown>): string {
   }
 
   /* ── 写工具（第三百一十轮）── */
-  if (name === 'create_entity' || name === 'set_doc' || name === 'append_doc'
+  if (name === 'create_entity' || name === 'set_doc' || name === 'append_doc' || name === 'edit_doc'
     || name === 'rename_entry' || name === 'delete_entry' || name === 'create_node' || name === 'set_year') {
     beforeWrite();            /* 撤销用的快照：改之前拍 */
   }
@@ -5469,6 +5487,29 @@ function runTool(name: string, args: Record<string, unknown>): string {
     ref.e.text = (String(ref.e.text || '').trim() + '\n\n' + add).trim();
     afterWrite();
     return `已在「${ref.e.name}」末尾追加 ${add.length} 字。现在末尾是：${ref.e.text.slice(-40)}`;
+  }
+  if (name === 'edit_doc') {
+    /* 改一小段：比 set_doc 安全得多（整篇重写一旦截断/串行，正文就废了） */
+    const p = String(args.path || '');
+    const ref = findEntryRef(p);
+    if (!ref) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
+    const oldText = String(args.old ?? '');
+    const newText = String(args.new ?? '');
+    if (!oldText) return 'old 是空的：要替换的原文片段没给。';
+    const body = String(ref.e.text || '');
+    const count = body.split(oldText).length - 1;
+    if (!count) {
+      return `正文里没找到这段原文。${ref.e.name} 现在开头是：「${body.slice(0, 80)}」`
+        + '—— 请把要改的那一段**原样**复制（连标点和换行一起）。';
+    }
+    if (count > 1) return `这段原文在正文里出现 ${count} 次，改不准。多带几句上下文（前后各一句）再试。`;
+    ref.e.text = body.replace(oldText, newText);
+    afterWrite();
+    const at = ref.e.text.indexOf(newText);
+    const around = at >= 0
+      ? ref.e.text.slice(Math.max(0, at - 20), at + newText.length + 20)
+      : ref.e.text.slice(0, 60);
+    return `已改「${ref.e.name}」1 处（${oldText.length} 字 → ${newText.length} 字）。现在那一带是：…${around}…`;
   }
   if (name === 'rename_entry') {
     const p = String(args.path || '');
@@ -5779,7 +5820,7 @@ async function sayDirect(
     + '\n\n读：children(path) 列目录（列出来的文件带**完整路径**）、read(path) 读一条正文、search(q) 搜关键词。'
     + '要摸清一个世界：先 children(「世界名」) 看有哪几层，再 children(「世界名/_设定/类型」) 或 search 拿路径，最后 read 那几条。'
     + '需要具体内容就调，别猜、别编。'
-    + '\n改：create_entity（新建设定）、set_doc（整篇替换）、append_doc（末尾追加）、rename_entry（改名）、'
+    + '\n改：edit_doc（改一小段：给 old 原文 + new 替换，**改一段优先用它**）、append_doc（末尾追加）、set_doc（整篇替换，只在几乎全改时用）、create_entity（新建设定）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
     + '要动手就直接动手，不用先问；改完界面会立刻变。'
     + '\n⚠️ 这些改动**落在手机上这一份**（手机自己保存，不影响电脑那份）。'
