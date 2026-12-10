@@ -5384,3 +5384,22 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
   **标记是像素、区域和矢量线是归一化 0~1**（桌面端为了省体积抽稀过，混用会算错）。
 
 版本 3.14.1 / 3.14.2（后者只修类型）。
+
+## 2026-12-10 · 地图能自己长大陆（第三百九十二轮）
+
+用户：「不知道诶要不然你定」。查下来：**没有可导入的地图素材**（vault 里既无 npy 也无 svg，`worldbuilding.json`
+里唯一那张地图 900×500 是空的），所以「把 12-08 那套管线重跑一遍」这条走不通 —— 没有源文件。
+
+于是选另一条：**让 AI 自己造地理内容**。新工具 `map_gen`：
+
+- `map_gen({world?, name?, seed?, continents?, style?})` —— 确定性（mulberry32，同 seed 同形状），
+  径向谐波生成闭合海岸线（72 点 + 闭合点），可选大陆 / 群岛（群岛再撒 3–6 座小岛）。
+- 写进该地图的 `lines`（kind=coast/island）+ `terrain{style,form,seed}`，走 `beforeWrite/afterWrite`
+  ⇒ 手机和电脑都会画出来（手机的 `renderMap` 本来就画 `lines`），也算进撤销快照。
+- 地图不存在就新建一张；已存在就只覆盖矢量线，不动标记。
+
+实测（Playwright）：给一张只有 1 个标记的空地图调 `map_gen({seed:7})` ⇒ 生成 73 点轮廓；
+`read_map` 报「矢量线（1）：coast(73 点)」；`map_export` 导出 sample 坐标。配合上一轮的 `js`，
+AI 现在能走完整链路：**生成大陆 → 导出坐标 → 拟合投影 / 算面积**。
+
+版本 3.15.0。
