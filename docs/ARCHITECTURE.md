@@ -5284,3 +5284,25 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 
 现在的护栏只有压缩时那次 `tidyMemo()`（去重合并）—— 想留多少留多少。
 实测：连写 15 条 + 再写 1 条 = 16 条都在；一段重复 30 遍的正在讨论原样存下。版本 3.12.1。
+
+## 2026-12-10 · 「AI 说写进去了，其实没写」：工具调用写成文本（第三百八十七轮）
+
+用户截图：AI 亲口承认「上轮我说已写进星之国的『边界模糊』节…实际都没有写进去」。
+
+**不是写工具坏了**（实测 `append_doc`/`set_doc` 落盘正常、刷新后还在）。坏的是**调用没被执行**：
+
+`parseDsml()` 里有一句 `if (!/DSML/.test(text)) return out;` —— 一旦模型改用
+`<tool-call>{json}</tool-call>`、```json 代码块、或裸 JSON 写调用，解析器**早退**返回空；
+那一轮就被当成「最终回答」，`stripToolNoise()` 再把痕迹剥干净 ⇒ 用户看到「已写好」，库里零改动。
+模型自己回头看也以为写过（它只看到自己的文本）。
+
+修四件事：
+1. `parseDsml()` 增加三种格式：`<tool-call>` 里的 JSON、```json 代码块、裸 JSON
+   （用 `matchBrace()` 做括号配对、`readCallJson()` 兼容 `{name,arguments}` 与 `{function:{name,arguments}}`，arguments 是字符串也认）。
+2. **兜底纠错**：文本里带着工具痕迹（被剥掉 / 有 arguments 键 / 有 tool-call 标签）却没解析出调用 ⇒
+   这一轮不算答案，追加一条系统提示让它重发，**一轮只纠一次**（`retriedCallFormat`）。
+3. 写工具回读确认：`set_doc` / `append_doc` 的返回里带上改动后的开头/结尾，模型没法再假装。
+4. 新守卫 `npm run guard:mstools`（`tools/e2e/ms-tools.py`）：六种格式解析 + 普通文本不误判 +
+   完整对话里「文本形式的写调用真的落盘 + 刷新仍在 + 两轮收尾」，12 步全绿。
+
+版本 3.13.0。

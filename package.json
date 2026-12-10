@@ -1,7 +1,7 @@
 {
   "name": "lingkuang",
   "productName": "灵框 LingKuang",
-  "version": "3.12.1",
+  "version": "3.13.0",
   "description": "灵框 · 阈限梦核世界观工作台",
   "main": "main.js",
   "scripts": {
@@ -25,7 +25,8 @@
     "guard:msmotion": "vite build && node tools/e2e/run-py.cjs ms-motion.py",
     "remote": "node remote-service.js",
     "apk:release": "vite build && node tools/make-cap-web.cjs && cap sync android && node tools/build-apk.cjs --release",
-    "apk:keystore": "node tools/apk-keystore.cjs"
+    "apk:keystore": "node tools/apk-keystore.cjs",
+    "guard:mstools": "vite build && node tools/e2e/run-py.cjs ms-tools.py"
   },
   "author": "fu-dingyong",
   "license": "GPL-3.0",

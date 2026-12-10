@@ -1662,7 +1662,9 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
   undo: undoThisTurn,
 };
 
-/** 同上，给「会话树」的守卫用：不经过模型，直接推/切/删/压，看 path 对不对。
+/** 同上，给「工具调用解析」的守卫用：喂一段文本，看能不能抠出调用 */
+(window as unknown as { __lkParseCalls?: (t: string) => { name: string; args: Record<string, unknown> }[] }).__lkParseCalls =
+  (t: string) => parseDsml(t);/** 同上，给「会话树」的守卫用：不经过模型，直接推/切/删/压，看 path 对不对。
  *  （`tools/e2e/ms-tree.py` 用它在真浏览器里跑一遍树的所有操作） */
 (window as unknown as {
   __lkMs?: {
@@ -5456,7 +5458,7 @@ function runTool(name: string, args: Record<string, unknown>): string {
     if (!ref) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
     ref.e.text = String(args.text || '');
     afterWrite();
-    return `已整篇替换「${ref.e.name}」（${ref.e.text.length} 字）。`;
+    return `已整篇替换「${ref.e.name}」（${ref.e.text.length} 字）。现在开头是：${ref.e.text.slice(0, 40)}`;
   }
   if (name === 'append_doc') {
     const p = String(args.path || '');
@@ -5466,7 +5468,7 @@ function runTool(name: string, args: Record<string, unknown>): string {
     if (!add) return '要追加的内容是空的。';
     ref.e.text = (String(ref.e.text || '').trim() + '\n\n' + add).trim();
     afterWrite();
-    return `已在「${ref.e.name}」末尾追加 ${add.length} 字。`;
+    return `已在「${ref.e.name}」末尾追加 ${add.length} 字。现在末尾是：${ref.e.text.slice(-40)}`;
   }
   if (name === 'rename_entry') {
     const p = String(args.path || '');
@@ -5558,6 +5560,49 @@ const TOOL_CHAR_BUDGET = 90000;   /* 第三百八十四轮：世界大，一次�
  *    </||DSML||calls>
  *  与其跟它斗，不如**认这个格式**：解析出来照样执行。
  *  返回 [] 表示这段文本里没有工具调用。 */
+/** 从「一段可能含 JSON 的文本」里读出 {name, arguments}；读不出返回 null */
+function readCallJson(raw: string): { name: string; args: Record<string, unknown> } | null {
+  const s = raw.trim();
+  const at = s.indexOf('{');
+  if (at < 0) return null;
+  const end = matchBrace(s, at);
+  if (end <= at) return null;
+  try {
+    const j = JSON.parse(s.slice(at, end + 1)) as Record<string, unknown>;
+    const fn = (j.function || j) as Record<string, unknown>;
+    const name = String(fn.name || fn.tool || j.name || '').trim();
+    if (!/^[A-Za-z_][\w-]*$/.test(name)) return null;
+    let args: unknown = fn.arguments ?? fn.parameters ?? fn.args ?? j.arguments ?? {};
+    if (typeof args === 'string') { try { args = JSON.parse(args as string); } catch (e) { args = {}; } }
+    return { name, args: (args && typeof args === 'object' ? args : {}) as Record<string, unknown> };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 从 text[start] 的 '{' 开始找配对的 '}'（跳过字符串里的括号）；找不到返回 -1 */
+function matchBrace(text: string, start: number): number {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 function parseDsml(text: string): { name: string; args: Record<string, unknown> }[] {
   const out: { name: string; args: Record<string, unknown> }[] = [];
 
@@ -5571,6 +5616,41 @@ function parseDsml(text: string): { name: string; args: Record<string, unknown> 
     let a: RegExpExecArray | null;
     while ((a = aRe.exec(x[2]))) args[a[1]] = a[2].trim();
     out.push({ name: x[1].trim(), args });
+  }
+  if (out.length) return out;
+
+  /* 格式三：JSON 塞在 <tool-call> / <tool_call> 里（deepseek 常这样） */
+  const jsonXmlRe = /<tool[_-]calls?>\s*([\s\S]*?)<\/tool[_-]calls?>/gi;
+  while ((x = jsonXmlRe.exec(text))) {
+    const got = readCallJson(x[1]);
+    if (got) out.push(got);
+  }
+  if (out.length) return out;
+
+  /* 格式四：```json … ``` 代码块里有 name / arguments */
+  const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+  while ((x = fenceRe.exec(text))) {
+    const got = readCallJson(x[1]);
+    if (got) out.push(got);
+  }
+  if (out.length) return out;
+
+  /* 格式五：裸 JSON —— 模型直接吐 {"name":"set_doc","arguments":{…}} */
+  let idx = 0;
+  for (;;) {
+    const at = text.indexOf('"name"', idx);
+    if (at < 0) break;
+    const start = text.lastIndexOf('{', at);
+    if (start >= 0) {
+      const end = matchBrace(text, start);
+      if (end > start) {
+        const got = readCallJson(text.slice(start, end + 1));
+        if (got) out.push(got);
+        idx = end + 1;
+        continue;
+      }
+    }
+    idx = at + 6;
   }
   if (out.length) return out;
 
@@ -5761,6 +5841,8 @@ async function sayDirect(
   ];
 
   const usedTools: string[] = [];
+  /* 已经因为「工具调用写成文本」纠过一次（只纠一次，别无限循环） */
+  let retriedCallFormat = false;
   /* 等待要看得见：显示"在做什么 + 已经多少秒"。卡住时截一张图就能判断卡在哪一步。 */
   const t0 = Date.now();
   let phase = '请求中';
@@ -5865,7 +5947,28 @@ async function sayDirect(
         r = await call(false);
       }
       if (r.think) think = r.think;
-      if (!r.calls.length) { acc = r.text; break; }
+      if (!r.calls.length) {
+        /* ⚠️ 第三百八十七轮：模型有时把工具调用写成文本（DSML / <tool-call> / 裸 JSON）。
+           解析不出来就被当成「最终回答」，再被 stripToolNoise 剥干净 —— 用户看到「已写入」，
+           库里一个字没动（用户 2026-12-10 就是这么被坑的）。
+           所以：文本里带着工具痕迹却没解析出调用 ⇒ 这一轮不算答案，纠它一次。 */
+        const stripped = stripToolNoise(r.text) !== r.text;
+        const looksLikeCall = stripped
+          || /"(arguments|parameters)"\s*:/.test(r.text)
+          || /<tool[_-]?call/i.test(r.text);
+        if (looksLikeCall && !retriedCallFormat) {
+          retriedCallFormat = true;
+          msgs.push({ role: 'assistant', content: r.text });
+          msgs.push({
+            role: 'user',
+            content: '（系统提示：你上一句把工具调用写成了文本，并没有真正执行，数据没有变。'
+              + '请改用 functions/tools 的方式重新发起调用；不需要工具就直接回答，别写调用格式。）',
+          });
+          continue;
+        }
+        acc = r.text;
+        break;
+      }
       /* ⚠️ 轮次用完、但模型**还在要工具**时，它那一轮的文本不能当答案 ——
          那多半是过程语（"我现在直接打开几条核心设定""让我先查一下"），
          把它当答案的后果就是：用户看到 AI 说要干件事，然后对话就断了。
