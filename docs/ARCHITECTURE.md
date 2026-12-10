@@ -5403,3 +5403,20 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 AI 现在能走完整链路：**生成大陆 → 导出坐标 → 拟合投影 / 算面积**。
 
 版本 3.15.0。
+
+## 2026-12-10 · 让 AI 直接读**原始高程场**（第三百九十三轮）
+
+用户：「不能直接看原数据吗」—— 对，矢量轮廓是有损的。改成把模拟的**数值场**搬到手机上：
+
+- `tools/map-import/pack_field.py`：从 `_planet_v7\h0.npy`（4096×8192）降采样成 **512×256**，
+  h0 单位是 km ⇒ ×1000 存成 **int16 米**（−5202…8682），省界 `prov.npy` 压成 **uint8**（255=海），
+  加 8 字节魔数 + w/h + scale 头，落到 `%APPDATA%\lingkuang\sim-field.bin`（**0.38 MB**）。
+- `remote-server.js` 加 `GET /api/map-field`（带 token），直接把那个 bin 发出去；`main.js` 注入 `mapFieldPath`。
+- 手机端新工具 `field_load()`：拉一次 → 解析 → 存 IndexedDB（`lk-map-field-v1`）→ 报元信息（尺寸/陆地比/海拔范围）。
+- `js` 沙箱多一个参数 `field`：`field.heights`（Int16Array，米）、`field.prov`（Uint8Array），
+  结构化克隆进 worker ⇒ AI 能在本地算海拔分布、坡度、陆地占比、按省统计……
+
+实测（Playwright，mock 4×2 场）：`field_load` 报「4×2，8 个格点，陆地 75%，−600~700 m」；
+`js` 读 `field.heights` 算出陆地 6 格、最高 700 —— 全对。守卫 `guard:mstools` 加 2 步（21 步全绿）。
+
+配套：`npm run map:pack`（要带 numpy 的 python）。版本 3.16.0。

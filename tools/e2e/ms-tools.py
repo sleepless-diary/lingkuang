@@ -23,6 +23,14 @@ STATE = {"ok": True, "generatedAt": 1, "worlds": [{"name": "第一世界", "entr
     {"id": "e1", "name": "星之国", "kind": "entity", "type": "设定",
      "text": "原样正文一", "path": PATH}], "maps": []}]}
 
+import struct
+
+_w, _h = 4, 2
+_heights = [100, 200, -50, 300, 400, -600, 700, 50]
+_prov = [0, 0, 255, 1, 2, 255, 1, 0]
+FIELD_BUF = (b"LKFIELD1" + struct.pack("<II", _w, _h) + struct.pack("<f", 1000.0)
+             + struct.pack("<8h", *_heights) + bytes(_prov))
+
 FORMATS = {
     "xml": '<tool-call><name>read</name><arguments><path>%s</path></arguments></tool-call>' % PATH,
     "json_in_tag": '<tool-call>{"name":"set_doc","arguments":{"path":"a.md","text":"新"}}</tool-call>',
@@ -50,6 +58,8 @@ def main():
             page.route("**/api/**", lambda r: r.fulfill(
                 status=200, content_type="application/json",
                 body=json.dumps(STATE, ensure_ascii=False)))
+            page.route("**/api/map-field", lambda r: r.fulfill(
+                status=200, content_type="application/octet-stream", body=FIELD_BUF))
             calls = {"n": 0}
 
             def chat(route, req):
@@ -90,6 +100,12 @@ def main():
             step("①c-js 死循环 4 秒超时", "超时" in to, to[:40])
             nb = page.evaluate("() => window.__lkRunTool('js', { code: 'fetch(\"http://x\")' })")
             step("①c-js 沙箱里没有网络", "没有网络" in nb, nb[:40])
+
+            # ①d 原始高程场：field_load 拉下来，js 能直接读
+            fl = page.evaluate("() => window.__lkRunTool('field_load', {})")
+            step("①d-field_load 拉到 4×2 场", "4×2" in fl and "8 个格点" in fl, fl[:50])
+            fjs = page.evaluate("() => window.__lkRunTool('js', { code: 'let land=0,maxv=-99999; for(let i=0;i<field.heights.length;i++){const v=field.heights[i]; if(v>0) land++; if(v>maxv) maxv=v;} out={w:field.w,h:field.h,land,maxv};' })")
+            step("①d-js 读 field 算出陆地 6 格 / 最高 700", '"land":6' in fjs and '"maxv":700' in fjs, fjs[:60])
 
             # ② 文本形式的写调用要真的落盘
             page.evaluate("() => document.getElementById('chat')?.classList.remove('is-on')")

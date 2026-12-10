@@ -1218,6 +1218,8 @@ function REMOTE_FILE() { return path.join(app.getPath('userData'), 'remote.json'
    手机打开「对账」时会 POST 一份 {at, rows, base}：rows = 手机那边改了哪些，
    base = 基线里有哪些条目（key + 名字 + 种类 + 正文指纹）。
    这里只落一份 JSON —— 电脑那份的差异由渲染进程现算（它自己的 store 才是权威）。 */
+const MAP_FIELD_FILE = () => path.join(app.getPath('userData'), 'sim-field.bin');
+
 function PHONE_STATE_FILE() { return path.join(app.getPath('userData'), 'phone-state.json'); }
 
 function remotePhoneState(body) {
@@ -1482,6 +1484,7 @@ function startRemote() {
     onSay: remoteSay,
     onApply: remoteApply,
     onPhoneState: remotePhoneState,
+    mapFieldPath: MAP_FIELD_FILE,
   });
   return remote;
 }

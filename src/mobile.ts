@@ -4707,6 +4707,16 @@ const AI_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'field_load',
+      description: '把电脑上那张地图的**原始高程场**拉到手机里缓存（512×256、约 0.4 MB），'
+        + '之后用 js 直接读 field.heights（Int16 米）+ field.prov（省 id，255=海）做真计算。'
+        + '需要电脑那台灵框开着；拉过一次就存在手机里，离线也能用。',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'map_export',
       description: '把一张地图的原始数据导成 JSON（标记 / 区域 / 路径 / 矢量线 / 地形），给 js 工具做数据处理用。'
         + '不给 parts 就导全部；坐标保留两位小数。数据大时会截断并告诉你截了哪些。',
@@ -5238,9 +5248,43 @@ function worldIndexText(): string {
   }
   return lines.join('\n');
 }
+/** 原始高程场：从电脑拉一次，存 IndexedDB（ArrayBuffer），之后离线可用 */
+const FIELD_KEY = 'lk-map-field-v1';
+
+function parseField(buf: ArrayBuffer): { w: number; h: number; scale: number; heights: Int16Array; prov: Uint8Array } | null {
+  const u8 = new Uint8Array(buf);
+  if (u8.length < 25) return null;
+  const magic = new TextDecoder().decode(u8.subarray(0, 8));
+  if (magic !== 'LKFIELD1') return null;
+  const dv = new DataView(buf);
+  const w = dv.getUint32(8, true);
+  const h = dv.getUint32(12, true);
+  const scale = dv.getFloat32(16, true);
+  const n = w * h;
+  if (u8.length < 20 + n * 2 + n) return null;
+  return { w, h, scale, heights: new Int16Array(buf.slice(20, 20 + n * 2)), prov: new Uint8Array(buf.slice(20 + n * 2, 20 + n * 3)) };
+}
+
+async function loadField(): Promise<{ w: number; h: number; scale: number; heights: Int16Array; prov: Uint8Array } | null> {
+  const hit = idb.get<ArrayBuffer>(FIELD_KEY);
+  const cached = hit ? parseField(hit) : null;
+  if (cached) return cached;
+  try {
+    const r = await api('/api/map-field');
+    if (!r.ok) return null;
+    const buf = await r.arrayBuffer();
+    const f = parseField(buf);
+    if (!f) return null;
+    void idb.put(FIELD_KEY, buf);
+    return f;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** 沙箱：在 Blob Worker 里跑一段 JS —— 离线、无网络、无 DOM、4 秒超时。
  *  约定：代码把结果赋给 `out`；返回 {ok, out, logs} 或 {ok:false, error}。 */
-function runJsSandbox(code: string, ms = 4000): Promise<{ ok: boolean; out?: unknown; logs?: string[]; error?: string }> {
+function runJsSandbox(code: string, ms = 4000, field?: { w: number; h: number; scale: number; heights: Int16Array; prov: Uint8Array } | null): Promise<{ ok: boolean; out?: unknown; logs?: string[]; error?: string }> {
   return new Promise((resolve) => {
     let worker: Worker | null = null;
     let done = false;
@@ -5256,16 +5300,17 @@ function runJsSandbox(code: string, ms = 4000): Promise<{ ok: boolean; out?: unk
     /* ⚠️ 别在 worker 顶层 `const fetch = …` —— fetch/console 已经是全局绑定，
        顶层再 const 一次是 **SyntaxError**（第三百九十轮踩过）。改成 new Function 传参。 */
     const src = [
-      'self.onmessage = () => {',
+      'self.onmessage = (ev) => {',
+      '  const __field = (ev && ev.data && ev.data.field) || null;',
       '  const __logs = [];',
       '  const __str = (x) => { try { return typeof x === "string" ? x : JSON.stringify(x); } catch (e) { return String(x); } };',
       '  const __console = { log: (...a) => __logs.push(a.map(__str).join(" ")) };',
       '  const __ban = (what) => { throw new Error("沙箱里没有" + what); };',
       '  try {',
-      '    const fn = new Function("console", "fetch", "XMLHttpRequest", "WebSocket", "importScripts", "self",',
+      '    const fn = new Function("console", "fetch", "XMLHttpRequest", "WebSocket", "importScripts", "self", "field",',
       '      __LK_CODE__ + "\\n;return typeof out === \\"undefined\\" ? null : out;");',
       '    const r = fn(__console, () => __ban("网络"), function () { __ban("网络"); }, function () { __ban("网络"); },',
-      '      () => __ban("外部脚本"), {});',
+      '      () => __ban("外部脚本"), {}, __field);',
       '    self.postMessage({ ok: true, out: (typeof r === "undefined" ? null : r), logs: __logs.slice(-20) });',
       '  } catch (e) {',
       '    self.postMessage({ ok: false, error: String(e && e.stack ? String(e.stack).split("\\n")[0] : e), logs: __logs.slice(-20) });',
@@ -5283,7 +5328,7 @@ function runJsSandbox(code: string, ms = 4000): Promise<{ ok: boolean; out?: unk
     }
     worker.onmessage = (ev: MessageEvent) => { window.clearTimeout(timer); finish(ev.data as never); };
     worker.onerror = (ev: ErrorEvent) => { window.clearTimeout(timer); finish({ ok: false, error: String(ev.message || 'worker 出错') }); };
-    worker.postMessage('run');
+    worker.postMessage({ field: field || null });
   });
 }
 
@@ -5510,6 +5555,22 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
     paintMapShapes();
     return `已画一条${String(args.kind || 'river')}线：${cleaned.length} 个点。`;
   }
+  if (name === 'field_load') {
+    return loadField().then((f) => {
+    if (!f) return '拉不到原始场：电脑那边的灵框要开着，而且要先把 sim-field.bin 打好（tools/map-import/pack_field.py）。';
+    let land = 0;
+    let min = 32767;
+    let max = -32768;
+    for (let i = 0; i < f.heights.length; i += 1) {
+      const v = f.heights[i];
+      if (v > 0) land += 1;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    return `原始场已在手机里：${f.w}×${f.h}，${f.heights.length} 个格点，陆地 ${(land * 100 / f.heights.length).toFixed(1)}%，`
+      + `海拔 ${min}~${max} m。用 js 读 field.heights / field.prov 就能算（这一步不要重复调）。`;
+    });
+  }
   if (name === 'map_gen') {
     const wname = String(args.world || '').trim() || curWorldName();
     const world = ensureWorld(wname);
@@ -5654,7 +5715,7 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
   if (name === 'js') {
     const code = String(args.code || '');
     if (!code.trim()) return 'code 是空的。';
-    return runJsSandbox(code).then((r) => {
+    return loadField().then((f) => runJsSandbox(code, 4000, f)).then((r) => {
       if (!r.ok) {
         return `跑失败了：${r.error || '未知错误'}${r.logs && r.logs.length ? `\n日志：\n${r.logs.join('\n')}` : ''}`;
       }
@@ -6083,6 +6144,7 @@ async function sayDirect(
     + '需要具体内容就调，别猜、别编。'
     + '手机屏幕窄：表格最多 3 列，超了改成要点列表；表里每格尽量不超过 12 个字。'
     + '\n算东西别在脑子里硬算：map_export(地图名) 先把地图原始坐标导成 JSON，再用 js(code) 在本地跑一段 JS（离线、4 秒、没有网络，结果赋给 out）。拟合投影、算距离/面积/统计都走这条路。'
+    + '\n要看原始地形：field_load() 把电脑那张图的**高程场**（512×256 int16 米 + 省 id）拉到手机缓存，之后 js 里直接读 field.heights / field.prov 算海拔分布、坡度、陆地占比、流域之类 —— 比矢量轮廓准。'
     + '\n改：edit_doc（改一小段：给 old 原文 + new 替换，**改一段优先用它**）、append_doc（末尾追加）、set_doc（整篇替换，只在几乎全改时用）、create_entity（新建设定）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
     + '要动手就直接动手，不用先问；改完界面会立刻变。'

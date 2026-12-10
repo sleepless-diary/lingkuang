@@ -62,7 +62,7 @@ function readBody(req, limit = 200 * 1024) {
  * @returns {{ server: import('http').Server, close: () => void }}
  */
 function createRemoteServer(opts) {
-  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo, onSessions, onApply, onPhoneState } = opts;
+  const { root, token, port, getState, getGraph, getExtra, onSay, onUndo, onSessions, onApply, onPhoneState, mapFieldPath } = opts;
   const bind = String(opts.bind || '0.0.0.0');   /* 桌面应用只给回环；对外那一层交给 remote-service.js */
 
   const authed = (req, url) => {
@@ -124,6 +124,17 @@ function createRemoteServer(opts) {
       if (!authed(req, url)) {
         res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: false, error: '没带配对码' }));
+        return;
+      }
+
+      if (url.pathname === '/api/map-field') {
+        /* 手机要「原始场」：把打好的 sim-field.bin 直接给它（0.4 MB），AI 用 js 本地算 */
+        if (!mapFieldPath) { res.writeHead(404); res.end('no field'); return; }
+        fs.readFile(mapFieldPath(), (err, buf) => {
+          if (err) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('no field'); return; }
+          res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+          res.end(buf);
+        });
         return;
       }
 
