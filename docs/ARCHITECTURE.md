@@ -5454,3 +5454,14 @@ AI 现在能走完整链路：**生成大陆 → 导出坐标 → 拟合投影 /
 拉完在 `#reconMsg` 里说一句「拉好了；手机上加的 N 个标记、M 个区域也留着了」。
 
 实测同一脚本：拉完后「手机点」还在（标记 2 个）。版本 3.16.2。
+
+## 2026-12-10 · 表格文字跑出边框（第三百九十六轮）
+
+用户：「表格文字超过表格边框」。是我上一轮（3.13.2）给单元格设的
+`white-space: nowrap; max-width: 16em` —— 字不许换行、格子又被限宽，只能**顶到框外**。
+
+改成：单元格 `white-space: normal` + `overflow-wrap: anywhere` + `max-width: 15em`；
+表格 `width: max-content; min-width: 100%` —— 格子按内容长宽，整表装不下就左右滑（`.msgtable` 有 overflow-x）。
+实测 5 列表：15 个单元格**没有一个** `scrollWidth > clientWidth`，整表 634 px 在 250 px 容器里横向滚。
+
+版本 3.16.3。

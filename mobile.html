@@ -384,12 +384,16 @@
       /* 表格（第三百八十九轮）：手机窄，markdown 表原来走浏览器默认样式 —— 没有边框、
          列挤成一团、长内容被裁。现在套一层横向滚动容器，列有自己的最小宽度。 */
       .msgtable { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: .6em 0; max-width: 100%; }
-      .msgtable table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
+      /* width:max-content + 单元格可换行：格子按内容长宽，撑不下就整表左右滑，
+         而不是把字挤出边框（第三百九十六轮：原来 nowrap + max-width 会把文字顶到框外）。 */
+      .msgtable table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; width: max-content; }
       .msgtable th, .msgtable td {
         border: 1px solid var(--border); padding: 5px 8px; text-align: left;
-        vertical-align: top; white-space: nowrap; max-width: 16em; overflow-wrap: anywhere;
+        vertical-align: top; white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+        max-width: 15em; min-width: 3.5em;
       }
       .msgtable th { background: var(--surface-2); font-weight: 600; }
+      .msgtable tr + tr td { border-top-color: var(--border); }
       .msg.is-ai .doc, .msg.is-ai.doc { line-height: 1.65; }
       .msg.is-ai p { margin: .4em 0; }
       .msg.is-ai ul, .msg.is-ai ol { margin: .35em 0; padding-left: 1.2em; }
