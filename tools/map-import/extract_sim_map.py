@@ -22,8 +22,8 @@ from PIL import Image  # noqa: E402
 SRC = r"F:\archive\dsh-wechat-planet-2026-11-27\_planet_v7"
 OUT = os.path.dirname(os.path.abspath(__file__))
 DS = 4                    # 降采样倍数（4096×8192 → 1024×2048）
-MAX_POINTS = 120          # 每条轮廓最多保留多少点
-MAX_COAST = 10            # 最多保留几条海岸线
+MAX_POINTS = 400          # 每条轮廓最多保留多少点（120 太糙，放港口不够用）
+MAX_COAST = 14            # 最多保留几条海岸线
 MAX_PROV = 12             # 最多保留几个省
 
 

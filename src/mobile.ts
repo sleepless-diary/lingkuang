@@ -4707,6 +4707,22 @@ const AI_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'field_at',
+      description: '查某个地图位置的海拔（归一化 0~1，跟地图坐标系一致）：双线性插值，返回米和「海/陆」。'
+        + '放港口、找山口、判断「这里是不是水」时用。可以先 field_load() 一次。',
+      parameters: {
+        type: 'object',
+        properties: {
+          x: { type: 'number', description: '横向 0~1（左→右）' },
+          y: { type: 'number', description: '纵向 0~1（上→下）' },
+        },
+        required: ['x', 'y'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'field_load',
       description: '把电脑上那张地图的**原始高程场**拉到手机里缓存（512×256、约 0.4 MB），'
         + '之后用 js 直接读 field.heights（Int16 米）+ field.prov（省 id，255=海）做真计算。'
@@ -5571,6 +5587,26 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
       + `海拔 ${min}~${max} m。用 js 读 field.heights / field.prov 就能算（这一步不要重复调）。`;
     });
   }
+  if (name === 'field_at') {
+    const fx = Number(args.x);
+    const fy = Number(args.y);
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return 'x/y 要是 0~1 的数字。';
+    return loadField().then((f) => {
+      if (!f) return '还没有原始场：先 field_load()（要电脑那台灵框开着）。';
+      const px = Math.max(0, Math.min(f.w - 1.001, fx * f.w - 0.5));
+      const py = Math.max(0, Math.min(f.h - 1.001, fy * f.h - 0.5));
+      const x0 = Math.floor(px);
+      const y0 = Math.floor(py);
+      const tx = px - x0;
+      const ty = py - y0;
+      const at = (xx: number, yy: number): number => f.heights[yy * f.w + xx];
+      const v = at(x0, y0) * (1 - tx) * (1 - ty) + at(x0 + 1, y0) * tx * (1 - ty)
+        + at(x0, y0 + 1) * (1 - tx) * ty + at(x0 + 1, y0 + 1) * tx * ty;
+      const prov = f.prov[y0 * f.w + x0];
+      return `(${fx.toFixed(3)}, ${fy.toFixed(3)}) 海拔约 ${Math.round(v)} m，${v > 0 ? '陆地' : '海'}`
+        + `${prov !== 255 ? `，省 ${prov}` : ''}（栅格 ${f.w}×${f.h}，±1 格内可能有几十公里误差）`;
+    });
+  }
   if (name === 'map_gen') {
     const wname = String(args.world || '').trim() || curWorldName();
     const world = ensureWorld(wname);
@@ -6145,6 +6181,7 @@ async function sayDirect(
     + '手机屏幕窄：表格最多 3 列，超了改成要点列表；表里每格尽量不超过 12 个字。'
     + '\n算东西别在脑子里硬算：map_export(地图名) 先把地图原始坐标导成 JSON，再用 js(code) 在本地跑一段 JS（离线、4 秒、没有网络，结果赋给 out）。拟合投影、算距离/面积/统计都走这条路。'
     + '\n要看原始地形：field_load() 把电脑那张图的**高程场**（512×256 int16 米 + 省 id）拉到手机缓存，之后 js 里直接读 field.heights / field.prov 算海拔分布、坡度、陆地占比、流域之类 —— 比矢量轮廓准。'
+    + '\n要判断**具体某个点**（港口、山口、渡口）是海是陆、海拔多少：field_at({x,y})，x/y 用地图归一化坐标（跟 map_export 的坐标同一套）。放港口先查海岸线附近几个点，别凭印象。'
     + '\n改：edit_doc（改一小段：给 old 原文 + new 替换，**改一段优先用它**）、append_doc（末尾追加）、set_doc（整篇替换，只在几乎全改时用）、create_entity（新建设定）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
     + '要动手就直接动手，不用先问；改完界面会立刻变。'
