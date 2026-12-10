@@ -4689,7 +4689,7 @@ const AI_TOOLS = [
     type: 'function',
     function: {
       name: 'map_export',
-      description: '把一张地图的原始数据导成 JSON（标记/区域/路径的坐标），给 js 工具做数据处理用。'
+      description: '把一张地图的原始数据导成 JSON（标记 / 区域 / 路径 / 矢量线 / 地形），给 js 工具做数据处理用。'
         + '不给 parts 就导全部；坐标保留两位小数。数据大时会截断并告诉你截了哪些。',
       parameters: {
         type: 'object',
@@ -5503,7 +5503,7 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
     const lim = Math.min(400, Math.max(1, Number(args.limit) || 200));
     const parts = Array.isArray(args.parts) && args.parts.length
       ? (args.parts as unknown[]).map(String)
-      : ['markers', 'regions', 'paths'];
+      : ['markers', 'regions', 'paths', 'lines'];
     const r2 = (n: number): number => Math.round(n * 100) / 100;
     const payload: Record<string, unknown> = { map: m.name, world: w.name, width: m.width, height: m.height };
     const truncated: string[] = [];
@@ -5531,12 +5531,29 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
     if (parts.includes('paths')) {
       const all = m.paths || [];
       payload.paths = all.slice(0, lim).map((r) => ({
-        points: Array.isArray(r.points) ? r.points.length : 0,
+        points: Array.isArray(r.points) ? r.points.length : Number(r.points) || 0,
         from: Array.isArray(r.points) && r.points.length ? (r.points[0] as number[]).map(r2) : null,
         to: Array.isArray(r.points) && r.points.length ? (r.points[r.points.length - 1] as number[]).map(r2) : null,
       }));
       if (all.length > lim) truncated.push(`路径 ${all.length - lim} 条`);
     }
+    if (parts.includes('lines')) {
+      const all = m.lines || [];
+      payload.lines = all.slice(0, lim).map((ln) => ({
+        kind: ln.kind || 'line',
+        points: Array.isArray(ln.points) ? ln.points.length : 0,
+        sample: Array.isArray(ln.points) ? ln.points.slice(0, 60).map((q) => [r2(q[0]), r2(q[1])]) : [],
+      }));
+      if (all.length > lim) truncated.push(`矢量线 ${all.length - lim} 条`);
+    }
+    if (m.terrain) payload.terrain = m.terrain;
+    /* 单位说明：标记是像素；区域/矢量线是**归一化 0~1**（桌面端为了省体积抽稀过）。
+       混着用会算错，所以直接写在数据里（第三百九十一轮）。 */
+    payload.units = {
+      markers: 'pixel（0..width / 0..height）',
+      regions: 'normalized 0..1（乘以 width/height 得到像素）',
+      lines: 'normalized 0..1（sample 只是前 60 个点）',
+    };
     if (truncated.length) payload.truncated = truncated.join('、') + '（调大 limit 或分 parts 取）';
     return JSON.stringify(payload);
   }
@@ -5587,6 +5604,10 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
     out.push(m.regions.length
       ? `区域（${m.regions.length}）：` + m.regions.slice(0, 24).map((r) => `${r.name}${r.cx !== undefined ? `(${r.cx},${r.cy})` : ''}`).join('、')
       : '区域：没有');
+    out.push(m.lines && m.lines.length
+      ? `矢量线（${m.lines.length}）：` + m.lines.slice(0, 6).map((ln) => `${ln.kind || 'line'}(${(ln.points || []).length} 点)`).join('、')
+      : '矢量线：没有（所以底图上看不到大陆轮廓）');
+    if (m.terrain) out.push(`地形：${m.terrain.style || ''} ${m.terrain.form || ''} 种子 ${m.terrain.seed ?? '-'}`);
     out.push(m.paths.length ? `路径（${m.paths.length}）：` + m.paths.slice(0, 12).map((x) => `轨迹(${x.points} 点)`).join('、') : '路径：没有');
     return out.join('\n');
   }
