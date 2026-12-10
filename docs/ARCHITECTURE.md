@@ -5338,3 +5338,27 @@ OPTIONS https://api.deepseek.com/v1/chat/completions   Origin: http://localhost
 
 实测：四列表宽 401px > 容器 250px ⇒ 可横向滑，单元格文本完整（"(558, 346)" 不再被截）。
 版本 3.13.2。
+
+## 2026-12-10 · 让手机端 AI 能真的「算」地图数据（第三百九十轮）
+
+用户的真问题不是表格排版：**AI 看不到完整地图数据，就算看到了也没法做数据处理**（它只能在话里"按公式推"）。
+
+两件事，都做在手机本地（不依赖电脑）：
+
+**① `map_export`** —— 把地图导成 JSON 给代码吃（`read_map` 只给人看的摘要，24 条就截断）：
+`{map, world, width, height, markers[{label,x,y}], regions[{name,cx,cy,points,bbox}], paths[{points,from,to}]}`，
+坐标两位小数，`parts`/`limit` 可挑，超了明说截了多少。
+
+**② `js`** —— 在 **Blob Worker 沙箱**里跑一段 JS：离线、4 秒超时、没有网络/DOM/文件。
+约定代码最后给 `out` 赋值，返回 `{ok, out, logs}`（`console.log` 会带回来）。
+沙箱挡住 `fetch` / `XHR` / `WebSocket` / `importScripts`，超时就 terminate。
+
+⚠️ 两个坑：
+- worker 顶层不能 `const fetch = …` —— `fetch`/`console` 已是全局绑定，再 const 一次是 **SyntaxError**。
+  改成 `new Function(...)` 传参遮蔽。
+- `runTool` 因此变成 `string | Promise<string>`，工具循环里 `await`；`__lkTurn.run` 这个同步钩子遇到异步工具返回提示串。
+
+提示词里加了一句："算东西别在脑子里硬算：先 map_export，再 js（离线、4s、结果赋给 out）。"
+
+守卫 `guard:mstools` 加 3 步：js 能算数返回 out、死循环 4 秒超时、沙箱里没有网络（现在 19 步全绿）。
+实测：三个标记点最小二乘拟合投影，返回 k/b 和反推经纬度。版本 3.14.0。

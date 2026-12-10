@@ -82,6 +82,15 @@ def main():
             step("①-普通文本不误判", page.evaluate("() => window.__lkParseCalls('就是一段普通回答，没有调用。')") == [],
                  "")
 
+            # ①c js 沙箱 + map_export（第三百九十轮：AI 要能在本地算数据）
+            page.evaluate("(p) => window.__lkRunTool('set_doc', { path: p, text: '原样正文一' })", PATH)
+            jsr = page.evaluate("() => window.__lkRunTool('js', { code: 'const xs=[1,2,3], ys=[2,4,6]; let s=0; for(let i=0;i<3;i++) s+=xs[i]+ys[i]; out={sum:s, mean:s/6};' })")
+            step("①c-js 能算数并返回 out", "sum" in jsr and "18" in jsr, jsr[:50])
+            to = page.evaluate("() => window.__lkRunTool('js', { code: 'while(true){}' })")
+            step("①c-js 死循环 4 秒超时", "超时" in to, to[:40])
+            nb = page.evaluate("() => window.__lkRunTool('js', { code: 'fetch(\"http://x\")' })")
+            step("①c-js 沙箱里没有网络", "没有网络" in nb, nb[:40])
+
             # ② 文本形式的写调用要真的落盘
             page.evaluate("() => document.getElementById('chat')?.classList.remove('is-on')")
             page.wait_for_timeout(200)

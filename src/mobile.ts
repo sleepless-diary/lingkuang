@@ -1638,7 +1638,7 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 /** 同上，给「AI 回复渲染」的守卫用 */
 (window as unknown as { __lkRenderAi?: (t: string) => string }).__lkRenderAi = (t: string) => renderAi(t);
 /** 同上，给「AI 工具」的守卫用：不经过模型，直接跑一次工具看数据有没有变 */
-(window as unknown as { __lkRunTool?: (n: string, a: Record<string, unknown>) => string }).__lkRunTool =
+(window as unknown as { __lkRunTool?: (n: string, a: Record<string, unknown>) => string | Promise<string> }).__lkRunTool =
   (n: string, a: Record<string, unknown>) => runTool(n, a);
 /** 同上，给「会话自动压缩」的守卫用 */
 (window as unknown as {
@@ -1658,7 +1658,7 @@ function isMsId(id: string): boolean { return !!id && id.startsWith('m-'); }
 }).__lkTurn = {
   begin: beginTurn,
   end: endTurn,
-  run: (n, a) => runTool(n, a),
+  run: (n, a) => { const r = runTool(n, a); return typeof r === 'string' ? r : '（这个工具是异步的，钩子里只能同步调）'; },
   undo: undoThisTurn,
 };
 
@@ -4688,6 +4688,24 @@ const AI_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'map_export',
+      description: '把一张地图的原始数据导成 JSON（标记/区域/路径的坐标），给 js 工具做数据处理用。'
+        + '不给 parts 就导全部；坐标保留两位小数。数据大时会截断并告诉你截了哪些。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '地图名（不给就看第一张）' },
+          world: { type: 'string', description: '哪个世界，空 = 当前世界' },
+          parts: { type: 'array', items: { type: 'string', enum: ['markers', 'regions', 'paths'] }, description: '只要哪几类' },
+          limit: { type: 'number', description: '每类最多导多少条，默认 200' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'read_map',
       description: '读一张地图的元数据：尺寸、地形参数摘要、每个标记的名字和坐标、区域名、路径条数。',
       parameters: {
@@ -4827,6 +4845,22 @@ const AI_TOOLS = [
           year: { type: 'number', description: '新年份' },
         },
         required: ['path', 'year'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'js',
+      description: '跑一段 JavaScript 做数据处理（手机本地、离线）：算投影/拟合/距离/面积/统计都行。'
+        + '没有网络、没有 DOM、没有文件，4 秒超时。'
+        + '约定：把最终结果赋给 out（任意能 JSON.stringify 的值）；中间量用 console.log 看。',
+      parameters: {
+        type: 'object',
+        properties: {
+          code: { type: 'string', description: '要执行的 JS 源码（最后给 out 赋值）' },
+        },
+        required: ['code'],
       },
     },
   },
@@ -5185,7 +5219,56 @@ function worldIndexText(): string {
   }
   return lines.join('\n');
 }
-function runTool(name: string, args: Record<string, unknown>): string {
+/** 沙箱：在 Blob Worker 里跑一段 JS —— 离线、无网络、无 DOM、4 秒超时。
+ *  约定：代码把结果赋给 `out`；返回 {ok, out, logs} 或 {ok:false, error}。 */
+function runJsSandbox(code: string, ms = 4000): Promise<{ ok: boolean; out?: unknown; logs?: string[]; error?: string }> {
+  return new Promise((resolve) => {
+    let worker: Worker | null = null;
+    let done = false;
+    let url = '';
+    const finish = (v: { ok: boolean; out?: unknown; logs?: string[]; error?: string }): void => {
+      if (done) return;
+      done = true;
+      try { worker?.terminate(); } catch (e) { /* 已经死了 */ }
+      if (url) URL.revokeObjectURL(url);
+      resolve(v);
+    };
+    const timer = window.setTimeout(() => finish({ ok: false, error: '超时（4 秒）—— 别写死循环' }), ms);
+    /* ⚠️ 别在 worker 顶层 `const fetch = …` —— fetch/console 已经是全局绑定，
+       顶层再 const 一次是 **SyntaxError**（第三百九十轮踩过）。改成 new Function 传参。 */
+    const src = [
+      'self.onmessage = () => {',
+      '  const __logs = [];',
+      '  const __str = (x) => { try { return typeof x === "string" ? x : JSON.stringify(x); } catch (e) { return String(x); } };',
+      '  const __console = { log: (...a) => __logs.push(a.map(__str).join(" ")) };',
+      '  const __ban = (what) => { throw new Error("沙箱里没有" + what); };',
+      '  try {',
+      '    const fn = new Function("console", "fetch", "XMLHttpRequest", "WebSocket", "importScripts", "self",',
+      '      __LK_CODE__ + "\\n;return typeof out === \\"undefined\\" ? null : out;");',
+      '    const r = fn(__console, () => __ban("网络"), function () { __ban("网络"); }, function () { __ban("网络"); },',
+      '      () => __ban("外部脚本"), {});',
+      '    self.postMessage({ ok: true, out: (typeof r === "undefined" ? null : r), logs: __logs.slice(-20) });',
+      '  } catch (e) {',
+      '    self.postMessage({ ok: false, error: String(e && e.stack ? String(e.stack).split("\\n")[0] : e), logs: __logs.slice(-20) });',
+      '  }',
+      '};',
+    ].join('\n').replace('__LK_CODE__', JSON.stringify(code));
+    try {
+      const blob = new Blob([src], { type: 'text/javascript' });
+      url = URL.createObjectURL(blob);
+      worker = new Worker(url);
+    } catch (e) {
+      window.clearTimeout(timer);
+      finish({ ok: false, error: '这个环境不能起 Worker' });
+      return;
+    }
+    worker.onmessage = (ev: MessageEvent) => { window.clearTimeout(timer); finish(ev.data as never); };
+    worker.onerror = (ev: ErrorEvent) => { window.clearTimeout(timer); finish({ ok: false, error: String(ev.message || 'worker 出错') }); };
+    worker.postMessage('run');
+  });
+}
+
+function runTool(name: string, args: Record<string, unknown>): string | Promise<string> {
   const all = allEntries();
   /** 读一条正文（read 单条和多条共用；分页 + 明说还剩多少） */
   const readOne = (p: string, offArg: unknown, limArg: unknown): string => {
@@ -5407,6 +5490,69 @@ function runTool(name: string, args: Record<string, unknown>): string {
     afterWrite();
     paintMapShapes();
     return `已画一条${String(args.kind || 'river')}线：${cleaned.length} 个点。`;
+  }
+  if (name === 'map_export') {
+    const asked = String(args.world || '').trim();
+    const w = (state?.worlds || []).find((x) => x.name === (asked || curWorldName()))
+      || (state?.worlds || []).find((x) => (x.maps || []).length);
+    if (!w) return '手机这边还没有地图数据。';
+    const maps = w.maps || [];
+    const want = String(args.name || '').trim();
+    const m = want ? maps.find((x) => x.name === want) : maps[0];
+    if (!m) return `没有叫「${want}」的地图。现有：${maps.map((x) => x.name).join('、')}`;
+    const lim = Math.min(400, Math.max(1, Number(args.limit) || 200));
+    const parts = Array.isArray(args.parts) && args.parts.length
+      ? (args.parts as unknown[]).map(String)
+      : ['markers', 'regions', 'paths'];
+    const r2 = (n: number): number => Math.round(n * 100) / 100;
+    const payload: Record<string, unknown> = { map: m.name, world: w.name, width: m.width, height: m.height };
+    const truncated: string[] = [];
+    if (parts.includes('markers')) {
+      const all = m.markers || [];
+      payload.markers = all.slice(0, lim).map((k) => ({ label: k.label, x: r2(k.x), y: r2(k.y) }));
+      if (all.length > lim) truncated.push(`标记 ${all.length - lim} 条`);
+    }
+    if (parts.includes('regions')) {
+      const all = m.regions || [];
+      payload.regions = all.slice(0, lim).map((r) => ({
+        name: r.name,
+        cx: r.cx === undefined ? null : r2(r.cx), cy: r.cy === undefined ? null : r2(r.cy),
+        points: Array.isArray(r.points) ? r.points.length : 0,
+        bbox: Array.isArray(r.points) && r.points.length
+          ? (() => {
+            const xs = (r.points as number[][]).map((p) => p[0]);
+            const ys = (r.points as number[][]).map((p) => p[1]);
+            return [r2(Math.min(...xs)), r2(Math.min(...ys)), r2(Math.max(...xs)), r2(Math.max(...ys))];
+          })()
+          : null,
+      }));
+      if (all.length > lim) truncated.push(`区域 ${all.length - lim} 条`);
+    }
+    if (parts.includes('paths')) {
+      const all = m.paths || [];
+      payload.paths = all.slice(0, lim).map((r) => ({
+        points: Array.isArray(r.points) ? r.points.length : 0,
+        from: Array.isArray(r.points) && r.points.length ? (r.points[0] as number[]).map(r2) : null,
+        to: Array.isArray(r.points) && r.points.length ? (r.points[r.points.length - 1] as number[]).map(r2) : null,
+      }));
+      if (all.length > lim) truncated.push(`路径 ${all.length - lim} 条`);
+    }
+    if (truncated.length) payload.truncated = truncated.join('、') + '（调大 limit 或分 parts 取）';
+    return JSON.stringify(payload);
+  }
+  if (name === 'js') {
+    const code = String(args.code || '');
+    if (!code.trim()) return 'code 是空的。';
+    return runJsSandbox(code).then((r) => {
+      if (!r.ok) {
+        return `跑失败了：${r.error || '未知错误'}${r.logs && r.logs.length ? `\n日志：\n${r.logs.join('\n')}` : ''}`;
+      }
+      let txt = '';
+      try { txt = JSON.stringify(r.out); } catch (e) { txt = String(r.out); }
+      if (txt === undefined) txt = 'null';
+      const logs = r.logs && r.logs.length ? `\n日志：\n${r.logs.join('\n')}` : '';
+      return `结果：${txt.slice(0, 4000)}${logs.slice(0, 800)}`;
+    });
   }
   if (name === 'list_maps') {
     const want = String(args.world || '').trim();
@@ -5821,6 +5967,7 @@ async function sayDirect(
     + '要摸清一个世界：先 children(「世界名」) 看有哪几层，再 children(「世界名/_设定/类型」) 或 search 拿路径，最后 read 那几条。'
     + '需要具体内容就调，别猜、别编。'
     + '手机屏幕窄：表格最多 3 列，超了改成要点列表；表里每格尽量不超过 12 个字。'
+    + '\n算东西别在脑子里硬算：map_export(地图名) 先把地图原始坐标导成 JSON，再用 js(code) 在本地跑一段 JS（离线、4 秒、没有网络，结果赋给 out）。拟合投影、算距离/面积/统计都走这条路。'
     + '\n改：edit_doc（改一小段：给 old 原文 + new 替换，**改一段优先用它**）、append_doc（末尾追加）、set_doc（整篇替换，只在几乎全改时用）、create_entity（新建设定）、rename_entry（改名）、'
     + 'delete_entry（删除）、create_node（新建事件，带 year）、set_year（改事件年份）。'
     + '要动手就直接动手，不用先问；改完界面会立刻变。'
@@ -6034,7 +6181,8 @@ async function sayDirect(
       const outs: string[] = [];
       for (const c of r.calls) {
         usedTools.push(c.name);
-        const out = runTool(c.name, c.args);
+        const out0 = runTool(c.name, c.args);
+        const out = typeof out0 === 'string' ? out0 : await out0;
         toolChars += out.length;
         outs.push(`【工具 ${c.name} 的结果】\n${out}`);
       }
