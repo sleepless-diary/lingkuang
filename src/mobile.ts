@@ -5387,6 +5387,24 @@ function runJsSandbox(code: string, ms = 4000, field?: { w: number; h: number; s
   });
 }
 
+/** 去掉「循环内部提示」——那些是给模型看的括号话，不是正文。
+ *  第三百九十七轮事故：模型把「这轮调用的工具已经够多了」这类话写进了 set_doc/append_doc，
+ *  用户正文里就多了这么一句。凡是这类句子写库时一律剔除。
+ *  返回 [清洗后的文本, 剔除的条数]。 */
+const HINT_RE = /^[（(【]\s*(?:[^）)】]{0,40}(?:工具|轮次|不要再调用|系统提示|已经够多|资料已经够多|十分钟|直接基于|直接根据))[^）)】]{0,20}[）)】]?\s*$/;
+function stripInternalHints(text: string): [string, number] {
+  const lines = String(text || '').split('\n');
+  let dropped = 0;
+  const kept = lines.filter((ln) => {
+    const t = ln.trim();
+    if (!t) return true;
+    if (t.startsWith('【工具 ') || t.startsWith('【tool ')) { dropped += 1; return false; }
+    if (HINT_RE.test(t)) { dropped += 1; return false; }
+    return true;
+  });
+  return [kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), dropped];
+}
+
 function runTool(name: string, args: Record<string, unknown>): string | Promise<string> {
   const all = allEntries();
   /** 读一条正文（read 单条和多条共用；分页 + 明说还剩多少） */
@@ -5871,19 +5889,21 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
     const p = String(args.path || '');
     const ref = findEntryRef(p);
     if (!ref) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
-    ref.e.text = String(args.text || '');
+    const [clean, dropped] = stripInternalHints(String(args.text || ''));
+    if (!clean) return '正文是空的（或只剩系统提示），没改。';
+    ref.e.text = clean;
     afterWrite();
-    return `已整篇替换「${ref.e.name}」（${ref.e.text.length} 字）。现在开头是：${ref.e.text.slice(0, 40)}`;
+    return `已整篇替换「${ref.e.name}」（${ref.e.text.length} 字${dropped ? `，剔掉 ${dropped} 句系统提示` : ''}）。现在开头是：${ref.e.text.slice(0, 40)}`;
   }
   if (name === 'append_doc') {
     const p = String(args.path || '');
     const ref = findEntryRef(p);
     if (!ref) return `没找到「${p}」。先用 search 或 children 找准确路径。`;
-    const add = String(args.text || '').trim();
-    if (!add) return '要追加的内容是空的。';
+    const [add, dropped] = stripInternalHints(String(args.text || '').trim());
+    if (!add) return '要追加的内容是空的（或只剩系统提示），没写。';
     ref.e.text = (String(ref.e.text || '').trim() + '\n\n' + add).trim();
     afterWrite();
-    return `已在「${ref.e.name}」末尾追加 ${add.length} 字。现在末尾是：${ref.e.text.slice(-40)}`;
+    return `已在「${ref.e.name}」末尾追加 ${add.length} 字${dropped ? `（剔掉 ${dropped} 句系统提示）` : ''}。现在末尾是：${ref.e.text.slice(-40)}`;
   }
   if (name === 'edit_doc') {
     /* 改一小段：比 set_doc 安全得多（整篇重写一旦截断/串行，正文就废了） */
@@ -5975,14 +5995,14 @@ function runTool(name: string, args: Record<string, unknown>): string | Promise<
  * 注意：工具调用那几轮**不流式渲染**（边流边解析 tool_calls 太容易出错），
  *      最后一轮纯文本时才走流式。
  */
-/* 工具循环上限。
- * 第三百四十六轮：6 轮太紧（用户实测撞到过「调了 12 次工具还在要」），放到 20。
- * 但光放开轮数会纵容它绕圈 —— 所以同时加两道闸：
+/* 工具循环：**不设轮数上限**（第三百九十七轮，用户要求「别限制调用次数」）。
+ * 但完全不设闸会卡死，所以留三道闸：
  *   · 连续两次「同一个工具 + 同样参数」= 死循环，立刻停
  *   · 工具结果累计超过 TOOL_CHAR_BUDGET 字 = 上下文要爆了，停
- * 这样「想翻十层目录」能翻，但「原地打转」绕不出去。 */
-const MAX_ROUND = 20;
+ *   · 整轮超过 TOOL_DEADLINE_MS（10 分钟）= 停（防模型无意义地刷小工具）
+ * 用户要的是「想翻二十层就翻二十层」，这三道闸只在真失控时触发。 */
 const TOOL_CHAR_BUDGET = 90000;   /* 第三百八十四轮：世界大，一次多给点（deepseek-chat 上下文够） */
+const TOOL_DEADLINE_MS = 10 * 60 * 1000;
 
 
 
@@ -6374,7 +6394,8 @@ async function sayDirect(
 
   try {
     /* ── 工具循环（非流式，最多 MAX_ROUND 轮）── */
-    for (let round = 0; round < MAX_ROUND; round++) {
+    const loopStart = Date.now();
+  for (let round = 0; ; round += 1) {
       phase = round === 0 ? '等模型回答' : '第 ' + (round + 1) + ' 轮';
       if (el) el.innerHTML = '<span class="tool-calling">' + phase + ' · ' + Math.round((Date.now() - t0) / 1000) + 's</span>';
       let r: { text: string; think: string; calls: { name: string; args: Record<string, unknown> }[] };
@@ -6415,7 +6436,11 @@ async function sayDirect(
          那多半是过程语（"我现在直接打开几条核心设定""让我先查一下"），
          把它当答案的后果就是：用户看到 AI 说要干件事，然后对话就断了。
          所以这里**故意不存文本**，留给下面「逼它回答」那条路。 */
-      if (round === MAX_ROUND - 1) break;
+      /* 时间闸：整轮跑太久就收（不限轮数之后，这是唯一防失控的硬边界） */
+      if (Date.now() - loopStart > TOOL_DEADLINE_MS) {
+        msgs.push({ role: 'user', content: '（已经查了十分钟，别再调工具了：直接用上面拿到的内容回答。）' });
+        break;
+      }
 
       /* ★ 死循环检测：这次要调的东西，跟上一轮**一模一样** ⇒ 它原地打转了，停。
          （比对「工具名 + 参数 JSON」的拼接，顺序无关的差别不管 —— 够用了） */
